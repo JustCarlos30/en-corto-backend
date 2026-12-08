@@ -1,0 +1,237 @@
+name: cybops
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cybops-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  impact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      codeql: ${{ steps.impact.outputs.codeql }}
+      mongo: ${{ steps.impact.outputs.mongo }}
+      supply: ${{ steps.impact.outputs.supply }}
+      targets: ${{ steps.impact.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node --test scripts/cybops/impact.test.mjs
+      - id: impact
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            node scripts/cybops/impact.mjs --base "$BASE"
+          else
+            node scripts/cybops/impact.mjs --all
+          fi
+
+  secrets:
+    # Unconditional: docs-only PRs and commits adding then deleting a secret count.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install OSS Gitleaks (official release asset SHA-256)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tgz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz' | sha256sum --check
+          tar -xzf gitleaks.tgz gitleaks
+      - name: Redacted PR commit range / full reachable history audit
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          opts='--all --full-history'
+          if [[ "$EVENT" == pull_request ]]; then
+            [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            opts="$BASE..HEAD"
+          fi
+          # Explicit defaults outside the checkout: no PR allowlists or inline bypass.
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
+          # Even parser errors/commit metadata can contain secrets: discard ALL raw
+          # output, not merely the match. No report, artifact, annotation or upload.
+          if ! "$RUNNER_TEMP/gitleaks" git . --log-opts="$opts" \
+            --config "$RUNNER_TEMP/gitleaks.toml" --gitleaks-ignore-path /dev/null \
+            --ignore-gitleaks-allow --redact=100 --no-banner --timeout 420 \
+            > /dev/null 2>&1; then
+            echo 'Secret scan blocked: finding or scanner error. Reproduce locally with --redact=100.'
+            exit 1
+          fi
+
+  codeql:
+    needs: impact
+    if: needs.impact.outputs.codeql == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # CodeQL workflow metadata, also on private repositories.
+      security-events: write
+    steps:
+      # Default checkout is the PR merge ref; no PR code/build scripts run here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5, CLI 2.27.6
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          tools: linked
+          trap-caching: false
+          dependency-caching: false
+          # Extended is the standard security suite plus additional defensive queries.
+          queries: security-extended
+          # The standalone Archify viewers are generated, not deployed by api/worker.
+          config: |
+            paths-ignore:
+              - docs/archify/**
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:javascript-typescript
+          upload: always
+          upload-database: false
+
+  supply-chain:
+    needs: impact
+    if: needs.impact.outputs.supply == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.impact.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      TRIVY_DISABLE_TELEMETRY: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy (official release asset SHA-256)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tgz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tgz' | sha256sum --check
+          tar -xzf trivy.tgz trivy
+      - if: matrix.target == 'lockfile'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - name: Validate frozen manifests/lockfile (no dependency lifecycle scripts)
+        if: matrix.target == 'lockfile'
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.0 --activate
+          pnpm install --lockfile-only --frozen-lockfile --ignore-scripts
+      - name: Build final local runtime image (never push)
+        if: matrix.target != 'lockfile'
+        run: |
+          case "$TARGET" in api|worker) ;; *) exit 1 ;; esac
+          docker build --pull --target runtime --file "apps/$TARGET/Dockerfile" --tag "cybops-$TARGET:local" .
+      - name: Block HIGH/CRITICAL production dependencies / final image OS and libraries
+        run: |
+          # No unfixed exemption, ignore file, VEX or repository config. DB download
+          # is required; failures block. Local matching: no dependency/code upload,
+          # no telemetry, no secret scanner. pnpm v9 dev dependencies excluded.
+          flags=(--config '' --ignorefile '' --scanners vuln --severity HIGH,CRITICAL
+             --exit-code 1 --ignore-unfixed=false
+            --offline-scan --disable-telemetry --skip-version-check --timeout 10m
+            --db-repository ghcr.io/aquasecurity/trivy-db:2)
+          case "$TARGET" in
+            lockfile) "$RUNNER_TEMP/trivy" fs "${flags[@]}" --include-dev-deps=false --pkg-types library pnpm-lock.yaml ;;
+            api|worker) "$RUNNER_TEMP/trivy" image "${flags[@]}" --image-src docker "cybops-$TARGET:local" ;;
+            *) exit 1 ;;
+          esac
+
+  mongo-auth:
+    needs: impact
+    if: needs.impact.outputs.mongo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mongo:
+        # Official library/mongo:7.0 index digest, verified via registry-1.docker.io.
+        image: mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
+        ports:
+          - 27017/tcp
+        options: >-
+          --health-cmd 'mongosh --quiet --eval "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"'
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - name: Install without lifecycle scripts and build local workspace dependencies
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @yacayo/adapter-mongo... build
+      - name: Require real Mongo and run persistent access, exchange and chat contracts
+        env:
+          MONGO_AUTH_TEST_URI: mongodb://127.0.0.1:${{ job.services.mongo.ports['27017'] }}/cybops_auth
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            assert.ok(process.env.MONGO_AUTH_TEST_URI, "MONGO_AUTH_TEST_URI must be defined before Vitest");
+            const uri = new URL(process.env.MONGO_AUTH_TEST_URI);
+            assert.equal(uri.protocol, "mongodb:");
+            assert.equal(uri.hostname, "127.0.0.1");'
+          # Don't silently pass with only the mocked suite if an integration file is missing.
+          suites=(src/business-access.test.ts src/business-exchange-limit.test.ts src/operator-chat.test.ts)
+          for suite in "${suites[@]}"; do test -s "packages/adapters/mongo/$suite"; done
+          pnpm --filter @yacayo/adapter-mongo exec vitest run "${suites[@]}"
+
+  required:
+    name: CybOps / resultado
+    if: always()
+    needs: [impact, secrets, codeql, supply-chain, mongo-auth]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Comprobar todos los controles seleccionados
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            const n = JSON.parse(process.env.NEEDS);
+            assert.equal(n.impact.result, "success");
+            assert.equal(n.secrets.result, "success");
+            for (const [flag, job] of [["codeql","codeql"],["supply","supply-chain"],["mongo","mongo-auth"]]) {
+              const selected = n.impact.outputs[flag];
+              assert.ok(["true","false"].includes(selected), flag);
+              assert.equal(n[job].result, selected === "true" ? "success" : "skipped", job);
+            }'
