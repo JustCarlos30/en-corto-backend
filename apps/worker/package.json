@@ -3,13 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "main": "dist/index.js",
+  "files": ["dist"],
+  "main": "dist/main.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "lint": "biome check src",
     "typecheck": "tsc --noEmit -p .",
     "build": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@yacayo/application": "workspace:*",
+    "@yacayo/adapter-mongo": "workspace:*",
+    "@yacayo/adapter-kapso": "workspace:*",
+    "@yacayo/config": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
