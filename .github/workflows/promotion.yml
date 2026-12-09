@@ -1,0 +1,35 @@
+name: promotion
+# Impone el orden de integración: feature/* → develop → sbx → main.
+# hotfix/* puede ir directo a sbx o main; después main vuelve a develop.
+on:
+  pull_request:
+    branches: [main, sbx, develop]
+
+permissions: {}
+
+jobs:
+  promotion:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Origen permitido
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Una rama de un fork podría llamarse "sbx": solo cuentan las de este repo.
+          if [[ "$HEAD_REPO" != "$REPO" ]]; then
+            [[ "$BASE" == develop ]] && exit 0
+            echo "::error::Los forks solo pueden abrir PR hacia develop."
+            exit 1
+          fi
+          case "$BASE" in
+            main)    allowed='^(sbx|hotfix/.+)$' ;;
+            sbx)     allowed='^(develop|hotfix/.+)$' ;;
+            develop) allowed='^((feature|fix|chore|docs|refactor|test|ci|perf|build|hotfix)/.+|main)$' ;;
+          esac
+          if [[ ! "$HEAD" =~ $allowed ]]; then
+            echo "::error::${HEAD} no puede integrarse en ${BASE}. Orden: feature/* → develop → sbx → main."
+            exit 1
+          fi
