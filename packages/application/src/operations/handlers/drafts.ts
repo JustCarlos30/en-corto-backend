@@ -1,29 +1,46 @@
 // Propuestas de cobro: se guardan como borrador y nunca se envían aquí.
 import { createHash } from "node:crypto";
 import { type Charge, formatPesos } from "@yacayo/domain";
+import type { ChatTask } from "../../ports/operator-chat-store.js";
+import type { PaymentStore } from "../../ports/payment-store.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
 
-export async function draftCharges(
-  op: OperationOf<"drafts">,
-  d: OperationContext,
-): Promise<string> {
-  const { store } = d;
+/** Resumen de un borrador para que la operadora confirme destinatario, importe y cita. */
+export function describeDraft(c: Charge): string {
+  return `${c.patient.alias}, teléfono ${c.patient.phone}, $${formatPesos(c.amountMinor)} MXN, ${c.appointmentAt}, ${c.concept}.`;
+}
+
+/**
+ * Crea borradores de cobro (status `draft`, vencen en 10 minutos). Resuelve cada
+ * paciente a un registro único con consentimiento; si uno falla no crea ninguno.
+ * Lo usan `Cobrar` y los planes del asistente (ADR 0014).
+ */
+export async function prepareDrafts(d: {
+  entries: OperationOf<"drafts">["entries"];
+  task: ChatTask;
+  store: PaymentStore;
+  allowed: () => Promise<boolean>;
+  now: () => Date;
+}): Promise<{ charges: Charge[] } | { error: string }> {
   const resolved = [];
-  for (const entry of op.entries) {
-    const patients = await store.patients(entry.query);
+  for (const entry of d.entries) {
+    const patients = await d.store.patients(entry.query);
     if (patients.length !== 1)
-      return `No hay coincidencia única para ${entry.query}. Registra o usa el teléfono de 10 dígitos; no se crearon cobros.`;
+      return {
+        error: `No hay coincidencia única para ${entry.query}. Registra o usa el teléfono de 10 dígitos; no se crearon cobros.`,
+      };
     const patient = patients[0];
     if (!patient?.consent)
-      return "Falta consentimiento del paciente. No se crearon cobros.";
+      return {
+        error: "Falta consentimiento del paciente. No se crearon cobros.",
+      };
     resolved.push({ ...entry, patient });
   }
-  const lines = [];
-  const lineIds: string[] = [];
+  const charges: Charge[] = [];
   for (const [i, entry] of resolved.entries()) {
     if (!(await d.allowed()))
-      return "Sesión vencida; revisa Agenda antes de continuar.";
+      return { error: "Sesión vencida; revisa Agenda antes de continuar." };
     const id = createHash("sha256")
       .update(JSON.stringify(["charge", d.task.id, i]))
       .digest("hex")
@@ -40,11 +57,24 @@ export async function draftCharges(
       status: "draft",
       attendance: "scheduled",
     };
-    await store.draft(charge);
-    lineIds.push(id);
-    lines.push(
-      `${id}: ${entry.patient.alias}, teléfono ${entry.patient.phone}, $${formatPesos(entry.amountMinor)} MXN, ${entry.appointmentAt}, ${entry.concept}.`,
-    );
+    await d.store.draft(charge);
+    charges.push(charge);
   }
-  return `${d.simulated ? "SIMULACIÓN. " : ""}Propuestas (no enviadas):\n${lines.join("\n")}\nConfirma destinatario, importe y cita y, si todo es correcto, envía antes de 10 minutos:\nAprobar ${lineIds.join(", ")}\nCambios requieren nueva propuesta.`;
+  return { charges };
+}
+
+export async function draftCharges(
+  op: OperationOf<"drafts">,
+  d: OperationContext,
+): Promise<string> {
+  const prepared = await prepareDrafts({
+    entries: op.entries,
+    task: d.task,
+    store: d.store,
+    allowed: d.allowed,
+    now: d.now,
+  });
+  if ("error" in prepared) return prepared.error;
+  const lines = prepared.charges.map((c) => `${c.id}: ${describeDraft(c)}`);
+  return `${d.simulated ? "SIMULACIÓN. " : ""}Propuestas (no enviadas):\n${lines.join("\n")}\nConfirma destinatario, importe y cita y, si todo es correcto, envía antes de 10 minutos:\nAprobar ${prepared.charges.map((c) => c.id).join(", ")}\nCambios requieren nueva propuesta.`;
 }

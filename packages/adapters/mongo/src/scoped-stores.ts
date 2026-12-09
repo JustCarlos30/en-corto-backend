@@ -1,11 +1,15 @@
 import type {
+  AssistantStore,
   BusinessAuthStore,
+  ConnectionStore,
   OperatorChatStore,
   PaymentStore,
   TestReplyStore,
 } from "@yacayo/application";
 import type { Db } from "mongodb";
+import { openAssistantStore } from "./assistant/store.js";
 import { openBusinessAuthStore } from "./business-access/store.js";
+import { openConnectionStore } from "./connections/store.js";
 import { openOperatorChatStore } from "./operator-chat/store.js";
 import { openPaymentStore } from "./payments/store.js";
 import type { Tenant } from "./templates/documents.js";
@@ -20,6 +24,14 @@ export function scopedStores(db: Db, tenant?: Tenant) {
     openPaymentStore: (): Promise<PaymentStore> => {
       if (!tenant) throw new Error("Business required");
       return openPaymentStore(db, tenant);
+    },
+    openAssistantStore: (): Promise<AssistantStore> => {
+      if (!tenant) throw new Error("Business required");
+      return openAssistantStore(db, tenant);
+    },
+    openConnectionStore: (): Promise<ConnectionStore> => {
+      if (!tenant) throw new Error("Business required");
+      return openConnectionStore(db, tenant);
     },
     openOperatorChatStore: (): Promise<OperatorChatStore> => {
       if (!tenant) return Promise.reject(new Error("Business scope required"));

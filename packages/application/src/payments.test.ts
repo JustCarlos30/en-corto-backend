@@ -149,7 +149,11 @@ describe("WhatsApp operations", () => {
     expect(
       parseOperation("Cobrar Ana | 1.001 | 2026-12-09T10:00 | Consulta"),
     ).toEqual({ kind: "help" });
-    expect(parseOperation("Aprobar todo")).toEqual({ kind: "help" });
+    // ADR 0014: "todo" se limita al plan vigente de la operadora, nunca a cobros sueltos.
+    expect(parseOperation("Aprobar todo")).toEqual({
+      kind: "approvePlan",
+      items: "all",
+    });
     const day = (n: number) =>
       `Cobrar ${Array.from(
         { length: n },

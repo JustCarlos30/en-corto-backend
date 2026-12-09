@@ -23,7 +23,8 @@
     "clean": "rm -rf apps/*/dist packages/*/dist packages/adapters/*/dist .turbo apps/*/.turbo packages/*/.turbo packages/adapters/*/.turbo testing/*/.turbo",
     "secrets:scan": ".tools/bin/gitleaks git . --config .gitleaks.toml --ignore-gitleaks-allow --redact=100 --no-banner",
     "setup:tools": "bash scripts/setup-gitleaks.sh && bash scripts/setup-terraform.sh",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "oauth:keys": "node scripts/oauth-keys.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

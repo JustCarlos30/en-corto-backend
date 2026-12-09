@@ -50,6 +50,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@yacayo/adapter-cipher':
+        specifier: workspace:*
+        version: link:../../packages/adapters/cipher
+      '@yacayo/adapter-google':
+        specifier: workspace:*
+        version: link:../../packages/adapters/google
       '@yacayo/adapter-kapso':
         specifier: workspace:*
         version: link:../../packages/adapters/kapso
@@ -109,6 +115,12 @@ importers:
       '@yacayo/adapter-cep':
         specifier: workspace:*
         version: link:../../packages/adapters/cep
+      '@yacayo/adapter-cipher':
+        specifier: workspace:*
+        version: link:../../packages/adapters/cipher
+      '@yacayo/adapter-google':
+        specifier: workspace:*
+        version: link:../../packages/adapters/google
       '@yacayo/adapter-kapso':
         specifier: workspace:*
         version: link:../../packages/adapters/kapso
@@ -146,6 +158,38 @@ importers:
       saxes:
         specifier: 6.0.0
         version: 6.0.0
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 'catalog:'
+        version: 1.9.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.7.2
+      vitest:
+        specifier: 'catalog:'
+        version: 2.1.8(@types/node@22.15.3)(lightningcss@1.33.0)
+
+  packages/adapters/cipher:
+    dependencies:
+      '@yacayo/application':
+        specifier: workspace:*
+        version: link:../../application
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 'catalog:'
+        version: 1.9.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.7.2
+      vitest:
+        specifier: 'catalog:'
+        version: 2.1.8(@types/node@22.15.3)(lightningcss@1.33.0)
+
+  packages/adapters/google:
+    dependencies:
+      '@yacayo/application':
+        specifier: workspace:*
+        version: link:../../application
     devDependencies:
       '@biomejs/biome':
         specifier: 'catalog:'
@@ -2358,10 +2402,6 @@ packages:
     resolution: {integrity: sha512-VYL8zLoNTBxVOrJBbDuRgDWa3i+mfQgDTrL8Ah9QXZ7ax4Dsj0MSq5bYgytRnDVVe+njoKnfsYkH3HzqVj5UZA==}
     engines: {node: '>=18'}
     hasBin: true
-
-  postcss@8.5.33:
-    resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
-    engines: {node: ^10 || ^12 || >=14}
 
   postcss@8.5.34:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
@@ -4884,12 +4924,6 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.2
 
-  postcss@8.5.33:
-    dependencies:
-      nanoid: 3.3.20
-      picocolors: 1.1.1
-      source-map-js: 1.2.4
-
   postcss@8.5.34:
     dependencies:
       nanoid: 3.3.20
@@ -5314,7 +5348,7 @@ snapshots:
   vite@5.4.21(@types/node@22.15.3)(lightningcss@1.33.0):
     dependencies:
       esbuild: 0.21.5
-      postcss: 8.5.33
+      postcss: 8.5.34
       rollup: 4.68.8
     optionalDependencies:
       '@types/node': 22.15.3

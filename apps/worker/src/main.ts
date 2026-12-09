@@ -14,8 +14,10 @@ import {
   createOperatorReply,
   processNextBusinessLogin,
 } from "./business-access.js";
+import { createConnectionFlows } from "./connections.js";
 import { runWorker } from "./index.js";
 import { createPaymentFlows } from "./payments/flows.js";
+import type { PaymentPorts } from "./payments/ports.js";
 import { createOperatorChatTask } from "./tasks/operator-chat.js";
 import { templatesEnabled } from "./tasks/templates.js";
 
@@ -27,6 +29,7 @@ function paymentFlows(
   store: PaymentStore,
   notify: (operatorId: string, id: string, text: string) => Promise<void>,
   hasOperator: (id: string) => boolean,
+  extras: Pick<PaymentPorts, "assistant" | "connections">,
 ) {
   const config = cfg.payments;
   const business = cfg.business;
@@ -65,6 +68,7 @@ function paymentFlows(
     notify,
     hasOperator,
     now: () => new Date(),
+    ...extras,
   });
 }
 
@@ -94,8 +98,24 @@ async function main() {
     const reply = business && createOperatorReply(business);
     const payments =
       cfg.payments && reply && directory
-        ? paymentFlows(cfg, await mongo.openPaymentStore(), reply, (id) =>
-            directory.has(id),
+        ? paymentFlows(
+            cfg,
+            await mongo.openPaymentStore(),
+            reply,
+            (id) => directory.has(id),
+            {
+              assistant: await mongo.openAssistantStore(),
+              ...(business && cfg.connections
+                ? {
+                    connections: createConnectionFlows(
+                      cfg.connections,
+                      await mongo.openConnectionStore(),
+                      business,
+                      cfg.mode,
+                    ),
+                  }
+                : {}),
+            },
           )
         : undefined;
     const patientScope =

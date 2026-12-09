@@ -1,7 +1,9 @@
 import type {
+  AssistantStore,
   BusinessAuthStore,
   BusinessUsage,
   ClaimChatTemplate,
+  ConnectionStore,
   OperatorChatStore,
   PaymentStore,
   TemplateStore,
@@ -29,6 +31,8 @@ export async function connectTemplateStore(
   usage: () => Promise<BusinessUsage>;
   close: () => Promise<void>;
   openPaymentStore: () => Promise<PaymentStore>;
+  openAssistantStore: () => Promise<AssistantStore>;
+  openConnectionStore: () => Promise<ConnectionStore>;
 }> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant

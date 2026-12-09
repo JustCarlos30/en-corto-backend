@@ -2,11 +2,13 @@ import type { createCepVerifier } from "@yacayo/adapter-cep";
 import type { createMediaDownloader } from "@yacayo/adapter-kapso";
 import type { createProposalInterpreter } from "@yacayo/adapter-llm";
 import type {
+  AssistantStore,
   Operation,
   PaymentGateway,
   PaymentStore,
 } from "@yacayo/application";
 import type { readWorkerConfig } from "@yacayo/config";
+import type { ConnectionFlows } from "../connections.js";
 
 type PaymentsConfig = NonNullable<
   ReturnType<typeof readWorkerConfig>["payments"]
@@ -33,4 +35,8 @@ export interface PaymentPorts {
   notify: (operatorId: string, id: string, text: string) => Promise<void>;
   hasOperator: (id: string) => boolean;
   now: () => Date;
+  // Asistente multiacción (ADR 0014); sin él, Proponer arma un solo borrador.
+  assistant?: AssistantStore;
+  // Conexiones OAuth de solo lectura (ADR 0015).
+  connections?: ConnectionFlows;
 }

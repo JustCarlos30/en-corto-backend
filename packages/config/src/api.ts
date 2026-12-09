@@ -1,5 +1,6 @@
 import { readBaseConfig } from "./base.js";
 import { readBusinessConfig } from "./business-access.js";
+import { readConnectionsConfig } from "./connections.js";
 import { type Env, integer, required } from "./env.js";
 import { readApiPayments } from "./payments.js";
 import { readTestChat } from "./templates.js";
@@ -37,6 +38,7 @@ export function readApiConfig(env: Env) {
     ...base,
     port,
     payments: readApiPayments(env),
+    connections: readConnectionsConfig(env, "api"),
     business:
       business && secret && exchangeLimits
         ? { ...business, secret, exchangeLimits }
