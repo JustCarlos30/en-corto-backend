@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_DRAFTS, executeOperation, parseOperation } from "./operations.js";
+import { MAX_DRAFTS, executeOperation, parseOperation } from "./index.js";
 import {
   type Charge,
   type PaymentEvent,
@@ -8,7 +8,7 @@ import {
   paymentMatches,
   reconcilePayment,
   runPaymentMaintenance,
-} from "./payments.js";
+} from "./index.js";
 const now = new Date("2026-12-08T12:00:00Z");
 const charge: Charge = {
   id: "abcdef0123456789",

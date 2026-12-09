@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { KAPSO_API } from "./http.js";
 
 async function bytes(response: Response, max: number): Promise<Buffer> {
   if (!response.ok || !response.body) throw new Error("Media unavailable");
@@ -38,7 +39,7 @@ export function createMediaDownloader(options: {
       (
         await bytes(
           await transport(
-            `https://api.kapso.ai/meta/whatsapp/v24.0/${id}?phone_number_id=${options.phoneNumberId}`,
+            `${KAPSO_API}/${id}?phone_number_id=${options.phoneNumberId}`,
             {
               headers: { "X-API-Key": options.apiKey },
               redirect: "error",

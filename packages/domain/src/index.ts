@@ -1,38 +1,21 @@
 export const packageName = "@yacayo/domain";
 
-export type TemplateName = "recordatorio" | "confirmacion";
-export type TestMode = "preview" | "live";
-
-export const templates: Record<TemplateName, string> = {
-  recordatorio:
-    "PRUEBA: Te recordamos tu cita. Este mensaje es solo de prueba.",
-  confirmacion:
-    "PRUEBA: Tu cita está confirmada. Este mensaje es solo de prueba.",
-};
-
-export function isTemplateName(value: unknown): value is TemplateName {
-  return value === "recordatorio" || value === "confirmacion";
-}
-
-export interface TemplateJob {
-  id: string;
-  template: TemplateName;
-  mode: TestMode;
-  status:
-    | "queued"
-    | "processing"
-    | "previewed"
-    | "accepted"
-    | "failed"
-    | "unknown";
-  createdAt: string;
-  updatedAt: string;
-  preview?: string;
-  providerMessageId?: string;
-  operatorId?: string;
-}
-
-export type JobOutcome =
-  | { status: "previewed"; preview: string }
-  | { status: "accepted"; providerMessageId: string }
-  | { status: "failed" | "unknown" };
+export {
+  type JobOutcome,
+  type TemplateJob,
+  type TemplateName,
+  type TestMode,
+  isTemplateName,
+  templates,
+} from "./templates.js";
+export { BUSINESS_SESSION_MS, LOGIN_LINK_MS } from "./access.js";
+export { validDay, validInstant } from "./time.js";
+export type {
+  Attendance,
+  Charge,
+  Patient,
+  PaymentStatus,
+} from "./payments/charge.js";
+export type { PaymentEvent, PaymentTransaction } from "./payments/event.js";
+export { formatPesos, moneyMinor } from "./payments/money.js";
+export { paymentMatches } from "./payments/match.js";

@@ -10,9 +10,9 @@ import {
   it,
   vi,
 } from "vitest";
-import { openBusinessAuthStore } from "./business-access.js";
+import { openBusinessAuthStore } from "./business-access/store.js";
 import { connectTemplateStore } from "./index.js";
-import { openOperatorChatStore } from "./operator-chat.js";
+import { openOperatorChatStore } from "./operator-chat/store.js";
 
 const now = new Date(Math.ceil(Date.now() / 1_000) * 1_000);
 const later = (ms: number) => new Date(now.getTime() + ms);

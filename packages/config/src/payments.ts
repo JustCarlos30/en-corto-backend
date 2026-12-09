@@ -1,9 +1,8 @@
-type Env = Readonly<Record<string, string | undefined>>;
-function required(env: Env, key: string, pattern = /^\S+$/): string {
-  const value = env[key]?.trim();
-  if (!value || !pattern.test(value)) throw new Error(`Revisa ${key}`);
-  return value;
-}
+import { type Env, required } from "./env.js";
+import { readLlmConfig } from "./llm.js";
+
+// Cobros con PEY y verificación CEP; desactivados salvo PAYMENTS_ENABLED=1.
+
 function common(env: Env) {
   if (!env.PAYMENTS_ENABLED || env.PAYMENTS_ENABLED === "0") return undefined;
   if (env.PAYMENTS_ENABLED !== "1" || !env.BUSINESS_ID)
@@ -17,33 +16,38 @@ function common(env: Env) {
     ),
   };
 }
+
+/** Mapa opcional clave SPEI de 5 dígitos → nombre de banco para CEP. */
+function readBankNames(env: Env): Record<string, string> {
+  if (!env.CEP_BANK_NAMES) return {};
+  const parsed: unknown = JSON.parse(env.CEP_BANK_NAMES);
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed) ||
+    !Object.entries(parsed).every(
+      ([key, value]) =>
+        /^\d{5}$/.test(key) &&
+        typeof value === "string" &&
+        value.length > 0 &&
+        value.length <= 100,
+    )
+  )
+    throw new Error("Revisa CEP_BANK_NAMES");
+  return parsed as Record<string, string>;
+}
+
 export function readApiPayments(env: Env) {
   const base = common(env);
   return base
     ? { ...base, secret: required(env, "PEY_WEBHOOK_SECRET") }
     : undefined;
 }
+
 export function readWorkerPayments(env: Env, mode: "preview" | "live") {
   const base = common(env);
   if (!base) return undefined;
-  let bankNames: Record<string, string> = {};
-  if (env.CEP_BANK_NAMES) {
-    const parsed: unknown = JSON.parse(env.CEP_BANK_NAMES);
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed) ||
-      !Object.entries(parsed).every(
-        ([key, value]) =>
-          /^\d{5}$/.test(key) &&
-          typeof value === "string" &&
-          value.length > 0 &&
-          value.length <= 100,
-      )
-    )
-      throw new Error("Revisa CEP_BANK_NAMES");
-    bankNames = parsed as Record<string, string>;
-  }
+  const bankNames = readBankNames(env);
   return {
     ...base,
     apiKey: mode === "live" ? required(env, "PEY_API_KEY") : "",
@@ -53,13 +57,7 @@ export function readWorkerPayments(env: Env, mode: "preview" | "live") {
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean),
-    llm: env.LLM_API_KEY
-      ? {
-          apiKey: required(env, "LLM_API_KEY"),
-          model: required(env, "LLM_MODEL"),
-          audioModel: required(env, "LLM_AUDIO_MODEL"),
-        }
-      : undefined,
+    llm: readLlmConfig(env),
     cep: env.PAYMENT_RECEIVER_CLABE
       ? {
           clabe: required(env, "PAYMENT_RECEIVER_CLABE", /^\d{18}$/),

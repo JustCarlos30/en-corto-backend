@@ -9,8 +9,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { openBusinessAuthStore } from "./business-access.js";
-import { openBusinessExchangeLimit } from "./business-exchange-limit.js";
+import { openBusinessExchangeLimit } from "./business-access/exchange-limit.js";
+import { openBusinessAuthStore } from "./business-access/store.js";
 
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");

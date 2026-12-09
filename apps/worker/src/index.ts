@@ -1,10 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  type TemplateSender,
-  type TemplateStore,
-  type TestMode,
-  processNextTemplate,
+import type {
+  TemplateSender,
+  TemplateStore,
+  TestMode,
 } from "@yacayo/application";
+import { processTemplates } from "./tasks/templates.js";
 
 export interface WorkerDependencies {
   store: TemplateStore;
@@ -20,6 +20,7 @@ export interface WorkerDependencies {
   onError?: () => void;
 }
 
+// Bucle del worker: lanza las tareas activas en paralelo y espera pollMs.
 export async function runWorker(deps: WorkerDependencies): Promise<void> {
   if (!Number.isFinite(deps.pollMs) || deps.pollMs < 1) {
     throw new Error("Invalid worker polling configuration");
@@ -29,19 +30,11 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     if (deps.processLogin) work.push(deps.processLogin());
     if (deps.processChat) work.push(deps.processChat());
     if (deps.processPayments) work.push(deps.processPayments());
-    if (deps.templatesEnabled !== false)
-      work.push(
-        processNextTemplate(
-          deps.store,
-          deps.mode,
-          deps.sender,
-          deps.now ?? (() => new Date().toISOString()),
-        ),
-      );
+    if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
     for (const task of await Promise.allSettled(work)) {
       if (task.status === "rejected") deps.onError?.();
     }
-    // Always wait, including after failures. Claimed ambiguous jobs are never requeued here.
+    // Siempre espera, también tras fallos. Los trabajos ambiguos reclamados nunca se reencolan aquí.
     try {
       await sleep(deps.pollMs, undefined, { signal: deps.signal });
     } catch (error) {

@@ -1,82 +1,58 @@
-import type {
-  JobOutcome,
-  TemplateJob,
-  TemplateName,
-  TestMode,
-} from "@yacayo/domain";
-import { templateOutcome } from "./template-execution.js";
-export { enqueueTemplateTest } from "./template-execution.js";
+export const packageName = "@yacayo/application";
 
+// Dominio reexportado por compatibilidad con adapters y apps.
 export {
-  type IncomingTestReply,
-  type TestReplyStore,
-  type TestReplySummary,
-  recordTestReply,
-} from "./test-replies.js";
-
-export {
+  type Attendance,
+  type Charge,
   type JobOutcome,
+  type Patient,
+  type PaymentEvent,
+  type PaymentStatus,
+  type PaymentTransaction,
   type TemplateJob,
   type TemplateName,
   type TestMode,
+  BUSINESS_SESSION_MS,
+  LOGIN_LINK_MS,
   isTemplateName,
+  moneyMinor,
+  paymentMatches,
   templates,
 } from "@yacayo/domain";
 
-export const packageName = "@yacayo/application";
-export * from "./payments.js";
-export * from "./operations.js";
+// Puertos.
+export type {
+  BusinessAuthStore,
+  BusinessUsage,
+} from "./ports/business-auth-store.js";
+export type {
+  ChatTask,
+  ChatTemplateResult,
+  ClaimChatTemplate,
+  OperatorChatStore,
+  OperatorCommand,
+  OperatorMessage,
+} from "./ports/operator-chat-store.js";
+export type { PaymentGateway } from "./ports/payment-gateway.js";
+export type { PaymentStore } from "./ports/payment-store.js";
+export type { TemplateSender } from "./ports/template-sender.js";
+export type { TemplateStore } from "./ports/template-store.js";
+export type {
+  IncomingTestReply,
+  TestReplyStore,
+  TestReplySummary,
+} from "./ports/test-reply-store.js";
 
-export {
-  processNextOperatorCommand,
-  type OperatorCommand,
-  type OperatorMessage,
-  type ChatTask,
-  type OperatorChatStore,
-  type ChatTemplateResult,
-  type ClaimChatTemplate,
-} from "./operator-chat.js";
+// Casos de uso.
+export { enqueueTemplateTest } from "./use-cases/enqueue-template-test.js";
+export { processNextOperatorCommand } from "./use-cases/process-next-operator-command.js";
+export { processNextTemplate } from "./use-cases/process-next-template.js";
+export { reconcilePayment } from "./use-cases/reconcile-payment.js";
+export { recordTestReply } from "./use-cases/record-test-reply.js";
+export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 
-export interface TemplateStore {
-  insert(job: TemplateJob): Promise<void>;
-  get(id: string): Promise<TemplateJob | null>;
-  /** Atomically move one queued job of this mode to processing; never reclaim it. */
-  claim(mode: TestMode, at: string): Promise<TemplateJob | null>;
-  /** Persist an outcome without requeueing, including after a persistence error. */
-  finish(id: string, outcome: JobOutcome, at: string): Promise<void>;
-}
-
-export interface TemplateSender {
-  /** The adapter owns the single configured destination. */
-  send(
-    template: TemplateName,
-  ): Promise<
-    | { status: "accepted"; providerMessageId: string }
-    | { status: "failed" | "unknown" }
-  >;
-}
-
-export async function processNextTemplate(
-  store: TemplateStore,
-  mode: TestMode,
-  sender: TemplateSender | null,
-  now: () => string,
-): Promise<boolean> {
-  if (mode === "live" && sender === null) {
-    throw new Error("El modo live requiere un sender configurado.");
-  }
-
-  const job = await store.claim(mode, now());
-  if (job === null) return false;
-
-  const outcome = await templateOutcome(job.template, mode, sender);
-  await store.finish(job.id, outcome, now());
-  return true;
-}
-
-export {
-  type BusinessAuthStore,
-  type BusinessUsage,
-  BUSINESS_SESSION_MS,
-  LOGIN_LINK_MS,
-} from "./business-access.js";
+// Operaciones de pagos por chat.
+export { executeOperation } from "./operations/execute.js";
+export { operationsHelp } from "./operations/help.js";
+export { MAX_DRAFTS, type Operation } from "./operations/operation.js";
+export { parseOperation } from "./operations/parse.js";

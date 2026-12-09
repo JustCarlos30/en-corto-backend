@@ -1,0 +1,36 @@
+import type { Operation, OperatorCommand, TestMode } from "@yacayo/application";
+
+// Comando de chat del operador persistido y parámetros de reclamo/retención.
+export type ChatRecord = {
+  _id: string;
+  businessId: string;
+  mode: TestMode;
+  messageKey: string;
+  operatorId: string;
+  command: OperatorCommand;
+  operation?: Operation;
+  grantId: string | null;
+  status: "queued" | "processing" | "done" | "denied" | "unknown";
+  sentAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+  claimedAt?: Date;
+  purgeAt: Date;
+};
+
+export const CLAIM_MS = 300_000;
+export const RETENTION_MS = 86_400_000;
+export const timeoutMS = 2_000;
+export const writeOptions = {
+  timeoutMS,
+  writeConcern: { w: "majority" as const },
+};
+export const commands = new Set([
+  "recordatorio",
+  "confirmacion",
+  "uso",
+  "ultima-respuesta",
+  "ayuda",
+  "salir",
+  "operacion",
+]);

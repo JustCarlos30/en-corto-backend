@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { openBusinessAuthStore } from "./business-access.js";
+import { openBusinessAuthStore } from "./business-access/store.js";
 
 // Keep TTL fixtures near the actual clock, aligned to a future UTC minute.
 const now = new Date((Math.floor(Date.now() / 60_000) + 2) * 60_000);

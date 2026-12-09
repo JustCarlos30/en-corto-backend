@@ -1,4 +1,4 @@
-type Env = Readonly<Record<string, string | undefined>>;
+import type { Env } from "./env.js";
 
 // Provisioned by the deployment operator, never by an incoming HTTP request.
 export function readBusinessConfig(env: Env, mode: "preview" | "live") {

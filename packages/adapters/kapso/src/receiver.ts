@@ -1,5 +1,9 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { IncomingTestReply } from "@yacayo/application";
+import { type Headers, header, object, phone, strictJson } from "./http.js";
+import { validKapsoSignature } from "./signature.js";
+
+// Decodifica mensajes entrantes de Kapso firmados para un único chat.
 
 export type KapsoReceiverOptions = {
   secret: string;
@@ -13,44 +17,6 @@ export type KapsoDecodeResult =
   | { kind: "invalid"; status: 400 | 401 }
   | { kind: "ignored" }
   | { kind: "reply"; reply: IncomingTestReply };
-
-type Headers = Record<string, string | string[] | undefined>;
-type ObjectValue = Record<string, unknown>;
-
-function object(value: unknown): ObjectValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as ObjectValue)
-    : {};
-}
-
-// Ambiguous/duplicated headers are never combined, including case variants.
-function header(headers: Headers, name: string): string | undefined {
-  const matches = Object.entries(headers).filter(
-    ([key]) => key.toLowerCase() === name,
-  );
-  const value = matches.length === 1 ? matches[0]?.[1] : undefined;
-  return typeof value === "string" ? value : undefined;
-}
-
-function phone(value: unknown): string | undefined {
-  return typeof value === "string" && /^\+?\d{7,15}$/.test(value)
-    ? value.replace(/^\+/, "")
-    : undefined;
-}
-
-export function validKapsoSignature(
-  raw: Buffer,
-  headers: Headers,
-  secret: string,
-): boolean {
-  const signature = header(headers, "x-webhook-signature");
-  if (!secret || !signature || !/^[a-fA-F0-9]{64}$/.test(signature))
-    return false;
-  return timingSafeEqual(
-    createHmac("sha256", secret).update(raw).digest(),
-    Buffer.from(signature, "hex"),
-  );
-}
 
 function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -126,9 +92,7 @@ export function createKapsoReceiver(options: KapsoReceiverOptions): {
       let parsed: unknown;
       try {
         // Reject invalid UTF-8 rather than silently replacing bytes in answers.
-        parsed = JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(raw),
-        );
+        parsed = strictJson(raw);
       } catch {
         return { kind: "invalid", status: 400 };
       }

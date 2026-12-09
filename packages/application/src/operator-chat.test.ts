@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type ChatTask, processNextOperatorCommand } from "./operator-chat.js";
+import { type ChatTask, processNextOperatorCommand } from "./index.js";
 
 function fixture(command: ChatTask["command"]) {
   const task: ChatTask = {

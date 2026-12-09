@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { BANXICO, verdict } from "./banxico.js";
+import { verdict } from "./banxico-html.js";
+import { BANXICO } from "./banxico.js";
 import { type ExpectedCep, createCepVerifier } from "./index.js";
 import { MAX_XML_BYTES, parseCep } from "./xml.js";
 

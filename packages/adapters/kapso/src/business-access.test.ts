@@ -5,7 +5,7 @@ import {
   createOperatorDecoder,
   operatorDirectory,
   sendKapsoLoginLink,
-} from "./business-access.js";
+} from "./index.js";
 
 const options = {
   businessId: "business-synthetic",

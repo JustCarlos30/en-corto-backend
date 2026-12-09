@@ -1,0 +1,58 @@
+import type { Collection, Db, Document } from "mongodb";
+import type { ChargeDoc, EventDoc, PatientDoc, Scope } from "./documents.js";
+
+// Colecciones del alcance de pagos y clave de persistencia por negocio/modo.
+export type PaymentContext = {
+  scope: Scope;
+  charges: Collection<ChargeDoc>;
+  events: Collection<EventDoc>;
+  patients: Collection<PatientDoc>;
+  grants: Collection<Document>;
+  key: (id: string) => string;
+};
+
+export function paymentCollections(db: Db, scope: Scope): PaymentContext {
+  return {
+    scope,
+    charges: db.collection<ChargeDoc>("payment_charges"),
+    events: db.collection<EventDoc>("payment_events"),
+    patients: db.collection<PatientDoc>("payment_patients"),
+    grants: db.collection("business_auth_requests"),
+    key: (id: string) => JSON.stringify([scope.businessId, scope.mode, id]),
+  };
+}
+
+// Índices de cargos, eventos y pacientes; el orden de creación se conserva.
+export async function ensurePaymentIndexes({
+  charges,
+  events,
+  patients,
+}: PaymentContext): Promise<void> {
+  await Promise.all([
+    charges.createIndex(
+      { businessId: 1, mode: 1, transactionKey: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { transactionKey: { $type: "string" } },
+      },
+    ),
+    charges.createIndex(
+      { businessId: 1, mode: 1, evidenceKey: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { evidenceKey: { $type: "string" } },
+      },
+    ),
+    charges.createIndex({ businessId: 1, mode: 1, status: 1, nextCheck: 1 }),
+    charges.createIndex({
+      businessId: 1,
+      mode: 1,
+      reminderState: 1,
+      reminderAt: 1,
+    }),
+    charges.createIndex({ businessId: 1, mode: 1, notification: 1 }),
+    events.createIndex({ businessId: 1, mode: 1, status: 1, dueAt: 1 }),
+    events.createIndex({ businessId: 1, mode: 1, transactionId: 1 }),
+    patients.createIndex({ businessId: 1, mode: 1, aliasKey: 1 }),
+  ]);
+}

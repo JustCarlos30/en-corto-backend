@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => ({
   openBusinessAuthStore: vi.fn(),
 }));
 
-vi.mock("./business-access.js", () => ({
+vi.mock("./business-access/store.js", () => ({
   openBusinessAuthStore: fake.openBusinessAuthStore,
 }));
 

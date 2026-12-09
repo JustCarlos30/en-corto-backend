@@ -1,0 +1,36 @@
+import type { createCepVerifier } from "@yacayo/adapter-cep";
+import type { createMediaDownloader } from "@yacayo/adapter-kapso";
+import type { createProposalInterpreter } from "@yacayo/adapter-llm";
+import type {
+  Operation,
+  PaymentGateway,
+  PaymentStore,
+} from "@yacayo/application";
+import type { readWorkerConfig } from "@yacayo/config";
+
+type PaymentsConfig = NonNullable<
+  ReturnType<typeof readWorkerConfig>["payments"]
+>;
+
+// Datos bancarios del receptor para validar CEP; ausente si no se configuró.
+export type CepSettings = PaymentsConfig["cep"];
+
+// Entrada que el chat delega a interpretación (texto libre o archivo).
+export type InterpretInput = Extract<Operation, { kind: "proposal" | "media" }>;
+
+// Puertos que main.ts construye a partir de adapters e inyecta en los flujos.
+export interface PaymentPorts {
+  store: PaymentStore;
+  gateway: PaymentGateway;
+  simulated: boolean;
+  reminderTemplate: string;
+  cep: CepSettings;
+  llm: ReturnType<typeof createProposalInterpreter> | undefined;
+  download: ReturnType<typeof createMediaDownloader>;
+  verifyCep: ReturnType<typeof createCepVerifier>;
+  // Envía la plantilla de recordatorio real; false si no es posible.
+  sendReminder: (phone: string) => Promise<boolean>;
+  notify: (operatorId: string, id: string, text: string) => Promise<void>;
+  hasOperator: (id: string) => boolean;
+  now: () => Date;
+}
