@@ -1,7 +1,8 @@
 name: release
 # Despliegue manual desde main con credenciales temporales (OIDC). Cada job
 # asume su propio rol desde su propio environment: publicar imágenes no
-# permite desplegar y desplegar no permite publicar.
+# permite desplegar y desplegar no permite publicar. La landing (site) va
+# aparte y solo puede escribir en su bucket.
 on:
   workflow_dispatch:
 
@@ -65,3 +66,42 @@ jobs:
       - run: .tools/bin/terraform -chdir=infra/aws/runtime init -input=false -lockfile=readonly -backend-config=backend.tfbackend
       - run: .tools/bin/terraform -chdir=infra/aws/runtime apply -input=false -auto-approve
       - run: bash scripts/aws/verify.sh
+
+  site:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release-site
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @yacayo/landing...
+      - name: Build
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          PUBLIC_WHATSAPP: ${{ vars.PUBLIC_WHATSAPP }}
+          PUBLIC_AUTHOR: ${{ vars.PUBLIC_AUTHOR }}
+          PUBLIC_REPO_URL: ${{ vars.PUBLIC_REPO_URL }}
+          PUBLIC_PROOF_AMOUNT: ${{ vars.PUBLIC_PROOF_AMOUNT }}
+          PUBLIC_PROOF_FOLIO: ${{ vars.PUBLIC_PROOF_FOLIO }}
+          PUBLIC_PROOF_DATE: ${{ vars.PUBLIC_PROOF_DATE }}
+          PUBLIC_PROOF_CEP_URL: ${{ vars.PUBLIC_PROOF_CEP_URL }}
+        run: pnpm --filter @yacayo/landing build
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: site-${{ github.run_id }}
+      - run: bash scripts/aws/assert-temporary-credentials.sh
+      - env:
+          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+          SITE_DISTRIBUTION_ID: ${{ vars.SITE_DISTRIBUTION_ID }}
+        run: bash scripts/aws/publish-site.sh
