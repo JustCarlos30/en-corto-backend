@@ -11,3 +11,14 @@ secrets/
 *.sarif
 *.sarif.gz
 *.log
+.tools/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.tfbackend
+*.local.tf
+crash.log
+crash.*.log

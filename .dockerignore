@@ -23,3 +23,10 @@ scripts/cybops
 testing/e2e/*.mjs
 testing/e2e/support
 **/*.test.ts
+.tools
+infra
+**/.terraform
+**/*.tfstate*
+**/*.tfplan
+**/*.tfvars*
+**/*.tfbackend
