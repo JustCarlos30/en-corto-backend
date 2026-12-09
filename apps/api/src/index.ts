@@ -7,6 +7,7 @@ import { businessSessions } from "./business-access.js";
 import { HttpError, replyFailure } from "./http/respond.js";
 import { accessPageRoute } from "./http/routes/access-page.js";
 import { authRoute } from "./http/routes/auth.js";
+import { connectionsRoute } from "./http/routes/connections.js";
 import { healthRoute } from "./http/routes/health.js";
 import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
@@ -21,6 +22,9 @@ export function createApi(deps: ApiDependencies) {
   if (deps.mode === "live" && !deps.business) {
     throw new Error("Live API requires business configuration");
   }
+  if (deps.connections && !deps.business) {
+    throw new Error("Connections require business configuration");
+  }
   if (deps.receiver && (!deps.replyStore || (!deps.token && !deps.business))) {
     throw new Error(
       "Webhook API requires storage and authentication configuration",
@@ -34,6 +38,10 @@ export function createApi(deps: ApiDependencies) {
       accessPageRoute(deps.business),
       authRoute(deps.business, sessions, clock),
     );
+    if (deps.connections)
+      routes.push(
+        connectionsRoute(deps.business, deps.connections, sessions, clock),
+      );
   }
   routes.push(
     healthRoute(deps),

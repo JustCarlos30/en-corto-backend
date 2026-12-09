@@ -85,12 +85,22 @@ describe("business login decoder", () => {
     "confirmacion to=15555550200",
     "__proto__",
     "toString",
-  ])("does not infer commands or accept parameters: %j", (text) => {
-    const payload = fixture();
-    payload.message.text.body = text;
-    const raw = Buffer.from(JSON.stringify(payload));
-    expect(createOperatorDecoder(options)(raw, signed(raw), now)).toBeNull();
-  });
+  ])(
+    "does not infer commands; free text goes to the assistant verbatim: %j",
+    (text) => {
+      const payload = fixture();
+      payload.message.text.body = text;
+      const raw = Buffer.from(JSON.stringify(payload));
+      const message = createOperatorDecoder(options)(raw, signed(raw), now);
+      // Nunca se vuelve un comando: solo conversación con el asistente (ADR 0016).
+      expect(message?.command).toBe("operacion");
+      expect(message?.operation).toEqual({
+        kind: "proposal",
+        text: text.trim(),
+      });
+      expect(createLoginDecoder(options)(raw, signed(raw), now)).toBeNull();
+    },
+  );
 
   it("operator decoding retains receiver authentication and text-only checks", () => {
     const decode = createOperatorDecoder(options);

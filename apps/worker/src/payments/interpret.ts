@@ -1,4 +1,8 @@
-import { type ChatTask, executeOperation } from "@yacayo/application";
+import {
+  type ChatTask,
+  executeOperation,
+  planFromMessage,
+} from "@yacayo/application";
 import { attachCepEvidence } from "./cep-evidence.js";
 import type { InterpretInput, PaymentPorts } from "./ports.js";
 
@@ -33,6 +37,23 @@ export function createInterpreter(ports: PaymentPorts) {
         image = media;
       }
       if (!llm) return MISSING_INTERPRETER;
+      // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
+      if (ports.assistant)
+        return await planFromMessage({
+          planner: llm.plan,
+          text,
+          ...(image ? { image } : {}),
+          // Medios pueden venir de un paciente: nunca se vuelven memoria.
+          origin: input.kind === "proposal" ? "text" : "media",
+          ...(ports.connections ? { sources: ports.connections.sources } : {}),
+          task,
+          store,
+          assistant: ports.assistant,
+          gateway,
+          allowed,
+          now,
+          simulated,
+        });
       const proposal = await llm.propose(text, now(), image);
       if (!proposal)
         return "No preparé cobros. Si es una captura de transferencia: no cuenta como pago verificado; solo PEY o un CEP de Banxico lo confirman. Para cobrar envía Cobrar Nombre | importe | fecha ISO con zona | concepto.";

@@ -59,7 +59,9 @@ export async function processNextOperatorCommand(
         text =
           d.operation && task.operation
             ? await d.operation(task, allowed)
-            : "Pagos no configurados. Consulta Ayuda.";
+            : task.operation?.kind === "proposal"
+              ? "El asistente todavía no está activado. Escribe Ayuda para ver los comandos."
+              : "Pagos no configurados. Consulta Ayuda.";
         break;
       case "salir":
         await d.chat.signOut(task, d.now());

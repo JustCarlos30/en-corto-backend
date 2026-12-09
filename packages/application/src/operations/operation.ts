@@ -1,4 +1,5 @@
 import type { Attendance } from "@yacayo/domain";
+import type { ConnectionProvider } from "../ports/connection-store.js";
 
 /** Operación de pagos ya validada a partir de un mensaje de la operadora. */
 export type Operation =
@@ -26,10 +27,30 @@ export type Operation =
       /** Transcripción que Kapso adjunta a los audios; nunca se descarga el audio. */
       transcript?: string;
     }
+  | { kind: "approvePlan"; items: number[] | "all" }
+  | { kind: "remember"; subject: string; fact: string }
+  | { kind: "forget"; id: string }
+  | { kind: "memory"; subject?: string }
+  | { kind: "connect" | "disconnect"; provider: ConnectionProvider }
+  | { kind: "connections" }
   | { kind: "help" };
+
+/** Operaciones del asistente: planes aprobables y memoria de la operadora (ADR 0014). */
+export type AssistantOperation = Extract<
+  Operation,
+  { kind: "approvePlan" | "remember" | "forget" | "memory" }
+>;
+
+/** Conexiones OAuth de solo lectura (ADR 0015). */
+export type ConnectionOperation = Extract<
+  Operation,
+  { kind: "connect" | "disconnect" | "connections" }
+>;
 
 /** Máximo de propuestas por mensaje; un día de consultorio cabe en un lote. */
 export const MAX_DRAFTS = 15;
+/** Máximo de pasos numerados en un plan del asistente. */
+export const MAX_PLAN_STEPS = 20;
 
 /** Operación de un tipo concreto. */
 export type OperationOf<K extends Operation["kind"]> = Extract<
