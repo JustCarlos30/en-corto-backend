@@ -42,11 +42,14 @@ export function toTransaction(
   };
 }
 
+const reportedId = (value: unknown) =>
+  typeof value === "string" && idPattern.test(value) ? value : "";
+
 /** Evento codi.pn.payment_received ya autenticado; null si es inválido. */
 export function toPaymentEvent(
   deliveryId: string,
   data: Record<string, unknown>,
-  account: { apiKeyId: string; bankAccountId: string },
+  account: { apiKeyId?: string; bankAccountId?: string },
   now: Date,
 ): PaymentEvent | null {
   const amountMinor = moneyMinor(data.amount);
@@ -66,8 +69,9 @@ export function toPaymentEvent(
     id: deliveryId,
     transactionId: data.transactionId,
     amountMinor,
-    apiKeyId: account.apiKeyId,
-    bankAccountId: account.bankAccountId,
+    // Sin ID configurado se registra el que informa pey, si tiene forma válida.
+    apiKeyId: account.apiKeyId ?? reportedId(data.apiKeyId),
+    bankAccountId: account.bankAccountId ?? reportedId(data.bankAccountId),
     datePaid: Number(data.datePaid),
     ...(chargeId ? { chargeId } : {}),
     ...(typeof metadata.trackingKey === "string" &&
