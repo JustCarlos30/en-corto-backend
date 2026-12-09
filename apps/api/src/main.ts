@@ -9,6 +9,7 @@ import { connectTemplateStore } from "@yacayo/adapter-mongo";
 import { createPeyReceiver } from "@yacayo/adapter-pey";
 import { readApiConfig } from "@yacayo/config";
 import { createExchangeGate } from "./business-access.js";
+import { createApiConnections } from "./connections.js";
 import { createApi } from "./index.js";
 
 async function main() {
@@ -84,6 +85,17 @@ async function main() {
                 business.exchangeLimits,
               ),
             },
+          }
+        : {}),
+      ...(business && operators && cfg.connections
+        ? {
+            connections: createApiConnections(
+              cfg.connections,
+              await mongo.openConnectionStore(),
+              business,
+              cfg.mode,
+              (id) => operators.has(id),
+            ),
           }
         : {}),
       ...(cfg.token ? { token: cfg.token } : {}),

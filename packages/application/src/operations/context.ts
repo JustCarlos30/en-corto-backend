@@ -1,7 +1,11 @@
 import type { ChatTask } from "../ports/operator-chat-store.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
-import type { Operation } from "./operation.js";
+import type {
+  AssistantOperation,
+  ConnectionOperation,
+  Operation,
+} from "./operation.js";
 
 /** Dependencias que recibe executeOperation y comparten los handlers. */
 export type OperationContext = {
@@ -16,4 +20,8 @@ export type OperationContext = {
     operation: Extract<Operation, { kind: "proposal" | "media" }>,
     task: ChatTask,
   ) => Promise<string>;
+  /** Planes aprobables y memoria (ADR 0014); sin él, esos comandos se rechazan. */
+  assistant?: (operation: AssistantOperation) => Promise<string>;
+  /** Conexiones OAuth de solo lectura (ADR 0015). */
+  connections?: (operation: ConnectionOperation) => Promise<string>;
 };

@@ -30,6 +30,20 @@ export interface ApiDependencies {
   replyStore?: TestReplyStore;
   receiver?: TestReplyReceiver;
   business?: BusinessApiAccess;
+  /** Conexiones OAuth de solo lectura (ADR 0015). Requiere business. */
+  connections?: {
+    start(
+      token: string,
+      operatorId: string,
+      now: Date,
+    ): Promise<{ url: string; binding: string } | null>;
+    complete(
+      state: string,
+      binding: string,
+      code: string,
+      now: Date,
+    ): Promise<"connected" | "rejected" | "failed">;
+  };
   payments?: {
     receive(
       raw: Buffer,
