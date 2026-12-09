@@ -253,6 +253,30 @@ describe("plan multiacción", () => {
     expect(gateway.create).not.toHaveBeenCalled();
   });
 
+  it("sin plan vigente, un Sí o No suelto vuelve a la conversación", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const converse = vi.fn(async (text: string) => `asistente: ${text}`);
+    const run = (operation: AssistantOperation) =>
+      executeAssistantOperation({
+        ...deps(p.store, a.store),
+        operation,
+        converse,
+      });
+    expect(await run({ kind: "approvePlan", items: "all", text: "Sí" })).toBe(
+      "asistente: Sí",
+    );
+    expect(await run({ kind: "discardPlan", text: "No" })).toBe(
+      "asistente: No",
+    );
+    // Los comandos explícitos no se reinterpretan.
+    expect(await run({ kind: "approvePlan", items: "all" })).toContain(
+      "No hay un plan vigente",
+    );
+    expect(converse).toHaveBeenCalledTimes(2);
+    expect(p.store.approve).not.toHaveBeenCalled();
+  });
+
   it("sin sesión vigente no consulta ni guarda", async () => {
     const a = memoryAssistant();
     const p = payments();
@@ -288,9 +312,10 @@ describe("plan multiacción", () => {
       expect(parseOperation(yes)).toEqual({
         kind: "approvePlan",
         items: "all",
+        text: yes,
       });
     for (const no of ["No", "Mejor no", "Cancela", "ahorita no"])
-      expect(parseOperation(no)).toEqual({ kind: "discardPlan" });
+      expect(parseOperation(no)).toEqual({ kind: "discardPlan", text: no });
     // Frases con matices van al asistente, nunca aprueban.
     for (const free of [
       "sí, pero a Ana no",

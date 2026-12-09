@@ -43,6 +43,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 allowed,
                 now,
                 simulated,
+                converse: (text) =>
+                  interpret({ kind: "proposal", text }, task, allowed),
               }),
           }
         : {}),

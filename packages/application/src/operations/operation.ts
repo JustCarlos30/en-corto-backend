@@ -27,8 +27,9 @@ export type Operation =
       /** Transcripción que Kapso adjunta a los audios; nunca se descarga el audio. */
       transcript?: string;
     }
-  | { kind: "approvePlan"; items: number[] | "all" }
-  | { kind: "discardPlan" }
+  /** text: el «Sí» o «No» tal cual; sin plan vigente vuelve a ser conversación. */
+  | { kind: "approvePlan"; items: number[] | "all"; text?: string }
+  | { kind: "discardPlan"; text?: string }
   | { kind: "remember"; subject: string; fact: string }
   | { kind: "forget"; id: string }
   | { kind: "memory"; subject?: string }
