@@ -22,12 +22,6 @@ it("does not silently choose models and validates CEP configuration", () => {
   ).toThrow("LLM_MODEL");
   expect(() =>
     readWorkerPayments(
-      { ...common, LLM_API_KEY: "key", LLM_MODEL: "model" },
-      "preview",
-    ),
-  ).toThrow("LLM_AUDIO_MODEL");
-  expect(() =>
-    readWorkerPayments(
       { ...common, PAYMENT_RECEIVER_CLABE: "invalid" },
       "preview",
     ),

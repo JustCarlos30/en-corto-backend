@@ -23,6 +23,8 @@ export type Operation =
       mediaId: string;
       mediaType: "audio" | "image" | "document";
       caption: string;
+      /** Transcripción que Kapso adjunta a los audios; nunca se descarga el audio. */
+      transcript?: string;
     }
   | { kind: "help" };
 
