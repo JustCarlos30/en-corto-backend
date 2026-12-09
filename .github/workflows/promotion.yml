@@ -1,6 +1,7 @@
 name: promotion
 # Impone el orden de integración: feature/* → develop → sbx → main.
 # hotfix/* puede ir directo a sbx o main; después main vuelve a develop.
+# Dependabot apunta a develop (ver .github/dependabot.yml).
 on:
   pull_request:
     branches: [main, sbx, develop]
@@ -27,7 +28,7 @@ jobs:
           case "$BASE" in
             main)    allowed='^(sbx|hotfix/.+)$' ;;
             sbx)     allowed='^(develop|hotfix/.+)$' ;;
-            develop) allowed='^((feature|fix|chore|docs|refactor|test|ci|perf|build|hotfix)/.+|main)$' ;;
+            develop) allowed='^((feature|fix|chore|docs|refactor|test|ci|perf|build|hotfix|dependabot)/.+|main)$' ;;
           esac
           if [[ ! "$HEAD" =~ $allowed ]]; then
             echo "::error::${HEAD} no puede integrarse en ${BASE}. Orden: feature/* → develop → sbx → main."
