@@ -54,6 +54,9 @@ export function createApi(deps: ApiDependencies) {
   });
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
-  server.maxHeadersCount = 32;
+  // CloudFront y el balanceador agregan varias cabeceras a las del proveedor;
+  // con 32 los webhooks reales de Kapso llegaban con 431. El tamaño total sigue
+  // acotado por el límite de 16 KiB de Node.
+  server.maxHeadersCount = 100;
   return server;
 }
