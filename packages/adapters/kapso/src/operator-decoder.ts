@@ -21,6 +21,18 @@ const commands: Readonly<Record<string, OperatorMessage["command"]>> = {
   salir: "salir",
 };
 
+/** Transcripción de Kapso (`message.kapso.transcript.text`), acotada y sin forma libre. */
+function kapsoTranscript(
+  message: InboundPayload["message"],
+): string | undefined {
+  const kapso = (message as { kapso?: { transcript?: { text?: unknown } } })
+    .kapso;
+  const text = kapso?.transcript?.text;
+  return typeof text === "string" && text.trim()
+    ? text.trim().slice(0, 4096)
+    : undefined;
+}
+
 export function createOperatorDecoder(options: {
   businessId: string;
   phoneNumberId: string;
@@ -61,6 +73,8 @@ export function createOperatorDecoder(options: {
           id: string;
           caption?: unknown;
         };
+        const transcript =
+          mediaType === "audio" ? kapsoTranscript(payload.message) : undefined;
         return {
           operatorId,
           messageKey: result.reply.messageKey,
@@ -74,6 +88,7 @@ export function createOperatorDecoder(options: {
               typeof media.caption === "string"
                 ? media.caption.slice(0, 4096)
                 : "",
+            ...(transcript ? { transcript } : {}),
           },
         };
       }
