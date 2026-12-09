@@ -79,6 +79,39 @@ describe("PEY signed events", () => {
     ).toBe("event");
   });
 });
+describe("PEY events without configured IDs", () => {
+  const open = createPeyReceiver({ secret: `whsec_${key.toString("base64")}` });
+  it("still requires the signature and records the IDs pey reports", () => {
+    const signed = delivery();
+    const result = open(signed.raw, signed.headers, now);
+    expect(result).toMatchObject({
+      kind: "event",
+      event: { apiKeyId, bankAccountId, transactionId },
+    });
+    const other = delivery({
+      ...payload,
+      apiKeyId: "01DDDDDDDDDDDDDDDDDDDDDDDD",
+      bankAccountId: "<script>",
+    });
+    expect(open(other.raw, other.headers, now)).toMatchObject({
+      kind: "event",
+      event: { apiKeyId: "01DDDDDDDDDDDDDDDDDDDDDDDD", bankAccountId: "" },
+    });
+    expect(
+      open(
+        signed.raw,
+        { ...signed.headers, "webhook-signature": "v1,AAAA" },
+        now,
+      ),
+    ).toEqual({ kind: "invalid", status: 401 });
+    // Con IDs configurados, un evento de otra cuenta se sigue rechazando.
+    expect(receiver(other.raw, other.headers, now)).toEqual({
+      kind: "invalid",
+      status: 401,
+    });
+  });
+});
+
 describe("PEY transport", () => {
   const charge: Charge = {
     id: "abcdef0123456789",
@@ -122,6 +155,19 @@ describe("PEY transport", () => {
     });
     expect(transport).toHaveBeenCalledTimes(1);
   });
+  it("without a bank account ID lets pey use the account linked to the API key", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("timeout"));
+    await createPeyGateway({ apiKey: "test-key", transport }).create(charge);
+    const body = JSON.parse(String(transport.mock.calls[0]?.[1]?.body));
+    expect(body).not.toHaveProperty("bankAccountId");
+    expect(body.phoneNumber).toBe("5512345678");
+    expect(() =>
+      createPeyGateway({ apiKey: "test-key", bankAccountId: "x", transport }),
+    ).toThrow();
+  });
+
   it("requires valid response IDs; queries never create", async () => {
     const transport = vi
       .fn<typeof fetch>()
