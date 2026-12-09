@@ -39,6 +39,17 @@ export async function executeAssistantOperation(
             .map((f) => `${f.id} «${f.subject}»: ${f.fact}`)
             .join("\n")}\nPara borrar: Olvida ID`;
     }
+    case "discardPlan": {
+      // Reclamar sin ejecutar: el plan queda sin pasos pendientes, de forma atómica.
+      const steps = await d.assistant.claimPlanSteps(
+        d.task.operatorId,
+        "all",
+        d.now(),
+      );
+      return steps.length === 0
+        ? "No hay un plan pendiente."
+        : "Listo, no envié nada. Si quieres otra cosa, dime.";
+    }
     case "approvePlan": {
       const steps = await d.assistant.claimPlanSteps(
         d.task.operatorId,

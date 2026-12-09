@@ -42,6 +42,7 @@ export async function executeOperation(d: OperationContext): Promise<string> {
     case "attendance":
       return recordAttendance(op, d);
     case "approvePlan":
+    case "discardPlan":
     case "remember":
     case "forget":
     case "memory":

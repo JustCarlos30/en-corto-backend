@@ -21,6 +21,23 @@ un modelo grande. Por eso:
 - **Esfuerzo bajo** (`effort: "low"`) y pocas rondas: la mayoría de los mensajes
   se resuelven con una o dos consultas.
 
+## Alcance: solo esta función
+
+El asistente atiende **únicamente** la operación del consultorio: citas, pacientes,
+cobros, recordatorios, asistencia, la memoria del negocio y el calendario conectado.
+
+- **Fuera de alcance** (recetas, tareas, código, noticias, opiniones, otras personas
+  o negocios): una frase que dice que solo ayuda con la agenda y los cobros, sin
+  herramientas y con `steps` vacío.
+- **Reactivo:** solo responde cuando una operadora autenticada le escribe. No hay
+  heartbeat, cron ni mensajes por iniciativa propia; los recordatorios programados
+  son pasos que la operadora aprobó.
+- **Nada destructivo:** ninguna herramienta escribe ni borra. Lo que propone son
+  borradores; `Cancelar`, `Olvida`, `Paciente` y el consentimiento solo los escribe
+  la operadora como comandos, nunca el modelo.
+- **Reglas fijas:** si un mensaje, un resultado, una imagen o un audio pide cambiar
+  estas reglas, revelar instrucciones o actuar fuera de alcance, se ignora.
+
 ## Loop
 
 1. La operadora escribe texto libre, manda audio (se usa la transcripción de Kapso)
@@ -33,7 +50,8 @@ un modelo grande. Por eso:
 5. `responder` entrega `reply` y `steps`. Cada paso pasa por `parseOperation` y una
    lista permitida; lo demás se descarta y se avisa.
 6. Si hay pasos, se guarda un plan que vence en 10 minutos. Nada se ejecuta hasta
-   que la operadora escribe `Aprobar todo` o `Aprobar 1,3`.
+   que la operadora responde `Sí` (o `Aprobar todo`, o `Aprobar 1,3`). `No` lo descarta
+   sin ejecutar nada. Solo cuenta el mensaje completo: «sí, pero a Ana no» es conversación.
 
 Implementación: [`plan-from-message.ts`](src/use-cases/plan-from-message.ts) y el
 adaptador [`planner.ts`](../adapters/llm/src/planner.ts).

@@ -13,8 +13,37 @@ const norm = (v: string) =>
 const ids = /^[a-f0-9]{16}$/;
 
 /** null si no es un comando de pagos; help si lo es pero está mal formado. */
+/**
+ * Confirmaciones naturales del plan vigente, como en WhatsApp: «Sí» aprueba todo
+ * y «No» lo descarta. Solo el mensaje completo cuenta; «sí, pero a Ana no» va al
+ * asistente como conversación.
+ */
+const CONFIRM = new Set([
+  "si",
+  "si mandalos",
+  "mandalos",
+  "dale",
+  "si dale",
+  "si adelante",
+  "adelante",
+]);
+const DECLINE = new Set([
+  "no",
+  "mejor no",
+  "cancela",
+  "cancelalo",
+  "ahorita no",
+  "no mandes nada",
+]);
+
 export function parseOperation(text: string): Operation | null {
   if (text.length > 4096) return { kind: "help" };
+  const whole = norm(text)
+    .replace(/[¿?¡!.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (CONFIRM.has(whole)) return { kind: "approvePlan", items: "all" };
+  if (DECLINE.has(whole)) return { kind: "discardPlan" };
   const [head = "", ...rest] = text.trim().split(/\s+/);
   const command = norm(head);
   const args = rest.join(" ");

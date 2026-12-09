@@ -28,6 +28,7 @@ export type Operation =
       transcript?: string;
     }
   | { kind: "approvePlan"; items: number[] | "all" }
+  | { kind: "discardPlan" }
   | { kind: "remember"; subject: string; fact: string }
   | { kind: "forget"; id: string }
   | { kind: "memory"; subject?: string }
@@ -38,7 +39,7 @@ export type Operation =
 /** Operaciones del asistente: planes aprobables y memoria de la operadora (ADR 0014). */
 export type AssistantOperation = Extract<
   Operation,
-  { kind: "approvePlan" | "remember" | "forget" | "memory" }
+  { kind: "approvePlan" | "discardPlan" | "remember" | "forget" | "memory" }
 >;
 
 /** Conexiones OAuth de solo lectura (ADR 0015). */
