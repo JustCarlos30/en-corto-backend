@@ -1,0 +1,67 @@
+name: release
+# Despliegue manual desde main con credenciales temporales (OIDC). Cada job
+# asume su propio rol desde su propio environment: publicar imágenes no
+# permite desplegar y desplegar no permite publicar.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  images:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release-images
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      images: ${{ steps.publish.outputs.images }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: images-${{ github.run_id }}
+      - id: publish
+        env:
+          IMAGE_REPOSITORIES: ${{ vars.IMAGE_REPOSITORIES }}
+        run: |
+          bash scripts/aws/publish-images.sh
+          echo "images=$(python3 -c 'import json; print(json.dumps(json.load(open("infra/aws/runtime/release.auto.tfvars.json"))))')" >> "$GITHUB_OUTPUT"
+
+  runtime:
+    needs: images
+    runs-on: ubuntu-latest
+    environment: release-runtime
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-terraform.sh
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: runtime-${{ github.run_id }}
+      - env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
+          RUNTIME_TFVARS_JSON: ${{ vars.RUNTIME_TFVARS_JSON }}
+          RELEASE_IMAGES: ${{ needs.images.outputs.images }}
+        run: bash scripts/aws/ci-runtime-config.sh
+      - run: bash scripts/aws/assert-temporary-credentials.sh
+      - run: .tools/bin/terraform -chdir=infra/aws/runtime init -input=false -lockfile=readonly -backend-config=backend.tfbackend
+      - run: .tools/bin/terraform -chdir=infra/aws/runtime apply -input=false -auto-approve
+      - run: bash scripts/aws/verify.sh

@@ -3,11 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 for tool in aws docker git python3; do command -v "$tool" >/dev/null; done
+bash scripts/aws/assert-temporary-credentials.sh
 if [[ -n "$(git status --porcelain)" ]]; then
   echo 'Publica desde un checkout limpio y con los cambios comprometidos para identificar la versión.' >&2
   exit 1
 fi
-repos=$(.tools/bin/terraform -chdir=infra/aws/foundation output -json image_repositories)
+# En CI el rol de imágenes no lee estado: recibe los repositorios por entorno.
+repos="${IMAGE_REPOSITORIES:-$(.tools/bin/terraform -chdir=infra/aws/foundation output -json image_repositories)}"
 release=$(git rev-parse HEAD)
 registry=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["api"].split("/")[0])' "$repos")
 if [[ ! "$registry" =~ ^[0-9]{12}\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]]; then
