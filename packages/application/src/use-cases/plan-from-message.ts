@@ -125,5 +125,5 @@ export async function planFromMessage(
     .map((s) => `${s.n}. ${s.summary}`)
     .join(
       "\n",
-    )}${note}\nRevisa destinatario, importe y fechas. Responde antes de 10 minutos:\nAprobar todo · o elige: Aprobar 1,3`;
+    )}${note}\nRevisa destinatario, importe y fechas. ¿Lo hago? Responde antes de 10 minutos:\nSí · No · o elige: Aprobar 1,3`;
 }

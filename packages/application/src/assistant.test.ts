@@ -12,7 +12,12 @@ import {
 } from "./index.js";
 import { memoryProblem, parseOperation } from "./index.js";
 import type { ChatTask } from "./index.js";
-import type { Charge, PaymentGateway, PaymentStore } from "./index.js";
+import type {
+  AssistantOperation,
+  Charge,
+  PaymentGateway,
+  PaymentStore,
+} from "./index.js";
 
 const now = new Date("2026-12-09T15:00:00Z");
 const task = { id: "task-1", operatorId: "op" } as ChatTask;
@@ -189,7 +194,7 @@ describe("plan multiacción", () => {
     expect(seen[1]).toBe("Herramienta no disponible.");
     expect(p.drafts).toHaveLength(2);
     expect(p.drafts.every((c) => c.status === "draft")).toBe(true);
-    expect(out).toContain("Aprobar todo");
+    expect(out).toContain("Sí · No");
     expect(gateway.create).not.toHaveBeenCalled();
     const steps = a.plan()?.steps as PlanStep[];
     expect(steps.map((s) => [s.n, s.kind])).toEqual([
@@ -226,6 +231,52 @@ describe("plan multiacción", () => {
     expect(a.facts).toHaveLength(1);
   });
 
+  it("No descarta el plan sin ejecutar y un Sí posterior ya no aprueba", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "",
+        steps: ["Cobrar Ana | 500 | 2026-12-10T10:00-06:00 | Consulta"],
+      }),
+      text: "cóbrale a Ana",
+      origin: "text",
+    });
+    const run = (operation: AssistantOperation) =>
+      executeAssistantOperation({ ...deps(p.store, a.store), operation });
+    expect(await run({ kind: "discardPlan" })).toContain("no envié nada");
+    expect(await run({ kind: "approvePlan", items: "all" })).toContain(
+      "No hay un plan vigente",
+    );
+    expect(p.store.approve).not.toHaveBeenCalled();
+    expect(gateway.create).not.toHaveBeenCalled();
+  });
+
+  it("sin plan vigente, un Sí o No suelto vuelve a la conversación", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const converse = vi.fn(async (text: string) => `asistente: ${text}`);
+    const run = (operation: AssistantOperation) =>
+      executeAssistantOperation({
+        ...deps(p.store, a.store),
+        operation,
+        converse,
+      });
+    expect(await run({ kind: "approvePlan", items: "all", text: "Sí" })).toBe(
+      "asistente: Sí",
+    );
+    expect(await run({ kind: "discardPlan", text: "No" })).toBe(
+      "asistente: No",
+    );
+    // Los comandos explícitos no se reinterpretan.
+    expect(await run({ kind: "approvePlan", items: "all" })).toContain(
+      "No hay un plan vigente",
+    );
+    expect(converse).toHaveBeenCalledTimes(2);
+    expect(p.store.approve).not.toHaveBeenCalled();
+  });
+
   it("sin sesión vigente no consulta ni guarda", async () => {
     const a = memoryAssistant();
     const p = payments();
@@ -254,5 +305,24 @@ describe("plan multiacción", () => {
     expect(parseOperation("Aprobar abcdef0123456789")?.kind).toBe("approve");
     expect(parseOperation("Olvida abcdef0123456789")?.kind).toBe("forget");
     expect(parseOperation("Memoria")?.kind).toBe("memory");
+  });
+
+  it("acepta Sí y No solo como mensaje completo", () => {
+    for (const yes of ["Sí", "si", "Sí, mándalos", "¡Dale!", "Adelante."])
+      expect(parseOperation(yes)).toEqual({
+        kind: "approvePlan",
+        items: "all",
+        text: yes,
+      });
+    for (const no of ["No", "Mejor no", "Cancela", "ahorita no"])
+      expect(parseOperation(no)).toEqual({ kind: "discardPlan", text: no });
+    // Frases con matices van al asistente, nunca aprueban.
+    for (const free of [
+      "sí, pero a Ana no",
+      "si cobras a Luis",
+      "no sé",
+      "dale a Ana",
+    ])
+      expect(parseOperation(free)).toBeNull();
   });
 });

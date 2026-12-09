@@ -7,7 +7,11 @@ import type { AssistantDeps } from "./assistant-skills.js";
 
 /** Comandos del asistente que la operadora escribe directamente. */
 export async function executeAssistantOperation(
-  d: AssistantDeps & { operation: AssistantOperation },
+  d: AssistantDeps & {
+    operation: AssistantOperation;
+    /** Sin plan vigente, un «Sí» o «No» suelto contesta una pregunta del asistente. */
+    converse?: (text: string) => Promise<string>;
+  },
 ): Promise<string> {
   const op = d.operation;
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
@@ -39,12 +43,27 @@ export async function executeAssistantOperation(
             .map((f) => `${f.id} «${f.subject}»: ${f.fact}`)
             .join("\n")}\nPara borrar: Olvida ID`;
     }
+    case "discardPlan": {
+      // Reclamar sin ejecutar: el plan queda sin pasos pendientes, de forma atómica.
+      const steps = await d.assistant.claimPlanSteps(
+        d.task.operatorId,
+        "all",
+        d.now(),
+      );
+      if (steps.length === 0 && op.text && d.converse)
+        return d.converse(op.text);
+      return steps.length === 0
+        ? "No hay un plan pendiente."
+        : "Listo, no envié nada. Si quieres otra cosa, dime.";
+    }
     case "approvePlan": {
       const steps = await d.assistant.claimPlanSteps(
         d.task.operatorId,
         op.items,
         d.now(),
       );
+      if (steps.length === 0 && op.text && d.converse)
+        return d.converse(op.text);
       if (steps.length === 0)
         return "No hay un plan vigente con esos pasos pendientes. Pide uno nuevo.";
       const lines: string[] = [];

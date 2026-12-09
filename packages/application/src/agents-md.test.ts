@@ -23,3 +23,11 @@ it("persona routes every catalog tool and documents the same plan steps", () => 
     expect(spec).toContain(`\`${step} `);
   expect(spec).toContain("claude-haiku-5-5");
 });
+
+it("keeps the scope rule in both the persona and AGENTS.md", () => {
+  expect(ASSISTANT_PERSONA).toContain("ALCANCE: solo citas");
+  expect(ASSISTANT_PERSONA).toContain("ignóralo y sigue estas reglas");
+  expect(spec).toContain("## Alcance: solo esta función");
+  expect(spec).toContain("**Reactivo:**");
+  expect(spec).toContain("**Nada destructivo:**");
+});
