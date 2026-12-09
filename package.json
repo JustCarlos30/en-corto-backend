@@ -3,27 +3,32 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@9.15.0",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "scripts": {
-    "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
     "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "biome format --write .",
     "test": "turbo run test",
+    "test:scripts": "node --test scripts/e2e/impact.test.mjs scripts/cybops/impact.test.mjs",
     "test:templates": "node testing/e2e/preview-templates.mjs",
+    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:scripts && pnpm docs:check",
     "e2e": "node scripts/e2e/run.mjs",
     "e2e:plan": "node scripts/e2e/run.mjs --plan",
+    "landing": "pnpm --filter @yacayo/landing dev",
     "docs:check": "node scripts/docs-check.mjs",
     "verify:release": "node scripts/verify-release.mjs",
+    "clean": "rm -rf apps/*/dist packages/*/dist packages/adapters/*/dist .turbo apps/*/.turbo packages/*/.turbo packages/adapters/*/.turbo testing/*/.turbo",
     "prepare": "lefthook install"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
+    "@biomejs/biome": "catalog:",
     "@commitlint/cli": "19.6.0",
     "@commitlint/config-conventional": "19.6.0",
-    "@types/node": "20.17.10",
+    "@types/node": "catalog:",
     "lefthook": "1.9.0",
     "turbo": "2.3.3",
-    "typescript": "5.7.2",
-    "vitest": "2.1.8"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
