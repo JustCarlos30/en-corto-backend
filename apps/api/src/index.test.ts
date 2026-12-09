@@ -161,4 +161,13 @@ describe("template API", () => {
     const disconnected = await fixture({ isConnected: async () => false });
     expect((await disconnected.get("/health")).status).toBe(503);
   });
+
+  it("accepts proxied requests with many headers (CloudFront + ALB + provider)", async () => {
+    const api = await fixture();
+    const base = new URL((await api.get("/health")).url).origin;
+    const headers = Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [`x-proxy-${i}`, "1"]),
+    );
+    expect((await fetch(`${base}/health`, { headers })).status).toBe(200);
+  });
 });
