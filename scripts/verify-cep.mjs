@@ -1,7 +1,18 @@
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { createCepVerifier } from "../packages/adapters/cep/dist/index.js";
 
 // Herramienta privada de integración: no expone un portal ni acredita pagos.
+
+/** Lee un archivo con tope de tamaño sobre el mismo descriptor (sin carrera). */
+async function readLimited(path, limit) {
+  const file = await open(path, "r");
+  try {
+    if ((await file.stat()).size > limit) throw new Error("size");
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
 const [flag, xmlPath, expectedPath, ...extra] = process.argv.slice(2);
 if (flag !== "--live" || !xmlPath || !expectedPath || extra.length) {
   console.error(
@@ -10,15 +21,12 @@ if (flag !== "--live" || !xmlPath || !expectedPath || extra.length) {
   process.exitCode = 2;
 } else {
   try {
-    if (
-      (await stat(xmlPath)).size > 1024 * 1024 ||
-      (await stat(expectedPath)).size > 8192
-    )
-      throw new Error("size");
     const xml = new TextDecoder("utf-8", { fatal: true }).decode(
-      await readFile(xmlPath),
+      await readLimited(xmlPath, 1024 * 1024),
     );
-    const expected = JSON.parse(await readFile(expectedPath, "utf8"));
+    const expected = JSON.parse(
+      (await readLimited(expectedPath, 8192)).toString("utf8"),
+    );
     const result = await createCepVerifier()(xml, expected);
     console.log(JSON.stringify(result));
     process.exitCode =
