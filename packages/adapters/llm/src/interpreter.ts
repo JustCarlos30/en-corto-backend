@@ -1,68 +1,46 @@
-import { createOpenAiRequest } from "./client.js";
+import Anthropic from "@anthropic-ai/sdk";
 import {
   type DraftOperation,
   parseProposal,
   proposalRequest,
 } from "./proposal.js";
 
-// Interpreta audios e imágenes/texto en borradores de cobro.
+// Interpreta texto (o la transcripción de un audio) e imágenes en borradores de cobro.
 
-const audioExtensions: Record<string, string> = {
-  "audio/ogg": "ogg",
-  "audio/mpeg": "mp3",
-  "audio/mp4": "m4a",
-  "audio/wav": "wav",
-  "audio/webm": "webm",
-};
+const imageTypes = ["image/jpeg", "image/png"] as const;
+type ImageType = (typeof imageTypes)[number];
 
 export function createProposalInterpreter(options: {
   apiKey: string;
   model: string;
-  audioModel: string;
   transport?: typeof fetch;
 }) {
-  const request = createOpenAiRequest(
-    options.apiKey,
-    options.transport ?? fetch,
-  );
+  const client = new Anthropic({
+    apiKey: options.apiKey,
+    timeout: 30_000,
+    maxRetries: 1,
+    ...(options.transport ? { fetch: options.transport } : {}),
+  });
   return {
-    async transcribe(data: Buffer, mime: string): Promise<string> {
-      const form = new FormData();
-      const extension = audioExtensions[mime];
-      if (!extension || data.length > 10_000_000)
-        throw new Error("Unsupported audio");
-      form.set("model", options.audioModel);
-      form.set("language", "es");
-      form.set(
-        "file",
-        new Blob([new Uint8Array(data)], { type: mime }),
-        `audio.${extension}`,
-      );
-      const result = (await request("audio/transcriptions", form)) as {
-        text?: unknown;
-      };
-      if (typeof result.text !== "string" || result.text.length > 4096)
-        throw new Error("Invalid transcript");
-      return result.text;
-    },
     async propose(
       text: string,
       now: Date,
       image?: { data: Buffer; mime: string },
     ): Promise<DraftOperation | null> {
+      if (text.length > 4096) return null;
       if (
-        text.length > 4096 ||
-        (image &&
-          (!["image/jpeg", "image/png"].includes(image.mime) ||
-            image.data.length > 5_000_000))
+        image &&
+        (!imageTypes.includes(image.mime as ImageType) ||
+          image.data.length > 5_000_000)
       )
         return null;
-      return parseProposal(
-        await request(
-          "chat/completions",
-          proposalRequest(options.model, text, now, image),
-        ),
+      const request = proposalRequest(
+        options.model,
+        text,
+        now,
+        image && { data: image.data, mime: image.mime as ImageType },
       );
+      return parseProposal(await client.beta.messages.create(request));
     },
   };
 }

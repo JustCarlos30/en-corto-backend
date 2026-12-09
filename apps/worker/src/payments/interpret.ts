@@ -2,6 +2,8 @@ import { type ChatTask, executeOperation } from "@yacayo/application";
 import { attachCepEvidence } from "./cep-evidence.js";
 import type { InterpretInput, PaymentPorts } from "./ports.js";
 
+const MISSING_TRANSCRIPT =
+  "No recibí la transcripción del audio. Escríbelo o usa Cobrar con datos completos.";
 const MISSING_INTERPRETER =
   "Falta configurar el intérprete. Usa Cobrar con datos completos.";
 
@@ -20,14 +22,15 @@ export function createInterpreter(ports: PaymentPorts) {
     try {
       let text = input.kind === "proposal" ? input.text : input.caption;
       let image: { data: Buffer; mime: string } | undefined;
-      if (input.kind === "media") {
+      if (input.kind === "media" && input.mediaType === "audio") {
+        // El audio no sale de Kapso: se usa la transcripción que ya envía.
+        if (!input.transcript) return MISSING_TRANSCRIPT;
+        text = input.transcript;
+      } else if (input.kind === "media") {
         const media = await ports.download(input.mediaId, input.mediaType);
         if (input.mediaType === "document")
           return await attachCepEvidence(ports, input.caption, media, allowed);
-        if (!llm) return MISSING_INTERPRETER;
-        if (input.mediaType === "audio")
-          text = await llm.transcribe(media.data, media.mime);
-        else image = media;
+        image = media;
       }
       if (!llm) return MISSING_INTERPRETER;
       const proposal = await llm.propose(text, now(), image);
