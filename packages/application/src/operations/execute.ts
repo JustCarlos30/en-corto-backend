@@ -41,6 +41,20 @@ export async function executeOperation(d: OperationContext): Promise<string> {
       return scheduleReminder(op, d);
     case "attendance":
       return recordAttendance(op, d);
+    case "approvePlan":
+    case "discardPlan":
+    case "remember":
+    case "forget":
+    case "memory":
+      return d.assistant
+        ? d.assistant(op)
+        : "El asistente no está configurado en este despliegue.";
+    case "connect":
+    case "disconnect":
+    case "connections":
+      return d.connections
+        ? d.connections(op)
+        : "Las conexiones no están configuradas en este despliegue.";
     case "proposal":
     case "media":
       return d.interpret

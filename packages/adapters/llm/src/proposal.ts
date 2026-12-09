@@ -9,8 +9,8 @@ import {
 
 export type DraftOperation = Extract<Operation, { kind: "drafts" }>;
 
-type ProposalParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
-type ProposalResponse = Anthropic.Beta.Messages.BetaMessage;
+type ProposalParams = Anthropic.MessageCreateParamsNonStreaming;
+type ProposalResponse = Anthropic.Message;
 
 /** La salida del modelo solo puede ser un borrador acotado, nunca otra operación. */
 export function safeDraft(value: unknown): DraftOperation | null {
@@ -34,7 +34,7 @@ const PROPOSAL_FORMAT = {
   },
 } as const;
 
-/** Petición a Claude con salida JSON y respaldo de servidor ante rechazos. */
+/** Petición a Claude con salida JSON estructurada. */
 export function proposalRequest(
   model: string,
   text: string,
@@ -43,10 +43,8 @@ export function proposalRequest(
 ): ProposalParams {
   return {
     model,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "medium", format: PROPOSAL_FORMAT },
+    max_tokens: 4000,
+    output_config: { effort: "low", format: PROPOSAL_FORMAT },
     system: proposalPrompt(now),
     messages: [
       {

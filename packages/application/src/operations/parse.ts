@@ -4,15 +4,47 @@ import {
   validDay,
   validInstant,
 } from "@yacayo/domain";
-import { MAX_DRAFTS, type Operation } from "./operation.js";
+import { CONNECTION_PROVIDERS } from "../ports/connection-store.js";
+import { memoryProblem } from "./memory.js";
+import { MAX_DRAFTS, MAX_PLAN_STEPS, type Operation } from "./operation.js";
 
 const norm = (v: string) =>
   v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
 const ids = /^[a-f0-9]{16}$/;
 
+/**
+ * Confirmaciones naturales del plan vigente, como en WhatsApp: «Sí» aprueba todo
+ * y «No» lo descarta. Solo el mensaje completo cuenta; «sí, pero a Ana no» va al
+ * asistente como conversación.
+ */
+const CONFIRM = new Set([
+  "si",
+  "si mandalos",
+  "mandalos",
+  "dale",
+  "si dale",
+  "si adelante",
+  "adelante",
+]);
+const DECLINE = new Set([
+  "no",
+  "mejor no",
+  "cancela",
+  "cancelalo",
+  "ahorita no",
+  "no mandes nada",
+]);
+
 /** null si no es un comando de pagos; help si lo es pero está mal formado. */
 export function parseOperation(text: string): Operation | null {
   if (text.length > 4096) return { kind: "help" };
+  const whole = norm(text)
+    .replace(/[¿?¡!.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (CONFIRM.has(whole))
+    return { kind: "approvePlan", items: "all", text: text.trim() };
+  if (DECLINE.has(whole)) return { kind: "discardPlan", text: text.trim() };
   const [head = "", ...rest] = text.trim().split(/\s+/);
   const command = norm(head);
   const args = rest.join(" ");
@@ -59,6 +91,40 @@ export function parseOperation(text: string): Operation | null {
       ? { kind: "drafts", entries }
       : { kind: "help" };
   }
+  if (command === "aprobar") {
+    // Pasos de un plan del asistente: "Aprobar todo" o "Aprobar 1,3".
+    if (norm(args) === "todo") return { kind: "approvePlan", items: "all" };
+    const steps = args.split(/[,\s]+/).filter(Boolean);
+    if (steps.length > 0 && steps.every((s) => /^\d{1,2}$/.test(s))) {
+      const items = [...new Set(steps.map(Number))];
+      return items.every((n) => n >= 1 && n <= MAX_PLAN_STEPS)
+        ? { kind: "approvePlan", items }
+        : { kind: "help" };
+    }
+  }
+  if (command === "recuerda") {
+    const [subject = "", fact = ""] = parts;
+    return parts.length === 2 && memoryProblem(subject, fact) === null
+      ? { kind: "remember", subject, fact }
+      : { kind: "help" };
+  }
+  if (command === "conectar" || command === "desconectar") {
+    const provider =
+      CONNECTION_PROVIDERS[norm(args) as keyof typeof CONNECTION_PROVIDERS];
+    return provider
+      ? { kind: command === "conectar" ? "connect" : "disconnect", provider }
+      : { kind: "help" };
+  }
+  if (command === "conexiones")
+    return args ? { kind: "help" } : { kind: "connections" };
+  if (command === "olvida")
+    return ids.test(args) ? { kind: "forget", id: args } : { kind: "help" };
+  if (command === "memoria")
+    return args.length === 0
+      ? { kind: "memory" }
+      : args.length <= 80
+        ? { kind: "memory", subject: args }
+        : { kind: "help" };
   if (["aprobar", "cancelar", "estado", "verificar"].includes(command)) {
     const selected = args.split(/[,\s]+/).filter(Boolean);
     const kind =

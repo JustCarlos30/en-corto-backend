@@ -6,10 +6,15 @@ import { idPattern } from "./shared.js";
 /** Gateway HTTP de PEY: cobros CoDi push y consulta de transacciones. */
 export function createPeyGateway(options: {
   apiKey: string;
-  bankAccountId: string;
+  /** Sin ID, pey usa la cuenta CoDi ligada a la API key. */
+  bankAccountId?: string;
   transport?: typeof fetch;
 }): PaymentGateway {
-  if (!options.apiKey.trim() || !idPattern.test(options.bankAccountId))
+  if (
+    !options.apiKey.trim() ||
+    (options.bankAccountId !== undefined &&
+      !idPattern.test(options.bankAccountId))
+  )
     throw new Error("Invalid PEY configuration");
   const transport = options.transport ?? fetch;
   const request = (path: string, body?: unknown) =>
@@ -40,7 +45,9 @@ export function createPeyGateway(options: {
           phoneNumber: charge.patient.phone,
           concept: charge.concept,
           expiration: 600,
-          bankAccountId: options.bankAccountId,
+          ...(options.bankAccountId
+            ? { bankAccountId: options.bankAccountId }
+            : {}),
           numRef: String(
             Number.parseInt(charge.id.slice(0, 8), 16) % 10_000_000,
           ),

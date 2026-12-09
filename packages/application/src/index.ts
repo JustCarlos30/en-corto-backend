@@ -53,6 +53,68 @@ export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 
 // Operaciones de pagos por chat.
 export { executeOperation } from "./operations/execute.js";
+export {
+  describeDraft,
+  prepareDrafts,
+} from "./operations/handlers/drafts.js";
 export { operationsHelp } from "./operations/help.js";
-export { MAX_DRAFTS, type Operation } from "./operations/operation.js";
+export { memoryProblem } from "./operations/memory.js";
+export {
+  type AssistantOperation,
+  type ConnectionOperation,
+  MAX_DRAFTS,
+  MAX_PLAN_STEPS,
+  type Operation,
+} from "./operations/operation.js";
 export { parseOperation } from "./operations/parse.js";
+
+// Asistente multiacción (ADR 0014).
+export type {
+  AssistantPlan,
+  AssistantStore,
+  MemoryFact,
+  PlanStep,
+} from "./ports/assistant-store.js";
+export type {
+  Planner,
+  PlannerRequest,
+  PlannerResult,
+  SkillSpec,
+} from "./ports/planner.js";
+export { executeAssistantOperation } from "./use-cases/assistant-commands.js";
+export {
+  ASSISTANT_PERSONA,
+  ASSISTANT_SKILLS,
+  type AssistantDeps,
+  runSkill,
+} from "./use-cases/assistant-skills.js";
+export { planFromMessage } from "./use-cases/plan-from-message.js";
+
+// Conexiones OAuth de solo lectura (ADR 0015).
+export {
+  CONNECTION_LINK_MS,
+  CONNECTION_PROVIDERS,
+  type ConnectionProvider,
+  type ConnectionStatus,
+  type ConnectionStore,
+  type ConnectionSummary,
+  type Sealed,
+  type StoredConnection,
+  type TokenCipher,
+  providerLabel,
+} from "./ports/connection-store.js";
+export type {
+  ConnectedSkill,
+  OAuthProvider,
+} from "./ports/oauth-provider.js";
+export {
+  accessToken,
+  completeConnection,
+  connectionAad,
+  describeConnections,
+  disconnect,
+  hashSecret,
+  isLinkSecret,
+  requestConnection,
+  startConnection,
+} from "./use-cases/connections.js";

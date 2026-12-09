@@ -16,6 +16,17 @@ it("requires a scoped business, IDs and service-specific credentials", () => {
     readApiPayments({ ...common, PEY_API_KEY_ID: "not-an-id" }),
   ).toThrow();
 });
+it("PEY IDs are optional but must be well formed when present", () => {
+  const bare = { BUSINESS_ID: "test", PAYMENTS_ENABLED: "1" };
+  const api = readApiPayments({ ...bare, PEY_WEBHOOK_SECRET: "whsec_x" });
+  expect(api).toEqual({ secret: "whsec_x" });
+  const worker = readWorkerPayments(bare, "preview");
+  expect(worker).not.toHaveProperty("apiKeyId");
+  expect(worker).not.toHaveProperty("bankAccountId");
+  expect(() =>
+    readWorkerPayments({ ...bare, PEY_BANK_ACCOUNT_ID: "bad" }, "preview"),
+  ).toThrow("PEY_BANK_ACCOUNT_ID");
+});
 it("does not silently choose models and validates CEP configuration", () => {
   expect(() =>
     readWorkerPayments({ ...common, LLM_API_KEY: "key" }, "preview"),

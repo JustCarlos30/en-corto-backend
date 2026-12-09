@@ -7,13 +7,16 @@ function common(env: Env) {
   if (!env.PAYMENTS_ENABLED || env.PAYMENTS_ENABLED === "0") return undefined;
   if (env.PAYMENTS_ENABLED !== "1" || !env.BUSINESS_ID)
     throw new Error("Revisa PAYMENTS_ENABLED y BUSINESS_ID");
+  // Opcionales: sin bankAccountId el cobro va a la cuenta CoDi ligada a la API
+  // key en pey; sin apiKeyId el webhook no compara ese dato (quedan la firma y
+  // la consulta del pago con la API key).
+  const id = (name: string) =>
+    env[name] ? required(env, name, /^[0-9A-HJKMNP-TV-Z]{26}$/) : undefined;
+  const apiKeyId = id("PEY_API_KEY_ID");
+  const bankAccountId = id("PEY_BANK_ACCOUNT_ID");
   return {
-    apiKeyId: required(env, "PEY_API_KEY_ID", /^[0-9A-HJKMNP-TV-Z]{26}$/),
-    bankAccountId: required(
-      env,
-      "PEY_BANK_ACCOUNT_ID",
-      /^[0-9A-HJKMNP-TV-Z]{26}$/,
-    ),
+    ...(apiKeyId ? { apiKeyId } : {}),
+    ...(bankAccountId ? { bankAccountId } : {}),
   };
 }
 
