@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "main": "dist/main.js",
   "types": "dist/index.d.ts",
   "scripts": {
@@ -17,7 +19,10 @@
     "@yacayo/application": "workspace:*",
     "@yacayo/adapter-mongo": "workspace:*",
     "@yacayo/adapter-kapso": "workspace:*",
-    "@yacayo/config": "workspace:*"
+    "@yacayo/config": "workspace:*",
+    "@yacayo/adapter-pey": "workspace:*",
+    "@yacayo/adapter-cep": "workspace:*",
+    "@yacayo/adapter-llm": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

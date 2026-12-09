@@ -9,10 +9,12 @@ import type {
   TestMode,
   TestReplyStore,
 } from "@yacayo/application";
+import type { PaymentStore } from "@yacayo/application";
 import type { Collection } from "mongodb";
 import { openBusinessAuthStore } from "./business-access.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openOperatorChatStore } from "./operator-chat.js";
+import { openPaymentStore } from "./payments.js";
 import { openTestReplyStore } from "./test-replies.js";
 
 type Tenant = { businessId: string; mode: TestMode };
@@ -127,6 +129,7 @@ export async function connectTemplateStore(
   claimChatTemplateById: ClaimChatTemplate;
   usage: () => Promise<BusinessUsage>;
   close: () => Promise<void>;
+  openPaymentStore: () => Promise<PaymentStore>;
 }> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant
@@ -159,6 +162,10 @@ export async function connectTemplateStore(
     let auth: Promise<BusinessAuthStore> | undefined;
     let chat: Promise<OperatorChatStore> | undefined;
     return {
+      openPaymentStore: () => {
+        if (!configuredTenant) throw new Error("Business required");
+        return openPaymentStore(db, configuredTenant);
+      },
       store: templateStore(collection, configuredTenant),
       claimChatTemplateById: async (id, at) => {
         if (!configuredTenant) return null;

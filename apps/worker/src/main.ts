@@ -11,6 +11,7 @@ import {
   processNextBusinessLogin,
 } from "./business-access.js";
 import { runWorker } from "./index.js";
+import { createPaymentFlows } from "./payments.js";
 
 async function main() {
   const cfg = readWorkerConfig(process.env);
@@ -35,6 +36,12 @@ async function main() {
         business.phones,
       );
     const reply = business && createOperatorReply(business);
+    const paymentFlows =
+      cfg.payments && reply && directory
+        ? createPaymentFlows(cfg, await mongo.openPaymentStore(), reply, (id) =>
+            directory.has(id),
+          )
+        : undefined;
     const patientScope =
       business && cfg.testRecipient
         ? kapsoChatScope(business.phoneNumberId, cfg.testRecipient, cfg.mode)
@@ -51,6 +58,7 @@ async function main() {
             processChat: () =>
               processNextOperatorCommand({
                 chat,
+                ...(paymentFlows ? { operation: paymentFlows.operation } : {}),
                 mode: cfg.mode,
                 templates: mongo.store,
                 claimTemplate: mongo.claimChatTemplateById,
@@ -70,6 +78,7 @@ async function main() {
       ...(business && authStore
         ? { processLogin: () => processNextBusinessLogin(authStore, business) }
         : {}),
+      ...(paymentFlows ? { processPayments: paymentFlows.maintain } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,
       onError: () => console.error("Worker processing failed"),

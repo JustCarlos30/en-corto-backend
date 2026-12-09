@@ -92,9 +92,11 @@ export function createKapsoTemplateSender(
 }
 
 export {
+  createPatientOptOutDecoder,
   createLoginDecoder,
   createOperatorDecoder,
   operatorDirectory,
   sendKapsoLoginLink,
   sendKapsoText,
 } from "./business-access.js";
+export { createMediaDownloader } from "./media.js";

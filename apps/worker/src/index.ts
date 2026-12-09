@@ -12,6 +12,7 @@ export interface WorkerDependencies {
   sender: TemplateSender | null;
   processLogin?: () => Promise<boolean>;
   processChat?: () => Promise<boolean>;
+  processPayments?: () => Promise<void>;
   templatesEnabled?: boolean;
   pollMs: number;
   signal: AbortSignal;
@@ -27,6 +28,7 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     const work = [];
     if (deps.processLogin) work.push(deps.processLogin());
     if (deps.processChat) work.push(deps.processChat());
+    if (deps.processPayments) work.push(deps.processPayments());
     if (deps.templatesEnabled !== false)
       work.push(
         processNextTemplate(

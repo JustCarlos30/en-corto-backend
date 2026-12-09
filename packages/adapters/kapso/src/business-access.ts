@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { OperatorMessage } from "@yacayo/application";
-import { createKapsoReceiver } from "./receiver.js";
+import { type OperatorMessage, parseOperation } from "@yacayo/application";
+import { createKapsoReceiver, validKapsoSignature } from "./receiver.js";
 
 export function operatorDirectory(
   businessId: string,
@@ -55,7 +55,7 @@ export function createOperatorDecoder(options: {
     ),
   ].map(([operatorId, recipient]) => ({
     operatorId,
-    receiver: createKapsoReceiver({ ...options, recipient }),
+    receiver: createKapsoReceiver({ ...options, recipient, acceptMedia: true }),
   }));
   // Also validate signing configuration for an empty allowlist.
   if (
@@ -73,6 +73,26 @@ export function createOperatorDecoder(options: {
       const payload = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(raw),
       );
+      const age = now.getTime() - Date.parse(result.reply.sentAt);
+      if (age > 300_000 || age < -60_000) return null;
+      if (["audio", "image", "document"].includes(payload.message.type)) {
+        const media = payload.message[payload.message.type];
+        return {
+          operatorId,
+          messageKey: result.reply.messageKey,
+          sentAt: result.reply.sentAt,
+          command: "operacion",
+          operation: {
+            kind: "media",
+            mediaId: media.id,
+            mediaType: payload.message.type,
+            caption:
+              typeof media.caption === "string"
+                ? media.caption.slice(0, 4096)
+                : "",
+          },
+        };
+      }
       if (payload.message.type !== "text") return null;
       const text = result.reply.answer
         .normalize("NFKD")
@@ -94,14 +114,14 @@ export function createOperatorDecoder(options: {
       const command = Object.hasOwn(commands, text)
         ? commands[text]
         : undefined;
-      if (!command) return null;
-      const age = now.getTime() - Date.parse(result.reply.sentAt);
-      if (age > 300_000 || age < -60_000) return null;
+      const operation = command ? null : parseOperation(result.reply.answer);
+      if (!command && !operation) return null;
       return {
         operatorId,
         messageKey: result.reply.messageKey,
         sentAt: result.reply.sentAt,
-        command,
+        command: command ?? "operacion",
+        ...(operation ? { operation } : {}),
       };
     }
     return null;
@@ -184,4 +204,45 @@ export async function sendKapsoText(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function createPatientOptOutDecoder(options: {
+  secret: string;
+  phoneNumberId: string;
+  mode: "preview" | "live";
+}) {
+  return (
+    raw: Buffer,
+    headers: Record<string, string | string[] | undefined>,
+    now: Date,
+  ): string | null => {
+    if (!validKapsoSignature(raw, headers, options.secret)) return null;
+    try {
+      const payload = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(raw),
+      );
+      const phone = payload.message?.from;
+      if (
+        typeof phone !== "string" ||
+        !/^52\d{10}$/.test(phone) ||
+        payload.message?.type !== "text"
+      )
+        return null;
+      const decoded = createKapsoReceiver({
+        ...options,
+        recipient: phone,
+      }).decode(raw, headers);
+      if (
+        decoded.kind !== "reply" ||
+        decoded.reply.answer.trim().toUpperCase() !== "BAJA"
+      )
+        return null;
+      const age = now.getTime() - Date.parse(decoded.reply.sentAt);
+      return Number.isFinite(age) && age >= -60_000 && age <= 300_000
+        ? phone.slice(2)
+        : null;
+    } catch {
+      return null;
+    }
+  };
 }

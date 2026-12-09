@@ -44,6 +44,18 @@ export interface ApiDependencies {
   replyStore?: TestReplyStore;
   receiver?: TestReplyReceiver;
   business?: BusinessApiAccess;
+  payments?: {
+    receive(
+      raw: Buffer,
+      headers: Record<string, string | string[] | undefined>,
+      now: Date,
+    ): Promise<{ status: number; result: string }>;
+    optOut?(
+      raw: Buffer,
+      headers: Record<string, string | string[] | undefined>,
+      now: Date,
+    ): Promise<boolean>;
+  };
 }
 
 const BODY_LIMIT = 2048;
@@ -168,6 +180,12 @@ export function createApi(deps: ApiDependencies) {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const path = (req.url ?? "").split("?")[0] ?? "";
+    if (req.method === "POST" && path === "/webhooks/pey" && deps.payments) {
+      const raw = await readRawBody(req, WEBHOOK_BODY_LIMIT);
+      const result = await deps.payments.receive(raw, req.headers, now());
+      reply(res, result.status, { status: result.result });
+      return;
+    }
     if (deps.business && sessions) {
       if (
         req.method === "GET" &&
@@ -279,6 +297,10 @@ export function createApi(deps: ApiDependencies) {
       if (req.method === "POST" && path === "/webhooks/kapso") {
         const raw = await readRawBody(req, WEBHOOK_BODY_LIMIT);
         const receivedAt = now();
+        if (await deps.payments?.optOut?.(raw, req.headers, receivedAt)) {
+          reply(res, 200, { status: "opted_out" });
+          return;
+        }
         const message = deps.business?.decodeOperator(
           raw,
           req.headers,

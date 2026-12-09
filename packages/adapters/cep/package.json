@@ -1,0 +1,21 @@
+{
+  "name": "@yacayo/adapter-cep",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": ["dist"],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "lint": "biome check src",
+    "typecheck": "tsc --noEmit -p .",
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": { "parse5": "7.3.0", "saxes": "6.0.0" },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "typescript": "5.7.2",
+    "vitest": "2.1.8"
+  }
+}

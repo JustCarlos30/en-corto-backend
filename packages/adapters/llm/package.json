@@ -15,5 +15,8 @@
     "@biomejs/biome": "1.9.4",
     "typescript": "5.7.2",
     "vitest": "2.1.8"
+  },
+  "dependencies": {
+    "@yacayo/application": "workspace:*"
   }
 }

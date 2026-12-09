@@ -6,6 +6,7 @@ import type {
 } from "@yacayo/domain";
 import type { BusinessUsage } from "./business-access.js";
 import type { TemplateSender, TemplateStore } from "./index.js";
+import type { Operation } from "./operations.js";
 import { enqueueTemplateTest, templateOutcome } from "./template-execution.js";
 import type { TestReplySummary } from "./test-replies.js";
 
@@ -14,18 +15,21 @@ export type OperatorCommand =
   | "uso"
   | "ultima-respuesta"
   | "ayuda"
-  | "salir";
+  | "salir"
+  | "operacion";
 export type OperatorMessage = {
   operatorId: string;
   messageKey: string;
   sentAt: string;
   command: OperatorCommand | "entrar";
+  operation?: Operation;
 };
 export type ChatTask = {
   id: string;
   operatorId: string;
   command: OperatorCommand;
   grantId: string | null;
+  operation?: Operation;
 };
 export interface OperatorChatStore {
   enqueue(
@@ -62,6 +66,10 @@ interface ChatDependencies {
   latestReply: () => Promise<TestReplySummary | null>;
   reply: (operatorId: string, commandId: string, text: string) => Promise<void>;
   now: () => Date;
+  operation?: (
+    task: ChatTask,
+    allowed: () => Promise<boolean>,
+  ) => Promise<string>;
 }
 
 const promptLogin =
@@ -111,6 +119,12 @@ export async function processNextOperatorCommand(
     }
     let text: string;
     switch (task.command) {
+      case "operacion":
+        text =
+          d.operation && task.operation
+            ? await d.operation(task, allowed)
+            : "Pagos no configurados. Consulta Ayuda.";
+        break;
       case "salir":
         await d.chat.signOut(task, d.now());
         if (d.hasOperator(task.operatorId))
@@ -120,7 +134,9 @@ export async function processNextOperatorCommand(
         await d.chat.finish(task.id, "done", d.now());
         return true;
       case "ayuda":
-        text = help;
+        text = d.operation
+          ? `${help} Para pagos: Paciente, Cobrar, Aprobar, Cancelar, Estado, Agenda, Historial, Recordar, Asistencia y Proponer. Escribe Cobrar para ver el formato.`
+          : help;
         break;
       case "uso": {
         const data = await d.usage();

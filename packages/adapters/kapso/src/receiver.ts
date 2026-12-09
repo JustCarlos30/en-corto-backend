@@ -6,6 +6,7 @@ export type KapsoReceiverOptions = {
   phoneNumberId: string;
   recipient: string;
   mode: "preview" | "live";
+  acceptMedia?: boolean;
 };
 
 export type KapsoDecodeResult =
@@ -174,6 +175,17 @@ export function createKapsoReceiver(options: KapsoReceiverOptions): {
         const interactive = object(message.interactive);
         if (interactive.type !== "button_reply") return { kind: "ignored" };
         answer = object(interactive.button_reply).id;
+      } else if (
+        options.acceptMedia &&
+        ["audio", "image", "document"].includes(String(message.type))
+      ) {
+        const media = object(message[String(message.type)]);
+        if (
+          typeof media.id !== "string" ||
+          !/^[A-Za-z0-9_-]{1,200}$/.test(media.id)
+        )
+          return { kind: "ignored" };
+        answer = "media";
       } else {
         return { kind: "ignored" };
       }

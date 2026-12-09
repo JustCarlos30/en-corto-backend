@@ -1,10 +1,12 @@
 import {
   createKapsoReceiver,
   createOperatorDecoder,
+  createPatientOptOutDecoder,
   operatorDirectory,
   validKapsoSignature,
 } from "@yacayo/adapter-kapso";
 import { connectTemplateStore } from "@yacayo/adapter-mongo";
+import { createPeyReceiver } from "@yacayo/adapter-pey";
 import { readApiConfig } from "@yacayo/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApi } from "./index.js";
@@ -14,6 +16,9 @@ async function main() {
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
   const business = cfg.business;
   const mongo = await connectTemplateStore(cfg.mongoUri, business);
+  const payments = cfg.payments && (await mongo.openPaymentStore());
+  const decodeOptOut = business && createPatientOptOutDecoder(business);
+  const decodePayment = cfg.payments && createPeyReceiver(cfg.payments);
   let connected = true;
   let api: ReturnType<typeof createApi>;
   try {
@@ -30,6 +35,37 @@ async function main() {
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
+      ...(payments && decodePayment
+        ? {
+            payments: {
+              optOut: async (
+                raw: Buffer,
+                headers: Record<string, string | string[] | undefined>,
+                now: Date,
+              ) => {
+                const phone = decodeOptOut?.(raw, headers, now);
+                if (!phone) return false;
+                await payments.optOut(phone, now);
+                return true;
+              },
+              receive: async (
+                raw: Buffer,
+                headers: Record<string, string | string[] | undefined>,
+                now: Date,
+              ) => {
+                const decoded = decodePayment(raw, headers, now);
+                if (decoded.kind === "invalid")
+                  return { status: decoded.status, result: "rejected" };
+                if (decoded.kind === "ignored")
+                  return { status: 200, result: "ignored" };
+                return {
+                  status: 200,
+                  result: await payments.receive(decoded.event, now),
+                };
+              },
+            },
+          }
+        : {}),
       ...(business && operators && authStore
         ? {
             business: {

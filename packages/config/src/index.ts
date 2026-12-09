@@ -1,4 +1,5 @@
 import { readBusinessConfig } from "./business-access.js";
+import { readApiPayments, readWorkerPayments } from "./payments.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -73,6 +74,7 @@ export function readApiConfig(env: Env) {
   return {
     ...base,
     port,
+    payments: readApiPayments(env),
     business:
       business && secret && exchangeLimits
         ? { ...business, secret, exchangeLimits }
@@ -91,13 +93,21 @@ export function readWorkerConfig(env: Env) {
   const testRecipient =
     business && env.KAPSO_TEST_TO ? testChat(env).recipient : undefined;
   if (mode === "preview")
-    return { mode, mongoUri, pollMs, business, testRecipient } as const;
+    return {
+      mode,
+      mongoUri,
+      pollMs,
+      business,
+      testRecipient,
+      payments: readWorkerPayments(env, mode),
+    } as const;
   const apiKey = setting(env, "KAPSO_API_KEY", /^\S+$/);
   return {
     mode,
     mongoUri,
     pollMs,
     testRecipient,
+    payments: readWorkerPayments(env, mode),
     business: business ? { ...business, apiKey } : undefined,
     // A new business can sign in before it has a patient or approved templates.
     kapso: !env.KAPSO_TEST_TO

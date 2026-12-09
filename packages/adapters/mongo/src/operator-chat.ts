@@ -1,5 +1,6 @@
 import type {
   ChatTask,
+  Operation,
   OperatorChatStore,
   OperatorCommand,
   TestMode,
@@ -14,6 +15,7 @@ type ChatRecord = {
   messageKey: string;
   operatorId: string;
   command: OperatorCommand;
+  operation?: Operation;
   grantId: string | null;
   status: "queued" | "processing" | "done" | "denied" | "unknown";
   sentAt: Date;
@@ -34,6 +36,7 @@ const commands = new Set([
   "ultima-respuesta",
   "ayuda",
   "salir",
+  "operacion",
 ]);
 
 export async function openOperatorChatStore(
@@ -106,6 +109,9 @@ export async function openOperatorChatStore(
             messageKey: message.messageKey,
             operatorId: message.operatorId,
             command: message.command,
+            ...(grant && message.operation
+              ? { operation: message.operation }
+              : {}),
             grantId: grant?.grantId ?? null,
             status: "queued",
             sentAt,
@@ -145,6 +151,7 @@ export async function openOperatorChatStore(
             operatorId: record.operatorId,
             command: record.command,
             grantId: record.grantId,
+            ...(record.operation ? { operation: record.operation } : {}),
           }
         : null;
     },
