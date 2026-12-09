@@ -1,0 +1,147 @@
+import { createCepVerifier } from "@yacayo/adapter-cep";
+import {
+  createKapsoTemplateSender,
+  createMediaDownloader,
+  kapsoChatScope,
+  operatorDirectory,
+} from "@yacayo/adapter-kapso";
+import { createProposalInterpreter } from "@yacayo/adapter-llm";
+import { connectTemplateStore } from "@yacayo/adapter-mongo";
+import { createPeyGateway, createPreviewPeyGateway } from "@yacayo/adapter-pey";
+import type { PaymentStore } from "@yacayo/application";
+import { readWorkerConfig } from "@yacayo/config";
+import {
+  createOperatorReply,
+  processNextBusinessLogin,
+} from "./business-access.js";
+import { runWorker } from "./index.js";
+import { createPaymentFlows } from "./payments/flows.js";
+import { createOperatorChatTask } from "./tasks/operator-chat.js";
+import { templatesEnabled } from "./tasks/templates.js";
+
+type WorkerConfig = ReturnType<typeof readWorkerConfig>;
+
+// Construye los adapters de pagos (PEY, LLM, medios, CEP, recordatorios).
+function paymentFlows(
+  cfg: WorkerConfig,
+  store: PaymentStore,
+  notify: (operatorId: string, id: string, text: string) => Promise<void>,
+  hasOperator: (id: string) => boolean,
+) {
+  const config = cfg.payments;
+  const business = cfg.business;
+  if (!config || !business) throw new Error("Payments configuration required");
+  const kapsoApiKey = "apiKey" in business ? business.apiKey : "";
+  return createPaymentFlows({
+    store,
+    gateway:
+      cfg.mode === "live"
+        ? createPeyGateway(config)
+        : createPreviewPeyGateway(),
+    llm: config.llm ? createProposalInterpreter(config.llm) : undefined,
+    download: createMediaDownloader({
+      apiKey: kapsoApiKey,
+      phoneNumberId: business.phoneNumberId,
+      hosts: config.mediaHosts,
+    }),
+    verifyCep: createCepVerifier(),
+    simulated: cfg.mode === "preview",
+    reminderTemplate: config.reminderTemplate,
+    cep: config.cep,
+    sendReminder: async (phone) => {
+      if (!config.reminderTemplate || !kapsoApiKey) return false;
+      const sender = createKapsoTemplateSender({
+        apiKey: kapsoApiKey,
+        phoneNumberId: business.phoneNumberId,
+        recipient: `52${phone}`,
+        language: config.templateLanguage,
+        names: {
+          recordatorio: config.reminderTemplate,
+          confirmacion: config.reminderTemplate,
+        },
+      });
+      return (await sender.send("recordatorio")).status === "accepted";
+    },
+    notify,
+    hasOperator,
+    now: () => new Date(),
+  });
+}
+
+// Composition root: lee config, crea adapters e inyecta puertos en el bucle.
+async function main() {
+  const cfg = readWorkerConfig(process.env);
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  const business = cfg.business;
+  const mongo = await connectTemplateStore(cfg.mongoUri, business);
+  try {
+    const sender =
+      cfg.mode === "live" && cfg.kapso
+        ? createKapsoTemplateSender(cfg.kapso)
+        : null;
+    const authStore = business && (await mongo.openBusinessAuthStore());
+    const chat = business && (await mongo.openOperatorChatStore());
+    const directory =
+      business &&
+      operatorDirectory(
+        business.businessId,
+        business.phoneNumberId,
+        business.phones,
+      );
+    const reply = business && createOperatorReply(business);
+    const payments =
+      cfg.payments && reply && directory
+        ? paymentFlows(cfg, await mongo.openPaymentStore(), reply, (id) =>
+            directory.has(id),
+          )
+        : undefined;
+    const patientScope =
+      business && cfg.testRecipient
+        ? kapsoChatScope(business.phoneNumberId, cfg.testRecipient, cfg.mode)
+        : undefined;
+    const replies = patientScope ? await mongo.openReplyStore() : undefined;
+    await runWorker({
+      store: mongo.store,
+      mode: cfg.mode,
+      sender,
+      templatesEnabled: templatesEnabled(Boolean(business), cfg.mode, sender),
+      ...(business && chat && directory && reply
+        ? {
+            processChat: createOperatorChatTask({
+              chat,
+              ...(payments ? { operation: payments.operation } : {}),
+              mode: cfg.mode,
+              templates: mongo.store,
+              claimTemplate: mongo.claimChatTemplateById,
+              sender,
+              hasOperator: (id: string) => directory.has(id),
+              usage: mongo.usage,
+              ...(patientScope && replies
+                ? { patientReplies: { store: replies, scope: patientScope } }
+                : {}),
+              reply,
+            }),
+          }
+        : {}),
+      ...(business && authStore
+        ? { processLogin: () => processNextBusinessLogin(authStore, business) }
+        : {}),
+      ...(payments ? { processPayments: payments.maintain } : {}),
+      pollMs: cfg.pollMs,
+      signal: controller.signal,
+      onError: () => console.error("Worker processing failed"),
+    });
+  } finally {
+    process.removeListener("SIGTERM", stop);
+    process.removeListener("SIGINT", stop);
+    await mongo.close();
+  }
+}
+
+void main().catch(() => {
+  console.error("Worker stopped unexpectedly");
+  process.exitCode = 1;
+});

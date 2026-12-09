@@ -1,1 +1,2 @@
-export const packageName = "@yacayo/adapter-mongo";
+// API pública del adaptador Mongo.
+export { connectTemplateStore } from "./connect.js";

@@ -1,8 +1,158 @@
-import { describe, expect, it } from "vitest";
-import { packageName } from "./index.js";
-
-describe("@yacayo/adapter-pey", () => {
-  it("expone su nombre de paquete", () => {
-    expect(packageName).toBe("@yacayo/adapter-pey");
+import { createHmac } from "node:crypto";
+import type { Charge } from "@yacayo/application";
+import { describe, expect, it, vi } from "vitest";
+import { createPeyGateway, createPeyReceiver } from "./index.js";
+const now = new Date("2026-12-08T12:00:00Z");
+const key = Buffer.alloc(32, 7);
+const apiKeyId = "01AAAAAAAAAAAAAAAAAAAAAAAA";
+const bankAccountId = "01BBBBBBBBBBBBBBBBBBBBBBBB";
+const transactionId = "01CCCCCCCCCCCCCCCCCCCCCCCC";
+const payload = {
+  type: "codi.pn.payment_received",
+  apiKeyId,
+  bankAccountId,
+  transactionId,
+  amount: 12.34,
+  datePaid: now.getTime() / 1000,
+  metadata: { externalMetadata: { chargeId: "abcdef0123456789" } },
+};
+function delivery(data: unknown = payload, at = now) {
+  const raw = Buffer.from(JSON.stringify(data));
+  const timestamp = String(at.getTime() / 1000);
+  const signature = createHmac("sha256", key)
+    .update(`msg_1.${timestamp}.`)
+    .update(raw)
+    .digest("base64");
+  return {
+    raw,
+    headers: {
+      "webhook-id": "msg_1",
+      "webhook-timestamp": timestamp,
+      "webhook-signature": `v1,${signature}`,
+    },
+  };
+}
+const receiver = createPeyReceiver({
+  secret: `whsec_${key.toString("base64")}`,
+  apiKeyId,
+  bankAccountId,
+});
+describe("PEY signed events", () => {
+  it("binds raw body, timestamp, event and bank identity", () => {
+    const { raw, headers } = delivery();
+    expect(receiver(raw, headers, now)).toMatchObject({
+      kind: "event",
+      event: { amountMinor: 1234, transactionId, chargeId: "abcdef0123456789" },
+    });
+    expect(
+      receiver(Buffer.concat([raw, Buffer.from(" ")]), headers, now).kind,
+    ).toBe("invalid");
+    expect(receiver(raw, headers, new Date(now.getTime() + 301000)).kind).toBe(
+      "invalid",
+    );
+    expect(receiver(raw, { ...headers, "Webhook-Id": "msg_1" }, now).kind).toBe(
+      "invalid",
+    );
+    const wrong = delivery({ ...payload, bankAccountId: apiKeyId });
+    expect(receiver(wrong.raw, wrong.headers, now).kind).toBe("invalid");
+  });
+  it.each([0, -1, 0.001, "1e3", 1000001])(
+    "rejects nonexact or out of range amount %s",
+    (amount) => {
+      const event = delivery({ ...payload, amount });
+      expect(receiver(event.raw, event.headers, now).kind).toBe("invalid");
+    },
+  );
+  it("ignores other event types and supports signature rotation", () => {
+    const event = delivery({ ...payload, type: "other" });
+    expect(receiver(event.raw, event.headers, now).kind).toBe("ignored");
+    const good = delivery();
+    expect(
+      receiver(
+        good.raw,
+        {
+          ...good.headers,
+          "webhook-signature": `v1,${Buffer.alloc(32).toString("base64")} ${good.headers["webhook-signature"]}`,
+        },
+        now,
+      ).kind,
+    ).toBe("event");
+  });
+});
+describe("PEY transport", () => {
+  const charge: Charge = {
+    id: "abcdef0123456789",
+    operatorId: "op",
+    patient: {
+      alias: "Test",
+      phone: "5512345678",
+      consent: true,
+      reminders: true,
+    },
+    amountMinor: 1234,
+    concept: "Consulta",
+    appointmentAt: now.toISOString(),
+    createdAt: now.toISOString(),
+    draftExpiresAt: now.toISOString(),
+    status: "sending",
+    attendance: "scheduled",
+    approvedAt: now.toISOString(),
+  };
+  it("sends exact approved immutable request once and classifies uncertainty", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("timeout"));
+    const gateway = createPeyGateway({
+      apiKey: "test-key",
+      bankAccountId,
+      transport,
+    });
+    expect(await gateway.create(charge)).toEqual({ status: "unknown" });
+    expect(transport).toHaveBeenCalledTimes(1);
+    const call = transport.mock.calls[0];
+    expect(call?.[0]).toBe("https://api.pey.mx/codi/pn");
+    expect(call?.[1]?.redirect).toBe("error");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      amount: 12.34,
+      bankAccountId,
+      metadata: { chargeId: charge.id },
+    });
+    expect(await gateway.create({ ...charge, status: "draft" })).toEqual({
+      status: "rejected",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+  it("requires valid response IDs; queries never create", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ transactionId, codiId: "12345678901234567890" }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          id: transactionId,
+          amount: 12.34,
+          status: "PAID",
+          currency: "MXN",
+          paymentMethod: "CODI",
+          payableType: "API_CODI_PN",
+        }),
+      );
+    const gateway = createPeyGateway({
+      apiKey: "test-key",
+      bankAccountId,
+      transport,
+    });
+    expect(await gateway.create(charge)).toMatchObject({
+      status: "accepted",
+      transactionId,
+    });
+    expect(await gateway.get(transactionId)).toMatchObject({
+      amountMinor: 1234,
+      status: "PAID",
+    });
+    expect(transport.mock.calls[1]?.[1]?.method).toBe("GET");
+    expect(await gateway.get("../unsafe")).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,1 +1,3 @@
-export const packageName = "@yacayo/adapter-llm";
+export { packageName } from "./package-name.js";
+export { safeDraft } from "./proposal.js";
+export { createProposalInterpreter } from "./interpreter.js";

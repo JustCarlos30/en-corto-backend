@@ -1,0 +1,101 @@
+import {
+  type Attendance,
+  moneyMinor,
+  validDay,
+  validInstant,
+} from "@yacayo/domain";
+import { MAX_DRAFTS, type Operation } from "./operation.js";
+
+const norm = (v: string) =>
+  v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
+const ids = /^[a-f0-9]{16}$/;
+
+/** null si no es un comando de pagos; help si lo es pero está mal formado. */
+export function parseOperation(text: string): Operation | null {
+  if (text.length > 4096) return { kind: "help" };
+  const [head = "", ...rest] = text.trim().split(/\s+/);
+  const command = norm(head);
+  const args = rest.join(" ");
+  const parts = args.split("|").map((v) => v.trim());
+  if (command === "paciente") {
+    const [alias, phone, consent] = parts;
+    return alias &&
+      alias.length <= 80 &&
+      /^\d{10}$/.test(phone ?? "") &&
+      ["si", "no"].includes(norm(consent ?? ""))
+      ? {
+          kind: "patient",
+          alias,
+          phone: phone ?? "",
+          consent: norm(consent ?? "") === "si",
+        }
+      : { kind: "help" };
+  }
+  if (command === "cobrar" || command === "cita") {
+    const entries = args.split(";").map((line) => {
+      const [
+        query = "",
+        amount = "",
+        appointmentAt = "",
+        concept = "Consulta",
+      ] = line.split("|").map((v) => v.trim());
+      return {
+        query,
+        amountMinor: moneyMinor(amount) ?? 0,
+        appointmentAt,
+        concept,
+      };
+    });
+    return entries.length <= MAX_DRAFTS &&
+      entries.every(
+        (entry) =>
+          entry.query.length > 0 &&
+          entry.query.length <= 80 &&
+          entry.amountMinor > 0 &&
+          validInstant(entry.appointmentAt) &&
+          entry.concept.length > 0 &&
+          entry.concept.length <= 40,
+      )
+      ? { kind: "drafts", entries }
+      : { kind: "help" };
+  }
+  if (["aprobar", "cancelar", "estado", "verificar"].includes(command)) {
+    const selected = args.split(/[,\s]+/).filter(Boolean);
+    const kind =
+      command === "aprobar"
+        ? "approve"
+        : command === "cancelar"
+          ? "cancel"
+          : command === "verificar"
+            ? "recheck"
+            : "status";
+    return selected.length > 0 &&
+      selected.length <= 20 &&
+      selected.every((id) => ids.test(id))
+      ? { kind, ids: [...new Set(selected)] }
+      : { kind: "help" };
+  }
+  if (command === "agenda")
+    return validDay(args) ? { kind: "agenda", day: args } : { kind: "help" };
+  if (command === "historial")
+    return args.length > 0 && args.length <= 80
+      ? { kind: "history", query: args }
+      : { kind: "help" };
+  if (command === "recordar")
+    return ids.test(parts[0] ?? "") && validInstant(parts[1] ?? "")
+      ? { kind: "remind", id: parts[0] ?? "", at: parts[1] ?? "" }
+      : { kind: "help" };
+  if (command === "asistencia") {
+    const values: Record<string, Attendance> = {
+      asistio: "attended",
+      falto: "missed",
+      cancelada: "cancelled",
+    };
+    const value = values[norm(parts[1] ?? "")];
+    return ids.test(parts[0] ?? "") && value
+      ? { kind: "attendance", id: parts[0] ?? "", value }
+      : { kind: "help" };
+  }
+  if (command === "proponer") return { kind: "proposal", text: args };
+  return null;
+}

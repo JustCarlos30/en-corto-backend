@@ -1,10 +1,22 @@
-FROM node:20-alpine AS build
-RUN corepack enable
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /repo
-COPY . .
-RUN pnpm install --frozen-lockfile && pnpm --filter @yacayo/api build
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch --frozen-lockfile --ignore-scripts
 
-FROM node:20-alpine
+FROM deps AS build
+COPY . .
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts
+RUN pnpm --filter @yacayo/api... build
+RUN npm_config_ignore_scripts=true pnpm --filter @yacayo/api deploy --prod /out
+
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
+RUN apk add --no-cache libstdc++ ca-certificates && addgroup -g 1000 node && adduser -D -H -u 1000 -G node node
+COPY --from=deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=deps /usr/local/LICENSE /usr/local/share/licenses/node/LICENSE
+ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build /repo/apps/api/dist ./dist
-CMD ["node", "dist/index.js"]
+COPY --from=build /out/ ./
+USER node
+EXPOSE 3000
+CMD ["node", "dist/main.js"]

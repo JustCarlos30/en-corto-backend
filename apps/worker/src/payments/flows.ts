@@ -1,0 +1,51 @@
+import {
+  type ChatTask,
+  executeOperation,
+  runPaymentMaintenance,
+} from "@yacayo/application";
+import { createInterpreter } from "./interpret.js";
+import type { PaymentPorts } from "./ports.js";
+
+// Tareas de pagos del worker: operaciones del chat y mantenimiento periódico.
+export function createPaymentFlows(ports: PaymentPorts) {
+  const { store, gateway, now, simulated } = ports;
+  const interpret = createInterpreter(ports);
+  const operation = async (
+    task: ChatTask,
+    allowed: () => Promise<boolean>,
+  ): Promise<string> => {
+    if (!task.operation) return "Solicitud inválida.";
+    if (
+      task.operation.kind === "remind" &&
+      !simulated &&
+      !ports.reminderTemplate
+    )
+      return "Configura primero una plantilla aprobada de recordatorio en Kapso.";
+    return executeOperation({
+      operation: task.operation,
+      task,
+      store,
+      gateway,
+      allowed,
+      now,
+      simulated,
+      interpret: (input) => interpret(input, task, allowed),
+    });
+  };
+  return {
+    operation,
+    maintain: () =>
+      runPaymentMaintenance({
+        store,
+        gateway,
+        now,
+        hasOperator: ports.hasOperator,
+        notify: ports.notify,
+        simulated,
+        remind: async (phone) => {
+          if (simulated) return true;
+          return ports.sendReminder(phone);
+        },
+      }),
+  };
+}

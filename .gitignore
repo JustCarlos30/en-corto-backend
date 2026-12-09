@@ -1,5 +1,26 @@
 node_modules
+/.gitmodules
 dist
 .turbo
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+*.sarif
+*.sarif.gz
 *.log
+.tools/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.tfbackend
+*.local.tf
+crash.log
+crash.*.log
+# Estado local de herramientas de diseño (capturas y críticas).
+.impeccable/

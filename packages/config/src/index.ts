@@ -1,1 +1,2 @@
-export const packageName = "@yacayo/config";
+export { readApiConfig } from "./api.js";
+export { readWorkerConfig } from "./worker.js";

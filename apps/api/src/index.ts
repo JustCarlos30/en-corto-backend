@@ -1,1 +1,59 @@
-export const packageName = "@yacayo/api";
+import {
+  type IncomingMessage,
+  type ServerResponse,
+  createServer,
+} from "node:http";
+import { businessSessions } from "./business-access.js";
+import { HttpError, replyFailure } from "./http/respond.js";
+import { accessPageRoute } from "./http/routes/access-page.js";
+import { authRoute } from "./http/routes/auth.js";
+import { healthRoute } from "./http/routes/health.js";
+import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
+import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
+import { previewLabRoute } from "./http/routes/preview-lab.js";
+import { type ApiDependencies, type Route, createClock } from "./http/types.js";
+
+export type { BusinessApiAccess } from "./business-access.js";
+export type { ApiDependencies, TestReplyReceiver } from "./http/types.js";
+
+// Crea el servidor HTTP y monta las rutas en orden; la primera que responde gana.
+export function createApi(deps: ApiDependencies) {
+  if (deps.mode === "live" && !deps.business) {
+    throw new Error("Live API requires business configuration");
+  }
+  if (deps.receiver && (!deps.replyStore || (!deps.token && !deps.business))) {
+    throw new Error(
+      "Webhook API requires storage and authentication configuration",
+    );
+  }
+  const clock = createClock(deps);
+  const routes: Route[] = [peyWebhookRoute(deps, clock)];
+  if (deps.business) {
+    const sessions = businessSessions(deps.business, deps.mode);
+    routes.push(
+      accessPageRoute(deps.business),
+      authRoute(deps.business, sessions, clock),
+    );
+  }
+  routes.push(
+    healthRoute(deps),
+    kapsoWebhookRoute(deps, clock),
+    previewLabRoute(deps, clock),
+  );
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const path = (req.url ?? "").split("?")[0] ?? "";
+    for (const route of routes) {
+      if (await route(req, res, path)) return;
+    }
+    throw new HttpError(404);
+  }
+
+  const server = createServer((req, res) => {
+    void handle(req, res).catch((error: unknown) => replyFailure(res, error));
+  });
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 10_000;
+  server.maxHeadersCount = 32;
+  return server;
+}

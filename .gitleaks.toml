@@ -1,0 +1,3 @@
+# Misma base que el CI (cybops.yml): reglas por defecto de gitleaks.
+[extend]
+useDefault = true

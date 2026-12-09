@@ -1,0 +1,2 @@
+export const operationsHelp =
+  "Pagos: Paciente Nombre | teléfono MX de 10 dígitos | si/no (consentimiento de cobro y recordatorios). Cobrar Nombre o teléfono | importe MXN | fecha ISO con zona | concepto; separa un lote con ;. Revisa cada propuesta y escribe Aprobar ID. También: Cancelar ID, Estado ID, Agenda AAAA-MM-DD, Historial Nombre, Recordar ID | fecha ISO, Asistencia ID | asistio/falto/cancelada. Proponer texto o envía audio para preparar un borrador, nunca para aprobar. Para adjuntar CEP envía XML con pie CEP ID.";

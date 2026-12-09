@@ -1,0 +1,39 @@
+import {
+  type TemplateSender,
+  type TestMode,
+  type TestReplyStore,
+  processNextOperatorCommand,
+} from "@yacayo/application";
+
+type CommandDeps = Parameters<typeof processNextOperatorCommand>[0];
+
+// Atiende el siguiente comando de operador recibido por WhatsApp.
+export function createOperatorChatTask(deps: {
+  chat: CommandDeps["chat"];
+  operation?: CommandDeps["operation"];
+  mode: TestMode;
+  templates: CommandDeps["templates"];
+  claimTemplate: CommandDeps["claimTemplate"];
+  sender: TemplateSender | null;
+  usage: CommandDeps["usage"];
+  hasOperator: (id: string) => boolean;
+  reply: CommandDeps["reply"];
+  // Última respuesta del paciente de prueba, si hay destinatario configurado.
+  patientReplies?: {
+    store: TestReplyStore;
+    scope: Parameters<TestReplyStore["latest"]>[0];
+  };
+}): () => Promise<boolean> {
+  const { patientReplies, operation, ...rest } = deps;
+  return () =>
+    processNextOperatorCommand({
+      ...rest,
+      ...(operation ? { operation } : {}),
+      hasPatient: deps.mode === "preview" || Boolean(deps.sender),
+      latestReply: () =>
+        patientReplies
+          ? patientReplies.store.latest(patientReplies.scope)
+          : Promise.resolve(null),
+      now: () => new Date(),
+    });
+}

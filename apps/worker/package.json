@@ -3,17 +3,28 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "main": "dist/index.js",
+  "files": ["dist"],
+  "main": "dist/main.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "lint": "biome check src",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p .",
-    "build": "tsc -p .",
-    "test": "vitest run"
+    "lint": "biome check src",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@yacayo/adapter-cep": "workspace:*",
+    "@yacayo/adapter-kapso": "workspace:*",
+    "@yacayo/adapter-llm": "workspace:*",
+    "@yacayo/adapter-mongo": "workspace:*",
+    "@yacayo/adapter-pey": "workspace:*",
+    "@yacayo/application": "workspace:*",
+    "@yacayo/config": "workspace:*"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
-    "typescript": "5.7.2",
-    "vitest": "2.1.8"
+    "@biomejs/biome": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

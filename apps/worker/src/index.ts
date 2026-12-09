@@ -1,1 +1,45 @@
-export const packageName = "@yacayo/worker";
+import { setTimeout as sleep } from "node:timers/promises";
+import type {
+  TemplateSender,
+  TemplateStore,
+  TestMode,
+} from "@yacayo/application";
+import { processTemplates } from "./tasks/templates.js";
+
+export interface WorkerDependencies {
+  store: TemplateStore;
+  mode: TestMode;
+  sender: TemplateSender | null;
+  processLogin?: () => Promise<boolean>;
+  processChat?: () => Promise<boolean>;
+  processPayments?: () => Promise<void>;
+  templatesEnabled?: boolean;
+  pollMs: number;
+  signal: AbortSignal;
+  now?: () => string;
+  onError?: () => void;
+}
+
+// Bucle del worker: lanza las tareas activas en paralelo y espera pollMs.
+export async function runWorker(deps: WorkerDependencies): Promise<void> {
+  if (!Number.isFinite(deps.pollMs) || deps.pollMs < 1) {
+    throw new Error("Invalid worker polling configuration");
+  }
+  while (!deps.signal.aborted) {
+    const work = [];
+    if (deps.processLogin) work.push(deps.processLogin());
+    if (deps.processChat) work.push(deps.processChat());
+    if (deps.processPayments) work.push(deps.processPayments());
+    if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
+    for (const task of await Promise.allSettled(work)) {
+      if (task.status === "rejected") deps.onError?.();
+    }
+    // Siempre espera, también tras fallos. Los trabajos ambiguos reclamados nunca se reencolan aquí.
+    try {
+      await sleep(deps.pollMs, undefined, { signal: deps.signal });
+    } catch (error) {
+      if (deps.signal.aborted) return;
+      throw error;
+    }
+  }
+}
