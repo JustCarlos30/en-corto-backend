@@ -60,6 +60,23 @@ it("media inherits signature, sender, channel and freshness checks", () => {
     expect(decode(wrong.raw, wrong.headers, now)).toBeNull();
   }
 });
+it("audio carries Kapso's bounded transcript only when present", () => {
+  const decode = createOperatorDecoder(options);
+  const spoken = message("audio", {
+    kapso: { direction: "inbound", transcript: { text: " Ana, 500 " } },
+  });
+  expect(decode(spoken.raw, spoken.headers, now)).toMatchObject({
+    operation: { kind: "media", mediaType: "audio", transcript: "Ana, 500" },
+  });
+  for (const transcript of [{ text: "  " }, { text: 42 }, "Ana"]) {
+    const item = message("audio", {
+      kapso: { direction: "inbound", transcript },
+    });
+    expect(decode(item.raw, item.headers, now)?.operation).not.toHaveProperty(
+      "transcript",
+    );
+  }
+});
 it("BAJA requires an authenticated direct patient text", () => {
   const decode = createPatientOptOutDecoder(options);
   const item = message("text");
