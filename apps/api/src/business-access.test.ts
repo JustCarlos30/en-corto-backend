@@ -686,3 +686,100 @@ describe("business portal", () => {
     expect(fetch.mock.calls[2]).toEqual(fetch.mock.calls[1]);
   });
 });
+
+describe("OAuth connections (ADR 0015)", () => {
+  const state = Buffer.alloc(32, 3).toString("base64url");
+  const binding = Buffer.alloc(32, 9).toString("base64url");
+  const connections = () => ({
+    start: vi.fn<NonNullable<ApiDependencies["connections"]>["start"]>(
+      async () => ({
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+        binding,
+      }),
+    ),
+    complete: vi.fn<NonNullable<ApiDependencies["connections"]>["complete"]>(
+      async () => "connected",
+    ),
+  });
+
+  it("starts only with an operator session from the same origin", async () => {
+    const c = connections();
+    const api = await fixture({ connections: c });
+    const token = Buffer.alloc(32, 1).toString("base64url");
+    const page = await api.request("/conectar");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
+    );
+    expect((await api.post("/oauth/start", { token })).status).toBe(401);
+    const cookie = await api.login();
+    expect(
+      (
+        await api.post(
+          "/oauth/start",
+          { token },
+          { cookie, origin: "https://evil.example" },
+        )
+      ).status,
+    ).toBe(403);
+    expect(c.start).not.toHaveBeenCalled();
+    const ok = await api.post("/oauth/start", { token }, { cookie });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({
+      url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+    });
+    expect(c.start).toHaveBeenCalledWith(token, "operator-1", new Date(at));
+    expect(ok.headers.get("set-cookie")).toBe(
+      `__Host-encorto-oauth=${binding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
+    );
+    c.start.mockResolvedValueOnce(null);
+    expect((await api.post("/oauth/start", { token }, { cookie })).status).toBe(
+      410,
+    );
+  });
+
+  it("callback requires exactly one binding cookie and always clears it", async () => {
+    const c = connections();
+    const api = await fixture({ connections: c });
+    const callback = (query: string, cookie?: string) =>
+      api.request(`/oauth/callback?${query}`, {
+        headers: cookie ? { cookie } : {},
+      });
+    const missing = await callback(`state=${state}&code=abc`);
+    expect(missing.status).toBe(400);
+    expect(missing.headers.get("set-cookie")).toContain("Max-Age=0");
+    const denied = await callback(
+      `state=${state}&error=access_denied`,
+      `__Host-encorto-oauth=${binding}`,
+    );
+    expect(denied.status).toBe(400);
+    const twice = await callback(
+      `state=${state}&code=abc`,
+      `__Host-encorto-oauth=${binding}; __Host-encorto-oauth=${binding}`,
+    );
+    expect(twice.status).toBe(400);
+    expect(c.complete).not.toHaveBeenCalled();
+    const ok = await callback(
+      `state=${state}&code=abc`,
+      `__Host-encorto-oauth=${binding}`,
+    );
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toContain("solo lectura");
+    expect(c.complete).toHaveBeenCalledWith(
+      state,
+      binding,
+      "abc",
+      new Date(at),
+    );
+  });
+
+  it("is unavailable without business configuration", () => {
+    expect(() =>
+      createApi({
+        store: {} as TemplateStore,
+        mode: "preview",
+        connections: connections(),
+      }),
+    ).toThrow();
+  });
+});

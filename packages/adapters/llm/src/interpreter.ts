@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { createPlanner } from "./planner.js";
 import {
   type DraftOperation,
   parseProposal,
@@ -22,6 +23,8 @@ export function createProposalInterpreter(options: {
     ...(options.transport ? { fetch: options.transport } : {}),
   });
   return {
+    /** Planner del asistente (ADR 0014); ver planner.ts. */
+    plan: createPlanner(client, options.model),
     async propose(
       text: string,
       now: Date,
@@ -40,7 +43,7 @@ export function createProposalInterpreter(options: {
         now,
         image && { data: image.data, mime: image.mime as ImageType },
       );
-      return parseProposal(await client.beta.messages.create(request));
+      return parseProposal(await client.messages.create(request));
     },
   };
 }

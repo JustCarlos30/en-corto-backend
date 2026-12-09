@@ -61,16 +61,18 @@ function verifiedDeliveryId(
 
 export function createPeyReceiver(options: {
   secret: string;
-  apiKeyId: string;
-  bankAccountId: string;
+  /** Si se configuran, el evento debe coincidir con ellos. */
+  apiKeyId?: string;
+  bankAccountId?: string;
 }) {
   const encoded = options.secret.replace(/^whsec_/, "");
   const key = Buffer.from(encoded, "base64");
   if (
     key.length < 16 ||
     key.toString("base64") !== encoded ||
-    !idPattern.test(options.apiKeyId) ||
-    !idPattern.test(options.bankAccountId)
+    (options.apiKeyId !== undefined && !idPattern.test(options.apiKeyId)) ||
+    (options.bankAccountId !== undefined &&
+      !idPattern.test(options.bankAccountId))
   )
     throw new Error("Invalid PEY webhook configuration");
   return (raw: Buffer, headers: Headers, now: Date): PeyDecodeResult => {
@@ -84,8 +86,9 @@ export function createPeyReceiver(options: {
     }
     if (data.type !== "codi.pn.payment_received") return { kind: "ignored" };
     if (
-      data.apiKeyId !== options.apiKeyId ||
-      data.bankAccountId !== options.bankAccountId
+      (options.apiKeyId !== undefined && data.apiKeyId !== options.apiKeyId) ||
+      (options.bankAccountId !== undefined &&
+        data.bankAccountId !== options.bankAccountId)
     )
       return { kind: "invalid", status: 401 };
     const event = toPaymentEvent(

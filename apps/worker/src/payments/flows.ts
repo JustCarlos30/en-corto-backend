@@ -1,5 +1,6 @@
 import {
   type ChatTask,
+  executeAssistantOperation,
   executeOperation,
   runPaymentMaintenance,
 } from "@yacayo/application";
@@ -8,7 +9,7 @@ import type { PaymentPorts } from "./ports.js";
 
 // Tareas de pagos del worker: operaciones del chat y mantenimiento periódico.
 export function createPaymentFlows(ports: PaymentPorts) {
-  const { store, gateway, now, simulated } = ports;
+  const { store, gateway, now, simulated, assistant, connections } = ports;
   const interpret = createInterpreter(ports);
   const operation = async (
     task: ChatTask,
@@ -30,6 +31,26 @@ export function createPaymentFlows(ports: PaymentPorts) {
       now,
       simulated,
       interpret: (input) => interpret(input, task, allowed),
+      ...(assistant
+        ? {
+            assistant: (op) =>
+              executeAssistantOperation({
+                operation: op,
+                task,
+                store,
+                assistant,
+                gateway,
+                allowed,
+                now,
+                simulated,
+                converse: (text) =>
+                  interpret({ kind: "proposal", text }, task, allowed),
+              }),
+          }
+        : {}),
+      ...(connections
+        ? { connections: (op) => connections.handle(op, task, allowed) }
+        : {}),
     });
   };
   return {

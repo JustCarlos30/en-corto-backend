@@ -101,7 +101,14 @@ export function createOperatorDecoder(options: {
       const command = Object.hasOwn(commands, text)
         ? commands[text]
         : undefined;
-      const operation = command ? null : parseOperation(result.reply.answer);
+      // Lo que no es un comando va al asistente conversacional (ADR 0016).
+      const free = result.reply.answer.trim();
+      const operation = command
+        ? null
+        : (parseOperation(result.reply.answer) ??
+          (free
+            ? { kind: "proposal" as const, text: free.slice(0, 4096) }
+            : null));
       if (!command && !operation) return null;
       return {
         operatorId,
