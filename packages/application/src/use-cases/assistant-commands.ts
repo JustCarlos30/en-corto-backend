@@ -91,6 +91,10 @@ export async function executeAssistantOperation(
             phone: step.phone,
             consent: step.consent,
           });
+        else if (step.kind === "event")
+          result = d.calendar
+            ? await d.calendar.createEvent(step)
+            : `📅 El calendario ya no está conectado; no agendé *${step.title}*.`;
         else {
           const problem = memoryProblem(step.subject, step.fact);
           result = problem ?? (await saveMemory(d, step.subject, step.fact));

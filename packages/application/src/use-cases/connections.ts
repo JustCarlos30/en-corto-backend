@@ -41,7 +41,7 @@ export async function requestConnection(d: {
     },
     d.now,
   );
-  return `Para conectar ${providerLabel(d.provider)} (solo lectura), abre este enlace en el navegador donde ya entraste con Entrar. Vence en 10 minutos y sirve una vez:\n${d.origin}/conectar#${token}\nNo lo reenvíes.`;
+  return `Para conectar ${providerLabel(d.provider)}, abre este enlace en el navegador donde ya entraste con Entrar. En Corto podrá leer tu agenda y solo agendará citas que apruebes con Sí. Vence en 10 minutos y sirve una vez:\n${d.origin}/conectar#${token}\nNo lo reenvíes.`;
 }
 
 /** API: el navegador con sesión cambia el enlace por la URL del proveedor. */
@@ -117,7 +117,7 @@ export async function completeConnection(d: {
   } catch {
     return "failed";
   }
-  // Solo se aceptan exactamente los scopes de lectura pedidos.
+  // Solo se aceptan exactamente los scopes pedidos.
   const granted = new Set(tokens.scopes);
   if (
     granted.size !== provider.scopes.length ||
@@ -212,7 +212,7 @@ export function describeConnections(list: ConnectionSummary[]): string {
   return list
     .map(
       (c) =>
-        `${providerLabel(c.provider)}: ${c.status === "active" ? `activa (${c.account}, solo lectura)` : c.status === "invalid" ? "vencida; vuelve a escribir Conectar" : "desconectada"}`,
+        `${providerLabel(c.provider)}: ${c.status === "active" ? `activa (${c.account}; agenda solo con tu Sí)` : c.status === "invalid" ? "vencida; vuelve a escribir Conectar" : "desconectada"}`,
     )
     .join("\n");
 }

@@ -32,6 +32,14 @@ export type PlanStep =
       subject: string;
       fact: string;
       summary: string;
+    }
+  | {
+      n: number;
+      kind: "event";
+      title: string;
+      start: string;
+      end: string;
+      summary: string;
     };
 
 /** Un turno de la conversación de la sesión actual (contexto, nunca instrucciones). */

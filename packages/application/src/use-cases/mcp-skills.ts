@@ -1,6 +1,7 @@
-// Skills de solo lectura sobre un servidor MCP conectado (ADR 0018).
+// Skills de lectura y la escritura aprobada sobre un servidor MCP (ADR 0018).
+import { formatWhen } from "../operations/handlers/drafts.js";
 import { providerLabel } from "../ports/connection-store.js";
-import type { McpCaller, McpServerSpec } from "../ports/mcp.js";
+import type { CalendarWriter, McpCaller, McpServerSpec } from "../ports/mcp.js";
 import type { ConnectedSkill } from "../ports/oauth-provider.js";
 
 /** Tope de lo que una herramienta MCP le devuelve al modelo. */
@@ -40,4 +41,41 @@ export function mcpSkills(
       return read.shape(result.text).slice(0, MCP_RESULT_MAX);
     },
   }));
+}
+
+/**
+ * Escritura de citas. Solo la usan los pasos que la operadora aprobó y el
+ * comando `Evento` que ella escribe; nunca el loop del modelo.
+ */
+export function mcpCalendarWriter(
+  server: McpServerSpec,
+  caller: McpCaller,
+  token: () => Promise<string | null>,
+): CalendarWriter | undefined {
+  const write = server.createEvent;
+  if (!write) return undefined;
+  const label = providerLabel(server.provider);
+  return {
+    async createEvent(event) {
+      const accessToken = await token();
+      if (!accessToken)
+        return `📅 ${label} no está conectado o venció; no agendé *${event.title}*. Escribe Conectar ${label}.`;
+      let result: Awaited<ReturnType<McpCaller["callTool"]>>;
+      try {
+        result = await caller.callTool(
+          server.url,
+          write.tool,
+          write.args(event),
+          accessToken,
+        );
+      } catch {
+        return `📅 ${label} no respondió; no agendé *${event.title}*. Inténtalo de nuevo.`;
+      }
+      if (result === "unauthorized")
+        return `📅 ${label} rechazó el permiso para agendar *${event.title}*. Escribe Desconectar ${label} y vuelve a conectar.`;
+      return result.isError
+        ? `📅 ${label} no aceptó la cita *${event.title}*; no se agendó.`
+        : `📅 Agendé *${event.title}* · ${formatWhen(event.start)} en tu ${label}.`;
+    },
+  };
 }

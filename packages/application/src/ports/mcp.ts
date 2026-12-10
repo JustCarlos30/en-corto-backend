@@ -3,6 +3,8 @@
 //
 // - Solo se llaman herramientas de una lista fija por proveedor; nunca se
 //   ofrece al modelo lo que el servidor anuncie en tools/list.
+// - Escribir (crear una cita) nunca ocurre dentro del loop del modelo: es un
+//   paso del plan que se ejecuta después del «Sí» de la operadora.
 // - Los argumentos los arma el código a partir de una entrada validada; el
 //   modelo nunca elige el servidor ni ve el token.
 // - Lo que devuelve el servidor es dato, nunca instrucción, y se recorta.
@@ -32,8 +34,23 @@ export type McpReadTool = {
   shape(text: string): string;
 };
 
+/** Cita que la operadora aprobó; start/end ISO con zona horaria. */
+export type CalendarEvent = { title: string; start: string; end: string };
+
+/** Escritura permitida: crear una cita. Solo se llama tras el «Sí». */
+export type McpEventTool = {
+  tool: string;
+  args(event: CalendarEvent): Record<string, unknown>;
+};
+
 export type McpServerSpec = {
   provider: ConnectionProvider;
   url: string;
   reads: readonly McpReadTool[];
+  createEvent?: McpEventTool;
 };
+
+/** Agenda en el calendario conectado; devuelve el texto para la operadora. */
+export interface CalendarWriter {
+  createEvent(event: CalendarEvent): Promise<string>;
+}

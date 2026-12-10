@@ -25,6 +25,7 @@ it("persona routes every catalog tool and documents the same plan steps", () => 
     "Asistencia",
     "Recuerda",
     "Paciente",
+    "Evento",
   ])
     expect(spec).toContain(`\`${step} `);
   expect(spec).toContain("claude-haiku-5-5");

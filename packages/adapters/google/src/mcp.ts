@@ -1,9 +1,9 @@
 import type { McpServerSpec } from "@yacayo/application";
 import { field, text } from "./http.js";
 
-// Google Calendar por su servidor MCP oficial (ADR 0018). Solo dos
-// herramientas de lectura; las de escritura (create/update/delete_event) no
-// están en la lista y el modelo nunca las ve.
+// Google Calendar por su servidor MCP oficial (ADR 0018). Dos herramientas
+// de lectura para el modelo y create_event solo para citas aprobadas;
+// update/delete_event y respond_to_event no están en la lista.
 
 export const GOOGLE_CALENDAR_MCP = "https://calendarmcp.googleapis.com/mcp/v1";
 
@@ -88,4 +88,14 @@ export const googleCalendarMcp: McpServerSpec = {
       shape: shapeEvents,
     },
   ],
+  // Sin invitados ni Meet: nadie recibe correos de Google por una cita.
+  createEvent: {
+    tool: "create_event",
+    args: (event) => ({
+      summary: event.title,
+      startTime: event.start,
+      endTime: event.end,
+      description: "Agendada desde En Corto con aprobación por WhatsApp.",
+    }),
+  },
 };

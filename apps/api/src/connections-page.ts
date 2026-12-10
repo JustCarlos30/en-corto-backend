@@ -24,7 +24,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const go = document.getElementById("go");
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) { status.textContent = "Enlace incompleto. Escribe Conectar calendario en WhatsApp para pedir otro."; return; }
   go.hidden = false;
-  status.textContent = "Pulsa Continuar para autorizar el acceso de solo lectura.";
+  status.textContent = "Pulsa Continuar para autorizar el acceso a tu calendario.";
   go.addEventListener("click", async () => {
     go.disabled = true;
     try {
@@ -44,7 +44,7 @@ export const connectResult = (result: "connected" | "rejected" | "failed") =>
   result === "connected"
     ? shell(
         "Conexión lista",
-        "<p>Conectamos tu calendario con permiso de solo lectura. Vuelve a WhatsApp; escribe <strong>Conexiones</strong> para verla o <strong>Desconectar calendario</strong> para quitarla.</p>",
+        "<p>Conectamos tu calendario. En Corto lo lee y solo agenda citas que apruebes con Sí. Vuelve a WhatsApp; escribe <strong>Conexiones</strong> para verla o <strong>Desconectar calendario</strong> para quitarla.</p>",
       )
     : shell(
         "No se conectó",

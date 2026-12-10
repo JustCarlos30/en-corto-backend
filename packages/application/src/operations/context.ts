@@ -22,6 +22,6 @@ export type OperationContext = {
   ) => Promise<string>;
   /** Planes aprobables y memoria (ADR 0014); sin él, esos comandos se rechazan. */
   assistant?: (operation: AssistantOperation) => Promise<string>;
-  /** Conexiones OAuth de solo lectura (ADR 0015). */
+  /** Conexiones (ADR 0015 y 0018): Conectar, Desconectar, Conexiones y Evento. */
   connections?: (operation: ConnectionOperation) => Promise<string>;
 };

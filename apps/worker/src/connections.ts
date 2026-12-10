@@ -14,6 +14,7 @@ import {
   accessToken,
   describeConnections,
   disconnect,
+  mcpCalendarWriter,
   mcpSkills,
   requestConnection,
 } from "@yacayo/application";
@@ -25,8 +26,8 @@ export type ConnectionFlows = ReturnType<typeof createConnectionFlows>;
 
 /**
  * Lado worker de las conexiones (ADR 0015 y 0018): emite el enlace,
- * desconecta y expone cada servidor MCP conectado como skills de solo
- * lectura. Único proceso con la llave privada que descifra el refresh token.
+ * desconecta, expone cada servidor MCP conectado como skills de lectura y
+ * agenda citas solo cuando la operadora las aprueba. Único proceso con la llave privada que descifra el refresh token.
  *
  * `requests` guarda los enlaces de un uso (plataforma); `connections` es el
  * consultorio de la operadora (ADR 0017): sus tokens no se mezclan.
@@ -50,11 +51,12 @@ export function createConnectionFlows(
     businessId: business.businessId,
     mode,
   };
-  const sources: ConnectedSkill[] = mcpSkills(googleCalendarMcp, mcp, () =>
-    accessToken({ ...base, now: () => new Date() }),
-  );
+  const token = () => accessToken({ ...base, now: () => new Date() });
+  const sources: ConnectedSkill[] = mcpSkills(googleCalendarMcp, mcp, token);
+  const calendar = mcpCalendarWriter(googleCalendarMcp, mcp, token);
   return {
     sources,
+    calendar,
     async handle(
       op: ConnectionOperation,
       task: ChatTask,
@@ -66,6 +68,11 @@ export function createConnectionFlows(
         return describeConnections(await stores.connections.list());
       if (op.kind === "disconnect")
         return disconnect({ ...base, operatorId: task.operatorId, now });
+      // Comando escrito por la operadora: su mensaje es la aprobación.
+      if (op.kind === "event")
+        return calendar
+          ? calendar.createEvent(op)
+          : "Este calendario no acepta citas.";
       return requestConnection({
         store: stores.requests,
         provider: op.provider,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CALENDAR_SCOPE,
+  CALENDAR_SCOPES,
   createGoogleCalendarOAuth,
   googleCalendarMcp,
   shapeEvents,
@@ -24,11 +24,11 @@ function transport(handler: (call: Call) => unknown, status = 200) {
 }
 
 describe("Google OAuth", () => {
-  it("pide solo lectura, offline, con PKCE S256 y sin seguir redirecciones", async () => {
+  it("pide los scopes del MCP de Calendar, offline, con PKCE S256 y sin redirecciones", async () => {
     const t = transport(() => ({
       access_token: "a",
       refresh_token: "r",
-      scope: CALENDAR_SCOPE,
+      scope: CALENDAR_SCOPES.join(" "),
     }));
     const google = createGoogleCalendarOAuth({
       clientId: "id.apps.googleusercontent.com",
@@ -39,7 +39,8 @@ describe("Google OAuth", () => {
     const url = new URL(google.authorizeUrl({ state: "s", challenge: "c" }));
     expect(url.origin).toBe("https://accounts.google.com");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      scope: CALENDAR_SCOPE,
+      scope:
+        "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
       access_type: "offline",
       code_challenge: "c",
       code_challenge_method: "S256",
@@ -49,7 +50,7 @@ describe("Google OAuth", () => {
     expect(await google.exchange("code", "verifier")).toEqual({
       refreshToken: "r",
       accessToken: "a",
-      scopes: [CALENDAR_SCOPE],
+      scopes: [...CALENDAR_SCOPES],
     });
     const body = new URLSearchParams(String(t.calls[0]?.init.body));
     expect(body.get("code_verifier")).toBe("verifier");
@@ -87,6 +88,20 @@ describe("calendario por MCP", () => {
       "list_events",
       "search_events",
     ]);
+    // La única escritura es crear citas, sin invitados (nadie recibe correos).
+    expect(googleCalendarMcp.createEvent?.tool).toBe("create_event");
+    expect(
+      googleCalendarMcp.createEvent?.args({
+        title: "Ana · consulta",
+        start: "2026-12-11T10:00:00-06:00",
+        end: "2026-12-11T11:00:00-06:00",
+      }),
+    ).toEqual({
+      summary: "Ana · consulta",
+      startTime: "2026-12-11T10:00:00-06:00",
+      endTime: "2026-12-11T11:00:00-06:00",
+      description: "Agendada desde En Corto con aprobación por WhatsApp.",
+    });
   });
 
   it("un día se pide sin desfase para que Google use la zona de la cuenta", () => {
