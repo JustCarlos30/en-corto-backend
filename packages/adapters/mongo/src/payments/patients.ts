@@ -34,12 +34,25 @@ export function patientOperations({
       );
     },
     async patients(query) {
+      if (/^\d{10}$/.test(query))
+        return patients
+          .find({ ...scope, phone: query })
+          .limit(21)
+          .toArray();
+      const key = normalize(query);
+      const exact = await patients
+        .find({ ...scope, aliasKey: key })
+        .limit(21)
+        .toArray();
+      if (exact.length > 0 || !key) return exact;
+      // «Carla» encuentra a «Carla Lizbeth García»: cada palabra al inicio de una palabra.
+      const words = key
+        .split(/\s+/)
+        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       return patients
         .find({
           ...scope,
-          ...(/^\d{10}$/.test(query)
-            ? { phone: query }
-            : { aliasKey: normalize(query) }),
+          $and: words.map((w) => ({ aliasKey: { $regex: `(^|\\s)${w}` } })),
         })
         .limit(21)
         .toArray();
