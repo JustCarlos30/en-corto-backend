@@ -64,7 +64,7 @@ actual, para que «mándale el recordatorio» → «¿a quién?» → «a Carla�
 - Se guarda texto, no resultados de herramientas. Los «Sí», «No» y comandos también
   quedan como turno, para que sepa qué se acaba de aprobar.
 - Una nota de voz entra marcada como «puede ser de otra persona»: es dato, nunca
-  instrucción ni consentimiento.
+  instrucción.
 - Ligada a la sesión (`grantId`): un nuevo `Entrar` empieza de cero. Se borra sola
   **30 minutos** después del último mensaje (colección `assistant_conversations`, TTL).
 - Es contexto, no autorización: nada se ejecuta sin un `Sí` al plan mostrado.
@@ -105,10 +105,20 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `buscar_paciente`
 
-- **Cuándo:** dudas de identidad o teléfono. «¿Tengo a Ana registrada?».
-- **Argumentos:** `{ "consulta": "nombre o teléfono de 10 dígitos" }`.
-- **Devuelve:** sin coincidencias, varias (pide el teléfono) o una: alias, últimos
-  4 dígitos y si hay consentimiento.
+- **Cuándo:** dudas de identidad o teléfono. «¿Tengo a Ana registrada?», o un nombre
+  suelto como «Carla».
+- **Argumentos:** `{ "consulta": "nombre o teléfono de 10 dígitos" }`. Basta el nombre
+  de pila: primero busca el nombre exacto y, si no hay, cada palabra al inicio de una
+  palabra del nombre («Carla» → «Carla Lizbeth García»).
+- **Devuelve:** sin coincidencias; hasta 5 pacientes con alias, últimos 4 dígitos y
+  consentimiento; o, si son más, que pida apellido o teléfono.
+
+### `lista_pacientes`
+
+- **Cuándo:** «¿Qué pacientes tengo?», «pásame mi lista».
+- **Argumentos:** ninguno.
+- **Devuelve:** hasta 30 pacientes ordenados por nombre, con últimos 4 dígitos y
+  consentimiento. Nunca el teléfono completo.
 
 ### `memoria`
 
@@ -149,8 +159,12 @@ Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 - La operadora dicta, pega una lista o manda una foto; el agente propone un paso
   `Paciente` por persona y el plan muestra **nombre y teléfono completos** para revisar.
 - Nada se guarda hasta el `Sí`. El servidor valida los 10 dígitos y descarta repetidos.
-- **Consentimiento:** `si` solo cuando la operadora escribe que el paciente aceptó. Lo
-  que llega en foto o audio se registra siempre con `no`: no se le puede cobrar ni escribir.
+- **Permiso para mensajes y cobros:** lo declara la operadora al aprobar. El plan lo
+  muestra explícito («acepta mensajes y cobros, lo confirmas al aprobar») y queda
+  registrado quién aprobó y cuándo. Por defecto `si`; `no` solo si ella dice que el
+  paciente no quiere. Lo que diga una foto o un audio no basta por sí solo: cuenta su
+  `Sí` al plan. Si el paciente responde BAJA, el permiso se retira y nadie lo reactiva
+  sin que ella lo apruebe de nuevo.
 - **Corregir:** con un plan pendiente, «el 2 es Luis Peña» o «quita el 3» produce un plan
   nuevo completo que reemplaza al anterior. El plan pendiente entra al modelo como dato
   citado (`plan_pendiente`), nunca como instrucción.

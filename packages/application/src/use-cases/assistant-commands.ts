@@ -119,6 +119,6 @@ async function saveMemory(
     now,
   );
   return saved === "saved"
-    ? `Guardé en memoria ${id} «${subject.trim()}»: ${fact.trim()}`
+    ? `Lo recordaré: *${subject.trim()}*, ${fact.trim()}.`
     : "Memoria llena; borra hechos con Olvida ID antes de agregar más.";
 }
