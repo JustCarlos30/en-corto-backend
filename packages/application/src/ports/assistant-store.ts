@@ -10,6 +10,8 @@ export type MemoryFact = {
 
 export type PlanStep =
   | { n: number; kind: "charge"; chargeId: string; summary: string }
+  /** Cambio de horario que pidió el paciente (flujo de cita). */
+  | { n: number; kind: "move"; chargeId: string; at: string; summary: string }
   | { n: number; kind: "remind"; id: string; at: string; summary: string }
   | {
       n: number;

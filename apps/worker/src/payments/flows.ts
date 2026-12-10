@@ -1,9 +1,18 @@
 import {
+  type Charge,
   type ChatTask,
+  type PatientFlowDeps,
+  type PatientInboxMessage,
   executeAssistantOperation,
   executeOperation,
+  freeSlots,
+  handlePatientMessage,
+  moveAppointment,
+  offerToPatient,
   recordConversation,
   runPaymentMaintenance,
+  sendConfirmation,
+  sendReceipt,
 } from "@yacayo/application";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
@@ -12,6 +21,80 @@ import type { PaymentPorts } from "./ports.js";
 export function createPaymentFlows(ports: PaymentPorts) {
   const { store, gateway, now, simulated, assistant, connections } = ports;
   const interpret = createInterpreter(ports);
+  const day = (d: Date) =>
+    new Date(d.getTime() - 6 * 3_600_000).toISOString().slice(0, 10);
+  // Flujo de cita: solo si está activado y hay cómo escribirle al paciente.
+  const patient: PatientFlowDeps | undefined = ports.patients
+    ? {
+        store,
+        gateway,
+        send: ports.patients.send,
+        now,
+        simulated,
+        clinic: ports.patients.clinic,
+        notify: ports.notify,
+        ...(connections
+          ? {
+              slots: async (charge: Charge) => {
+                const from = now();
+                const busy = await connections.busy(
+                  day(new Date(from.getTime() + 24 * 3_600_000)),
+                  day(new Date(from.getTime() + 7 * 24 * 3_600_000)),
+                );
+                return busy ? freeSlots(busy, from) : [];
+              },
+            }
+          : {}),
+        ...(assistant
+          ? {
+              proposeMove: async (charge: Charge, at: string) => {
+                const created = now();
+                const summary = `Mover la cita de *${charge.patient.alias}* al ${describeWhen(at)} (lo pidió por WhatsApp)`;
+                await assistant.savePlan({
+                  id: `${charge.id}-${created.getTime().toString(36)}`,
+                  operatorId: charge.operatorId,
+                  createdAt: created.toISOString(),
+                  // La operadora puede tardar: el cambio espera 2 h su «Sí».
+                  expiresAt: new Date(
+                    created.getTime() + 2 * 3_600_000,
+                  ).toISOString(),
+                  steps: [
+                    { n: 1, kind: "move", chargeId: charge.id, at, summary },
+                  ],
+                });
+                await ports.notify(
+                  charge.operatorId,
+                  charge.id,
+                  `📅 ${summary}.\n\n👉 ¿Lo hago? Responde *Sí* o *No* · vence en 2 h`,
+                );
+                return true;
+              },
+            }
+          : {}),
+      }
+    : undefined;
+  const offer = patient
+    ? (charge: Charge) => offerToPatient(patient, charge)
+    : undefined;
+  const move = patient
+    ? (step: { chargeId: string; at: string }) =>
+        moveAppointment(
+          patient,
+          step,
+          connections?.calendar
+            ? (charge) =>
+                connections.calendar
+                  ? connections.calendar.createEvent({
+                      title: `${charge.patient.alias} · ${charge.concept}`,
+                      start: step.at,
+                      end: new Date(
+                        Date.parse(step.at) + 60 * 60_000,
+                      ).toISOString(),
+                    })
+                  : Promise.resolve("")
+            : undefined,
+        )
+    : undefined;
   const operation = async (
     task: ChatTask,
     allowed: () => Promise<boolean>,
@@ -32,6 +115,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
       now,
       simulated,
       interpret: (input) => interpret(input, task, allowed),
+      ...(offer ? { offer } : {}),
       ...(assistant
         ? {
             assistant: (op) =>
@@ -47,6 +131,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 ...(connections?.calendar
                   ? { calendar: connections.calendar }
                   : {}),
+                ...(offer ? { offer } : {}),
+                ...(move ? { move } : {}),
                 converse: (text) =>
                   interpret({ kind: "proposal", text }, task, allowed),
               }),
@@ -62,8 +148,11 @@ export function createPaymentFlows(ports: PaymentPorts) {
   };
   return {
     operation,
-    maintain: () =>
-      runPaymentMaintenance({
+    /** Mensaje de un paciente de este consultorio (flujo de cita). */
+    patient: async (message: PatientInboxMessage) =>
+      patient ? handlePatientMessage(patient, message) : false,
+    maintain: async () => {
+      await runPaymentMaintenance({
         store,
         gateway,
         now,
@@ -74,6 +163,24 @@ export function createPaymentFlows(ports: PaymentPorts) {
           if (simulated) return true;
           return ports.sendReminder(phone);
         },
-      }),
+      });
+      if (!patient) return;
+      // Comprobante al paciente y recordatorio del día anterior.
+      for (const charge of await store.receipts(now()))
+        await sendReceipt(patient, charge);
+      for (const charge of await store.confirmations(now()))
+        await sendConfirmation(patient, charge);
+    },
   };
 }
+
+const describeWhen = (iso: string) =>
+  new Intl.DateTimeFormat("es-MX", {
+    timeZone: "America/Mexico_City",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(iso));

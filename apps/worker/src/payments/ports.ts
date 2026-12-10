@@ -3,7 +3,9 @@ import type { createMediaDownloader } from "@yacayo/adapter-kapso";
 import type { createProposalInterpreter } from "@yacayo/adapter-llm";
 import type {
   AssistantStore,
+  Charge,
   Operation,
+  PatientSender,
   PaymentGateway,
   PaymentStore,
 } from "@yacayo/application";
@@ -39,4 +41,9 @@ export interface PaymentPorts {
   assistant?: AssistantStore;
   // Conexiones OAuth de solo lectura (ADR 0015).
   connections?: ConnectionFlows;
+  // Flujo de cita: el paciente aparta, elige monto y forma de pago.
+  patients?: {
+    send: PatientSender;
+    clinic: (charge: Charge) => Promise<string>;
+  };
 }

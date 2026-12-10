@@ -1,6 +1,8 @@
 // Cobro CoDi a un paciente y sus estados.
 export type PaymentStatus =
   | "draft"
+  // La operadora aprobó; el paciente elige monto y forma de pago por WhatsApp.
+  | "offered"
   | "sending"
   | "pending"
   | "verified"
@@ -35,4 +37,43 @@ export type Charge = {
   reminderState?: "queued" | "sending" | "accepted" | "unknown";
   notification?: "queued" | "sending" | "accepted" | "unknown";
   evidence?: { sha256: string; cdaSha256: string; checkedAt: string };
+  /** Precio total cuando la operadora ofrece anticipo; amountMinor es lo que se cobra. */
+  totalMinor?: number;
+  /** Anticipo opcional, menor que el total. */
+  depositMinor?: number;
+  /** Cómo se cobra: notificación al celular (push) o código QR. */
+  payMethod?: "push" | "qr";
+  /** Celular registrado en CoDi que eligió el paciente, si no es el de su ficha. */
+  payPhone?: string;
+  /** Conversación del paciente por WhatsApp (flujo de cita). */
+  flow?: PatientFlow;
+};
+
+/** Paso del paciente en la conversación de su cita. */
+export type FlowStep =
+  | "offer"
+  | "amount"
+  | "codi"
+  | "learn"
+  | "method"
+  | "phone"
+  | "other_phone"
+  | "waiting"
+  | "paid"
+  | "remind"
+  | "reschedule"
+  | "moving"
+  // Lo que escriba el paciente se reenvía a la operadora.
+  | "handoff"
+  | "closed";
+
+export type PatientFlow = {
+  step: FlowStep;
+  updatedAt: string;
+  /** Horarios libres ofrecidos al reagendar (ISO con zona). */
+  slots?: string[];
+  /** Respuesta al recordatorio: viene o quiere cambiar. */
+  confirmed?: "yes" | "reschedule";
+  /** Ya se le mandó el recordatorio del día anterior. */
+  reminded?: boolean;
 };

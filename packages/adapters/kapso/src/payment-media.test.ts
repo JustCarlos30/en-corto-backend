@@ -141,3 +141,41 @@ it("rejects altered bytes and oversized documents", async () => {
     .mockResolvedValueOnce(new Response("x".repeat(1000001)));
   await expect(download("media_1", "document")).rejects.toThrow("large");
 });
+it("patient decoder accepts text, allowlisted buttons and template quick replies", async () => {
+  const { createPatientDecoder } = await import("./index.js");
+  const decode = createPatientDecoder(options);
+  const text = message("text", { text: { body: " 55 9876 5432 " } });
+  expect(decode(text.raw, text.headers, now)).toMatchObject({
+    phone: "5512345678",
+    input: { kind: "text", text: "55 9876 5432" },
+  });
+  const button = message("interactive", {
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: "pac_qr", title: "Código QR" },
+    },
+  });
+  expect(decode(button.raw, button.headers, now)?.input).toEqual({
+    kind: "button",
+    id: "pac_qr",
+  });
+  const template = message("button", {
+    button: { payload: "pac_pagar", text: "Pagar ahora" },
+  });
+  expect(decode(template.raw, template.headers, now)?.input).toEqual({
+    kind: "button",
+    id: "pac_pagar",
+  });
+  // Un botón ajeno (p. ej. el del plan de la operadora) no es del paciente.
+  const plan = message("interactive", {
+    interactive: {
+      type: "button_reply",
+      button_reply: { id: "plan_si", title: "Sí" },
+    },
+  });
+  expect(decode(plan.raw, plan.headers, now)).toBeNull();
+  expect(decode(text.raw, {}, now)).toBeNull();
+  expect(
+    decode(text.raw, text.headers, new Date(now.getTime() + 600_000)),
+  ).toBeNull();
+});

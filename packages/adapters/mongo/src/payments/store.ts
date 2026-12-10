@@ -4,6 +4,7 @@ import { chargeOperations } from "./charges.js";
 import type { Scope } from "./documents.js";
 import { eventOperations } from "./events.js";
 import { evidenceOperations } from "./evidence.js";
+import { flowOperations } from "./flow.js";
 import { ensurePaymentIndexes, paymentCollections } from "./indexes.js";
 import { lifecycleOperations } from "./lifecycle.js";
 import { notificationOperations } from "./notifications.js";
@@ -25,5 +26,6 @@ export async function openPaymentStore(
     ...notificationOperations(context),
     ...reminderOperations(context),
     ...evidenceOperations(context),
+    ...flowOperations(context),
   };
 }

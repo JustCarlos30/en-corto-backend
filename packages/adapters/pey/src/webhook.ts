@@ -84,7 +84,11 @@ export function createPeyReceiver(options: {
     } catch {
       return { kind: "invalid", status: 400 };
     }
-    if (data.type !== "codi.pn.payment_received") return { kind: "ignored" };
+    if (
+      data.type !== "codi.pn.payment_received" &&
+      data.type !== "codi.qr.payment_received"
+    )
+      return { kind: "ignored" };
     if (
       (options.apiKeyId !== undefined && data.apiKeyId !== options.apiKeyId) ||
       (options.bankAccountId !== undefined &&

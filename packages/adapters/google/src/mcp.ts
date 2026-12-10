@@ -33,6 +33,41 @@ export function shapeEvents(raw: string): string {
   return JSON.stringify(events);
 }
 
+/**
+ * Intervalos ocupados de una respuesta de list_events, para ofrecer horarios
+ * libres al reagendar. Un evento de día completo ocupa el día (hora de México).
+ */
+export function busyIntervals(raw: string): { start: string; end: string }[] {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  const items = field(body, "events");
+  return (Array.isArray(items) ? items : [])
+    .filter((e) => text(e, "status") !== "cancelled")
+    .flatMap((e) => {
+      const start = field(e, "start");
+      const end = field(e, "end");
+      const s = text(start, "dateTime");
+      const f = text(end, "dateTime");
+      if (s && f) return [{ start: s, end: f }];
+      const day = text(start, "date");
+      return DAY.test(day)
+        ? [{ start: `${day}T00:00:00-06:00`, end: `${day}T23:59:59-06:00` }]
+        : [];
+    });
+}
+
+/** Argumentos de list_events para un rango de días (sin desfase: zona de la cuenta). */
+export const listEventsRange = (fromDay: string, toDay: string) => ({
+  startTime: `${fromDay}T00:00:00`,
+  endTime: `${toDay}T23:59:59`,
+  orderBy: "startTime",
+  pageSize: 250,
+});
+
 export const googleCalendarMcp: McpServerSpec = {
   provider: "google-calendar",
   url: GOOGLE_CALENDAR_MCP,

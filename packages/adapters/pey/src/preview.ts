@@ -30,6 +30,13 @@ export function createPreviewPeyGateway(): PaymentGateway {
         codiId: "00000000000000000000",
       };
     },
+    async createQr(charge: Charge) {
+      return {
+        status: "accepted" as const,
+        qrId: `prev${charge.id.slice(0, 12)}`,
+        image: null,
+      };
+    },
     async get(id) {
       return transactions.get(id) ?? null;
     },

@@ -1,0 +1,49 @@
+// Mensajes al paciente por WhatsApp durante el flujo de su cita.
+
+/** Botón de respuesta rápida: id fijo (prefijo `pac_`) y título de hasta 20 caracteres. */
+export type PatientButton = { id: string; title: string };
+/** Texto con hasta 3 botones. */
+export type PatientMessage = { text: string; buttons?: PatientButton[] };
+
+/** Lo que mandó el paciente: un botón conocido o texto libre. */
+export type PatientInput =
+  | { kind: "button"; id: string }
+  | { kind: "text"; text: string };
+
+/** Mensaje entrante de un paciente con una cita abierta, ya autenticado por la API. */
+export type PatientInboxMessage = {
+  id: string;
+  businessId: string;
+  /** 10 dígitos, sin lada de país. */
+  phone: string;
+  input: PatientInput;
+  receivedAt: string;
+};
+
+export type PatientTemplate = "apartar" | "recordatorio";
+
+export interface PatientSender {
+  /** Mensaje libre: solo llega si el paciente escribió en las últimas 24 h. */
+  send(phone: string, message: PatientMessage): Promise<void>;
+  /** QR CoDi como imagen PNG en base64. */
+  sendImage(phone: string, pngBase64: string, caption: string): Promise<void>;
+  /**
+   * Plantilla aprobada por Meta con variables y botones de respuesta rápida
+   * (sus ids viajan como payload). false si esa plantilla no está configurada.
+   */
+  sendTemplate(
+    phone: string,
+    name: PatientTemplate,
+    params: string[],
+    buttons: string[],
+  ): Promise<boolean>;
+}
+
+export interface PatientInbox {
+  enqueue(
+    message: Omit<PatientInboxMessage, "receivedAt">,
+    now: Date,
+  ): Promise<"queued" | "duplicate">;
+  claim(now: Date): Promise<PatientInboxMessage | null>;
+  finish(id: string, now: Date): Promise<void>;
+}

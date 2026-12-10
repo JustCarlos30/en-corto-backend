@@ -1,6 +1,7 @@
 import {
   createKapsoReceiver,
   createOperatorDecoder,
+  createPatientDecoder,
   createPatientOptOutDecoder,
   operatorDirectory,
   validKapsoSignature,
@@ -57,6 +58,8 @@ async function main() {
                 const phone = decodeOptOut?.(raw, headers, now);
                 if (!phone) return false;
                 await payments.optOut(phone, now);
+                // Cuentas propias (ADR 0017): la baja aplica en todos los consultorios.
+                if (business?.signup) await mongo.optOutEverywhere(phone, now);
                 return true;
               },
               receive: async (
@@ -82,6 +85,24 @@ async function main() {
                   result: await store.receive(decoded.event, now),
                 };
               },
+            },
+          }
+        : {}),
+      ...(payments && business && operators
+        ? {
+            patients: {
+              decode: createPatientDecoder(business),
+              owner: (phone: string) => mongo.patientOwner(phone),
+              isOperator: (phone: string) => {
+                const [entry] = operatorDirectory(
+                  business.businessId,
+                  business.phoneNumberId,
+                  [`52${phone}`],
+                );
+                return entry ? (registry?.has(entry[0]) ?? false) : false;
+              },
+              enqueue: async (message, now) =>
+                (await mongo.openPatientInbox()).enqueue(message, now),
             },
           }
         : {}),

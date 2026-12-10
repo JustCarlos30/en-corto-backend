@@ -1,5 +1,6 @@
 import { createCepVerifier } from "@yacayo/adapter-cep";
 import {
+  createKapsoPatientSender,
   createKapsoTemplateSender,
   createMediaDownloader,
   kapsoChatScope,
@@ -36,6 +37,7 @@ function paymentFlows(
   notify: (operatorId: string, id: string, text: string) => Promise<void>,
   hasOperator: (id: string) => boolean,
   extras: Pick<PaymentPorts, "assistant" | "connections">,
+  clinicOf: (operatorId: string) => Promise<string | undefined>,
 ) {
   const config = cfg.payments;
   const business = cfg.business;
@@ -75,6 +77,21 @@ function paymentFlows(
     hasOperator,
     now: () => new Date(),
     ...extras,
+    // Flujo de cita (PATIENT_FLOW=on): en preview no se escribe a nadie.
+    ...(config.patientFlow && (kapsoApiKey || cfg.mode === "preview")
+      ? {
+          patients: {
+            send: createKapsoPatientSender({
+              apiKey: kapsoApiKey,
+              phoneNumberId: business.phoneNumberId,
+              language: config.templateLanguage,
+              templates: config.appointmentTemplates,
+            }),
+            clinic: async (charge) =>
+              (await clinicOf(charge.operatorId)) ?? "tu consultorio",
+          },
+        }
+      : {}),
   });
 }
 
@@ -109,6 +126,10 @@ async function main() {
     await registry?.refresh();
     registry?.start(controller.signal);
     const hasOperator = (id: string) => registry?.has(id) ?? false;
+    // Nombre del consultorio que ve el paciente (cuentas propias, ADR 0017).
+    const clinicOf = async (operatorId: string) =>
+      (await accounts?.get(operatorId).catch(() => null))?.profile?.clinic ||
+      undefined;
     const reply =
       business &&
       createOperatorReply({
@@ -147,6 +168,7 @@ async function main() {
                   }
                 : {}),
             },
+            clinicOf,
           )
         : undefined;
     // Cada cuenta activa opera su propio consultorio (ADR 0017).
@@ -178,6 +200,7 @@ async function main() {
                   }
                 : {}),
             },
+            clinicOf,
           ))();
         flows.catch(() => tenants.delete(businessId));
         tenants.set(businessId, flows);
@@ -193,9 +216,27 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
+    const patientInbox =
+      payments && cfg.payments?.patientFlow
+        ? await mongo.openPatientInbox()
+        : undefined;
     const maintain =
       payments &&
       (async () => {
+        // Mensajes de pacientes primero: son conversaciones en vivo.
+        for (let i = 0; patientInbox && i < 20; i++) {
+          const message = await patientInbox.claim(new Date());
+          if (!message) break;
+          try {
+            const flows =
+              business && message.businessId !== business.businessId
+                ? await tenantFlows(message.businessId)
+                : payments;
+            await flows.patient(message);
+          } finally {
+            await patientInbox.finish(message.id, new Date());
+          }
+        }
         await payments.maintain();
         const ids = new Set(
           (registry?.businesses() ?? []).flatMap(([, e]) =>

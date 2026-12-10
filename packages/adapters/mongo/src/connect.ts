@@ -6,6 +6,7 @@ import type {
   ClaimChatTemplate,
   ConnectionStore,
   OperatorChatStore,
+  PatientInbox,
   PaymentStore,
   TemplateStore,
   TestMode,
@@ -13,6 +14,8 @@ import type {
 } from "@yacayo/application";
 import { openAccountStore } from "./accounts/store.js";
 import { createTemplateClient } from "./live-mongo.js";
+import { openPatientInbox } from "./patient-inbox.js";
+import { OPEN_STEPS } from "./payments/flow.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
 import { claimChatTemplateById, templateStore } from "./templates/store.js";
@@ -47,6 +50,15 @@ export async function connectTemplateStore(
   }) => Promise<string | undefined>;
   /** Datos de un consultorio dado de alta; memoizado por id. */
   forBusiness: (businessId: string) => ReturnType<typeof scopedStores>;
+  /**
+   * Consultorio con una cita abierta para ese teléfono (10 dígitos) en el
+   * flujo del paciente; undefined si no hay.
+   */
+  patientOwner: (phone: string) => Promise<string | undefined>;
+  /** Mensajes de pacientes por atender (de todos los consultorios). */
+  openPatientInbox: () => Promise<PatientInbox>;
+  /** BAJA en todos los consultorios que tengan ese teléfono. */
+  optOutEverywhere: (phone: string, now: Date) => Promise<void>;
 }> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant
@@ -68,6 +80,7 @@ export async function connectTemplateStore(
     const collection = await templateJobs(db, configuredTenant);
     const tenants = new Map<string, ReturnType<typeof scopedStores>>();
     let accounts: Promise<AccountStore> | undefined;
+    let patientInbox: Promise<PatientInbox> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
       openAccountStore: () => {
@@ -94,6 +107,59 @@ export async function connectTemplateStore(
           { projection: { _id: 0, businessId: 1 }, timeoutMS: 2000 },
         );
         return doc?.businessId;
+      },
+      patientOwner: async (phone) => {
+        if (!configuredTenant || !/^\d{10}$/.test(phone)) return undefined;
+        const doc = await db
+          .collection<{ businessId: string }>("payment_charges")
+          .findOne(
+            {
+              mode: configuredTenant.mode,
+              "patient.phone": phone,
+              "flow.step": OPEN_STEPS,
+            },
+            {
+              sort: { "flow.updatedAt": -1 },
+              projection: { _id: 0, businessId: 1 },
+              timeoutMS: 2000,
+            },
+          );
+        return doc?.businessId;
+      },
+      openPatientInbox: () => {
+        if (!configuredTenant) throw new Error("Business required");
+        patientInbox ??= openPatientInbox(db, configuredTenant.mode).catch(
+          (error: unknown) => {
+            patientInbox = undefined;
+            throw error;
+          },
+        );
+        return patientInbox;
+      },
+      optOutEverywhere: async (phone, now) => {
+        if (!configuredTenant || !/^\d{10}$/.test(phone)) return;
+        await db
+          .collection("payment_patients")
+          .updateMany(
+            { mode: configuredTenant.mode, phone },
+            { $set: { consent: false, reminders: false, updatedAt: now } },
+            { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+          );
+        // La conversación de su cita se cierra: ya no le escribimos.
+        await db.collection("payment_charges").updateMany(
+          {
+            mode: configuredTenant.mode,
+            "patient.phone": phone,
+            "flow.step": OPEN_STEPS,
+          },
+          {
+            $set: {
+              "flow.step": "closed",
+              "flow.updatedAt": now.toISOString(),
+            },
+          },
+          { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+        );
       },
       forBusiness: (businessId) => {
         if (!configuredTenant || !/^c[0-9a-f]{20}$/.test(businessId))

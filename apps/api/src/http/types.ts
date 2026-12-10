@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   IncomingTestReply,
   PanelStore,
+  PatientInput,
   TemplateStore,
   TestMode,
   TestReplyStore,
@@ -54,6 +55,27 @@ export interface ApiDependencies {
       now: Date,
     ): Promise<{ status: number; result: string }>;
     optOut?(raw: Buffer, headers: Headers, now: Date): Promise<boolean>;
+  };
+  /** Flujo de cita: mensajes de pacientes con una cita abierta. */
+  patients?: {
+    decode(
+      raw: Buffer,
+      headers: Headers,
+      now: Date,
+    ): { phone: string; messageKey: string; input: PatientInput } | null;
+    /** Consultorio con cita abierta para ese teléfono (10 dígitos). */
+    owner(phone: string): Promise<string | undefined>;
+    /** ¿Ese teléfono es de una operadora? Entonces solo se enrutan sus botones. */
+    isOperator(phone: string): boolean;
+    enqueue(
+      message: {
+        id: string;
+        businessId: string;
+        phone: string;
+        input: PatientInput;
+      },
+      now: Date,
+    ): Promise<"queued" | "duplicate">;
   };
 }
 

@@ -11,6 +11,8 @@ export type Operation =
         amountMinor: number;
         appointmentAt: string;
         concept: string;
+        /** Anticipo opcional (flujo de cita), menor que el total. */
+        depositMinor?: number;
       }[];
     }
   | { kind: "approve" | "cancel" | "status" | "recheck"; ids: string[] }

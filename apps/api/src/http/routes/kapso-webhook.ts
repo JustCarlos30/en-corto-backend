@@ -5,11 +5,12 @@ import { WEBHOOK_BODY_LIMIT, readRawBody } from "../body.js";
 import { HttpError, reply } from "../respond.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
 
-// POST /webhooks/kapso: baja de paciente, comando de operador o respuesta de prueba.
+// POST /webhooks/kapso: baja de paciente, flujo de cita, comando de operador o respuesta de prueba.
 // Cada decodificador del adaptador verifica la firma sobre el cuerpo crudo.
 export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
   return async (req, res, path) => {
-    if (!((deps.receiver && deps.replyStore) || deps.business)) return false;
+    if (!((deps.receiver && deps.replyStore) || deps.business || deps.patients))
+      return false;
     if (req.method !== "POST" || path !== "/webhooks/kapso") return false;
     const raw = await readRawBody(req, WEBHOOK_BODY_LIMIT);
     const receivedAt = clock.date();
@@ -18,6 +19,32 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       return true;
     }
     const message = deps.business?.decodeOperator(raw, req.headers, receivedAt);
+    // Paciente con cita abierta (flujo de cita): va a su conversación, no al
+    // bot de ventas. Si el número es de una operadora que se prueba a sí misma,
+    // solo se enrutan los botones del paciente y un celular de 10 dígitos.
+    const patient = deps.patients?.decode(raw, req.headers, receivedAt);
+    if (patient && deps.patients) {
+      const owner = await deps.patients.owner(patient.phone);
+      const fromOperator = deps.patients.isOperator(patient.phone);
+      if (
+        owner &&
+        (!fromOperator ||
+          patient.input.kind === "button" ||
+          /^[\d\s+-]{10,16}$/.test(patient.input.text))
+      ) {
+        const status = await deps.patients.enqueue(
+          {
+            id: patient.messageKey,
+            businessId: owner,
+            phone: patient.phone,
+            input: patient.input,
+          },
+          receivedAt,
+        );
+        reply(res, 200, { status });
+        return true;
+      }
+    }
     // Número desconocido: prospecto (ADR 0017), con tope diario por número.
     if (
       message?.phone &&

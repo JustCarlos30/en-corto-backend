@@ -17,7 +17,11 @@ export function paymentMatches(
     tx.status === "PAID" &&
     tx.currency === "MXN" &&
     tx.paymentMethod === "CODI" &&
-    tx.payableType === "API_CODI_PN" &&
+    tx.payableType ===
+      (charge.payMethod === "qr" ? "API_CODI_QR" : "API_CODI_PN") &&
+    (charge.payMethod !== "qr" ||
+      !event.codiQrId ||
+      event.codiQrId === charge.codiId) &&
     charge.amountMinor === event.amountMinor &&
     charge.amountMinor === tx.amountMinor &&
     (!tx.chargeId || tx.chargeId === charge.id) &&

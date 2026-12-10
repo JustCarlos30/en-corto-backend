@@ -11,6 +11,8 @@ export type KapsoReceiverOptions = {
   recipient: string;
   mode: "preview" | "live";
   acceptMedia?: boolean;
+  /** Respuesta rápida de una plantilla (`type: "button"`): su payload es la respuesta. */
+  acceptTemplateButtons?: boolean;
 };
 
 export type KapsoDecodeResult =
@@ -139,6 +141,8 @@ export function createKapsoReceiver(options: KapsoReceiverOptions): {
         const interactive = object(message.interactive);
         if (interactive.type !== "button_reply") return { kind: "ignored" };
         answer = object(interactive.button_reply).id;
+      } else if (options.acceptTemplateButtons && message.type === "button") {
+        answer = object(message.button).payload;
       } else if (
         options.acceptMedia &&
         ["audio", "image", "document"].includes(String(message.type))

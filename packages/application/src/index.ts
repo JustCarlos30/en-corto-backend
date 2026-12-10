@@ -34,8 +34,34 @@ export type {
   OperatorMessage,
 } from "./ports/operator-chat-store.js";
 export { WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
-export type { PaymentGateway } from "./ports/payment-gateway.js";
-export type { PaymentStore } from "./ports/payment-store.js";
+export type {
+  CreationResult,
+  PaymentGateway,
+  QrResult,
+} from "./ports/payment-gateway.js";
+export type { FlowChange, PaymentStore } from "./ports/payment-store.js";
+export type {
+  PatientButton,
+  PatientInbox,
+  PatientInboxMessage,
+  PatientInput,
+  PatientMessage,
+  PatientSender,
+  PatientTemplate,
+} from "./ports/patient-sender.js";
+export {
+  PATIENT_BUTTONS,
+  PATIENT_BUTTON_ID,
+  type PatientFlowDeps,
+  decide,
+  freeSlots,
+  handlePatientMessage,
+  moveAppointment,
+  offerToPatient,
+  promptFor,
+  sendConfirmation,
+  sendReceipt,
+} from "./use-cases/patient-flow.js";
 export type { TemplateSender } from "./ports/template-sender.js";
 export type { TemplateStore } from "./ports/template-store.js";
 export type {
