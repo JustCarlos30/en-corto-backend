@@ -9,6 +9,7 @@ export type ChatRecord = {
   operatorId: string;
   command: OperatorCommand;
   operation?: Operation;
+  waMessageId?: string;
   grantId: string | null;
   status: "queued" | "processing" | "done" | "denied" | "unknown";
   sentAt: Date;

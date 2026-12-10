@@ -14,6 +14,8 @@ export type OperatorMessage = {
   sentAt: string;
   command: OperatorCommand | "entrar";
   operation?: Operation;
+  /** ID del mensaje en WhatsApp, solo para el indicador «escribiendo…». */
+  waMessageId?: string;
 };
 export type ChatTask = {
   id: string;
@@ -21,7 +23,10 @@ export type ChatTask = {
   command: OperatorCommand;
   grantId: string | null;
   operation?: Operation;
+  waMessageId?: string;
 };
+/** Formato del ID de WhatsApp que se acepta guardar (opaco, sin datos personales). */
+export const WA_MESSAGE_ID = /^wamid\.[A-Za-z0-9+/=_-]{8,300}$/;
 export interface OperatorChatStore {
   enqueue(
     message: OperatorMessage & { command: OperatorCommand },

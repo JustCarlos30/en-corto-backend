@@ -18,17 +18,19 @@ export function createOperatorChatTask(deps: {
   usage: CommandDeps["usage"];
   hasOperator: (id: string) => boolean;
   reply: CommandDeps["reply"];
+  typing?: CommandDeps["typing"];
   // Última respuesta del paciente de prueba, si hay destinatario configurado.
   patientReplies?: {
     store: TestReplyStore;
     scope: Parameters<TestReplyStore["latest"]>[0];
   };
 }): () => Promise<boolean> {
-  const { patientReplies, operation, ...rest } = deps;
+  const { patientReplies, operation, typing, ...rest } = deps;
   return () =>
     processNextOperatorCommand({
       ...rest,
       ...(operation ? { operation } : {}),
+      ...(typing ? { typing } : {}),
       hasPatient: deps.mode === "preview" || Boolean(deps.sender),
       latestReply: () =>
         patientReplies

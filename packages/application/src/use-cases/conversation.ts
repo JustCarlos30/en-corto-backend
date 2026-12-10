@@ -7,10 +7,17 @@ import type { ChatTask } from "../ports/operator-chat-store.js";
 
 /** Pregunta final de cada plan; el adaptador de WhatsApp la convierte en botones. */
 export const planQuestion = (steps: number) =>
-  `¿Lo hago? Responde *Sí* o *No* (10 min).${steps > 1 ? " Para elegir: Aprobar 1,3" : ""}`;
+  `👉 ¿Lo hago? Responde *Sí* o *No* · vence en 10 min${steps > 1 ? "\nPara elegir solo algunos: «Aprobar 1,3»" : ""}`;
+
+/** Texto que sobra cuando el plan va con botones. */
+export const TYPE_ANSWER = " Responde *Sí* o *No*";
 
 const planQuestionAtEnd =
-  /\n¿Lo hago\? Responde \*Sí\* o \*No\* \(10 min\)\.( Para elegir: Aprobar 1,3)?$/;
+  /\n👉 ¿Lo hago\? Responde \*Sí\* o \*No\* · vence en 10 min(\nPara elegir solo algunos: «Aprobar 1,3»)?$/;
+
+const KEYCAPS = ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+/** 1 → 1️⃣ … 10 → 🔟; después, «11.». */
+export const stepNumber = (n: number) => KEYCAPS[n] ?? `${n}.`;
 
 /** ¿El mensaje termina pidiendo confirmar un plan? */
 export const isPlanPrompt = (text: string) => planQuestionAtEnd.test(text);

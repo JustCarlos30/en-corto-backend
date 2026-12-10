@@ -6,6 +6,7 @@ import {
   operatorDirectory,
   sendKapsoLoginLink,
   sendKapsoPlan,
+  sendKapsoTyping,
 } from "./index.js";
 
 const options = {
@@ -297,6 +298,34 @@ describe("login delivery (mock transport only)", () => {
     await rejected;
     expect(transport).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps only a well-formed WhatsApp id, for the typing indicator", () => {
+    for (const [id, kept] of [
+      ["wamid.HBgLMTU1NTU1NTAxMDAVAgASGBQzQUJD", true],
+      ["not-a-wamid", false],
+    ] as const) {
+      const payload = fixture();
+      payload.message.text.body = "¿qué tengo hoy?";
+      (payload.message as { id: string }).id = id;
+      const raw = Buffer.from(JSON.stringify(payload));
+      const message = createOperatorDecoder(options)(raw, signed(raw), now);
+      expect(message?.waMessageId).toBe(kept ? id : undefined);
+    }
+  });
+
+  it("typing indicator marks the message read and shows typing", async () => {
+    const transport = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", transport);
+    await sendKapsoTyping("k", options.phoneNumberId, "wamid.ABCDEFGH12");
+    expect(JSON.parse(transport.mock.calls[0]?.[1].body)).toEqual({
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: "wamid.ABCDEFGH12",
+      typing_indicator: { type: "text" },
+    });
   });
 
   it("a plan goes with exactly the Sí/No buttons; too long goes as plain text", async () => {
