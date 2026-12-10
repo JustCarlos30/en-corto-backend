@@ -1,9 +1,15 @@
 name: release
-# Despliegue manual desde main con credenciales temporales (OIDC). Cada job
-# asume su propio rol desde su propio environment: publicar imágenes no
-# permite desplegar y desplegar no permite publicar. La landing (site) va
-# aparte y solo puede escribir en su bucket.
+# Despliegue al mergear a main, con credenciales temporales (OIDC) y tu
+# aprobación en cada environment. Cada job asume su propio rol: publicar
+# imágenes no permite desplegar y desplegar no permite publicar. La landing
+# (site) solo escribe en su bucket. Si foundation o site cambian, primero se
+# muestran sus cambios (solo lectura) y luego se aplican con aprobación.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -14,6 +20,82 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  infra-check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: infra-plan
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      foundation: ${{ steps.plan.outputs.foundation }}
+      site: ${{ steps.plan.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-terraform.sh
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: infra-check-${{ github.run_id }}
+      - run: bash scripts/aws/assert-temporary-credentials.sh
+      - id: plan
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
+          STACK_NAME: ${{ vars.STACK_NAME }}
+        run: |
+          for stack in foundation site; do
+            bash scripts/aws/ci-infra-config.sh "$stack"
+            GITHUB_OUTPUT=/dev/null bash scripts/aws/plan-summary.sh "$stack" | tee "$RUNNER_TEMP/$stack.txt"
+            changed=$(grep -q ': sin cambios$' "$RUNNER_TEMP/$stack.txt" && echo false || echo true)
+            echo "$stack=$changed" >> "$GITHUB_OUTPUT"
+          done
+
+  # Solo corre si hay cambios; el resumen de infra-check dice cuáles aprobar.
+  infra:
+    needs: infra-check
+    if: needs.infra-check.outputs.foundation == 'true' || needs.infra-check.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    environment: release-infra
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup-terraform.sh
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: infra-${{ github.run_id }}
+      - run: bash scripts/aws/assert-temporary-credentials.sh
+      - name: Apply
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
+          STACK_NAME: ${{ vars.STACK_NAME }}
+          FOUNDATION: ${{ needs.infra-check.outputs.foundation }}
+          SITE: ${{ needs.infra-check.outputs.site }}
+        run: |
+          for stack in foundation site; do
+            flag=$([ "$stack" = foundation ] && echo "$FOUNDATION" || echo "$SITE")
+            [ "$flag" = true ] || continue
+            bash scripts/aws/ci-infra-config.sh "$stack"
+            .tools/bin/terraform -chdir="infra/aws/$stack" init -input=false -lockfile=readonly -backend-config=backend.tfbackend -no-color > /dev/null
+            # Salida mínima: el log es público. Si falla, solo la línea del error.
+            log="$RUNNER_TEMP/apply-$stack.log"
+            if ! .tools/bin/terraform -chdir="infra/aws/$stack" apply -input=false -auto-approve -no-color > "$log" 2>&1; then
+              grep -E '^(│ )?Error: ' "$log" | head -5
+              exit 1
+            fi
+            grep '^Apply complete' "$log"
+          done
+
   images:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -40,7 +122,9 @@ jobs:
           echo "images=$(python3 -c 'import json; print(json.dumps(json.load(open("infra/aws/runtime/release.auto.tfvars.json"))))')" >> "$GITHUB_OUTPUT"
 
   runtime:
-    needs: images
+    needs: [images, infra]
+    # Sigue si infra no hizo falta (skipped), nunca si falló.
+    if: ${{ !failure() && !cancelled() && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     environment: release-runtime
     permissions:
@@ -68,7 +152,8 @@ jobs:
       - run: bash scripts/aws/verify.sh
 
   site:
-    if: github.ref == 'refs/heads/main'
+    needs: infra
+    if: ${{ !failure() && !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: release-site
     permissions:
