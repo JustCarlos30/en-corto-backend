@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BUSINESS_SESSION_MS,
   type BusinessAuthStore,
@@ -17,8 +17,40 @@ import {
 export function sessionOperations(
   collection: Collection<LoginRequest>,
   scope: AuthScope,
-): Pick<BusinessAuthStore, "exchangeLink" | "session" | "revoke"> {
+): Pick<
+  BusinessAuthStore,
+  "exchangeLink" | "session" | "revoke" | "openSignupSession"
+> {
   return {
+    async openSignupSession(operatorId, sessionHash, now, expiresAt) {
+      if (
+        !operatorId ||
+        !sessionHash ||
+        !validExpiry(now, expiresAt, BUSINESS_SESSION_MS)
+      )
+        return false;
+      const id = randomUUID();
+      await collection.insertOne(
+        {
+          _id: id,
+          ...scope,
+          operatorId,
+          messageKey: createHash("sha256").update(`signup:${id}`).digest("hex"),
+          // Minuto negativo: nunca choca con la reserva por minuto de «Entrar».
+          minute: -Math.floor(now.getTime() / 60_000),
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+          authenticatedAt: now,
+          grantId: randomUUID(),
+          sessionHash,
+          sessionExpiresAt: expiresAt,
+          purgeAt: new Date(expiresAt.getTime() + RETENTION_MS),
+        },
+        writeOptions,
+      );
+      return true;
+    },
     async exchangeLink(linkHash, sessionHash, now, expiresAt) {
       if (
         !linkHash ||

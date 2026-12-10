@@ -22,6 +22,8 @@ export function createOperatorReply(options: {
   phones: readonly string[];
   mode: "preview" | "live";
   apiKey?: string;
+  /** Cuentas y prospectos (ADR 0017): teléfono de quien no es operadora fija. */
+  phoneOf?: (operatorId: string) => Promise<string | undefined>;
 }): (operatorId: string, commandId: string, text: string) => Promise<void> {
   const directory = operatorDirectory(
     options.businessId,
@@ -37,7 +39,8 @@ export function createOperatorReply(options: {
   }
   return async (operatorId, commandId, text) => {
     try {
-      const phone = directory.get(operatorId);
+      const phone =
+        directory.get(operatorId) ?? (await options.phoneOf?.(operatorId));
       if (!phone) throw new Error();
       if (mode === "preview") {
         await writePreview(

@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
+  type AccountStore,
   BUSINESS_SESSION_MS,
   type BusinessAuthStore,
   type OperatorChatStore,
   type OperatorMessage,
+  type OperatorRegistry,
 } from "@yacayo/application";
 
 export interface BusinessApiAccess {
@@ -12,7 +14,13 @@ export interface BusinessApiAccess {
   origin: string;
   store: BusinessAuthStore;
   reserveExchange: (peer: string | undefined, now: Date) => Promise<number>;
+  /** Chat: operadoras fijas y cuentas activas. */
   hasOperator: (operatorId: string) => boolean;
+  /**
+   * Web (panel y acceso): solo quien opera el consultorio de la plataforma. Las
+   * cuentas nuevas tienen su propio consultorio y no deben ver este (ADR 0017).
+   */
+  hasWebOperator?: (operatorId: string) => boolean;
   chat: OperatorChatStore;
   chatPhone?: string;
   decodeOperator: (
@@ -20,6 +28,8 @@ export interface BusinessApiAccess {
     headers: Record<string, string | string[] | undefined>,
     now: Date,
   ) => OperatorMessage | null;
+  /** Prospectos y alta sola (ADR 0017); sin esto solo operan las fijas. */
+  accounts?: { store: AccountStore; registry: OperatorRegistry };
   validDelivery?: (
     raw: Buffer,
     headers: Record<string, string | string[] | undefined>,
@@ -89,6 +99,7 @@ export function businessSessions(business: BusinessApiAccess, mode: string) {
     const token = matches[0]?.slice(name.length + 1) ?? "";
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
   };
+  const webOperator = business.hasWebOperator ?? business.hasOperator;
   return {
     sameOrigin: (req: IncomingMessage) =>
       req.headers.origin === business.origin,
@@ -96,7 +107,7 @@ export function businessSessions(business: BusinessApiAccess, mode: string) {
       const token = tokenFrom(req);
       if (!token) return null;
       const session = await business.store.session(hashToken(token), now);
-      return session && business.hasOperator(session.operatorId)
+      return session && webOperator(session.operatorId)
         ? session.operatorId
         : null;
     },
@@ -110,7 +121,7 @@ export function businessSessions(business: BusinessApiAccess, mode: string) {
         new Date(now.getTime() + BUSINESS_SESSION_MS),
       );
       if (!session) return null;
-      if (!business.hasOperator(session.operatorId)) {
+      if (!webOperator(session.operatorId)) {
         await business.store.revoke(hash);
         return null;
       }

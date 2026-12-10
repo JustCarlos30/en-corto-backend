@@ -48,6 +48,8 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
     phones,
     origin: url.origin,
     mode,
+    // Prospectos y alta sola (ADR 0017): cualquier número puede escribirle al bot.
+    signup: env.BUSINESS_SIGNUP === "on",
     ...(chatPhone ? { chatPhone: `+${chatPhone}` } : {}),
   };
 }

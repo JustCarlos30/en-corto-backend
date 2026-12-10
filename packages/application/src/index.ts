@@ -139,3 +139,35 @@ export {
   panelPatient,
   savePanelPatients,
 } from "./use-cases/panel.js";
+export type {
+  Account,
+  AccountProfile,
+  AccountStatus,
+  AccountStore,
+  PatientChannel,
+  ProspectGate,
+} from "./ports/account-store.js";
+export {
+  NEW_PROSPECTS_DAILY,
+  PROSPECT_DAILY_MESSAGES,
+  SIGNUP_LINK_MS,
+} from "./ports/account-store.js";
+export {
+  completeSignup,
+  createSignupLink,
+  hashSignupToken,
+  newBusinessId,
+  parseSignup,
+  validClabe,
+} from "./use-cases/accounts.js";
+export {
+  createOperatorRegistry,
+  type OperatorEntry,
+  type OperatorRegistry,
+} from "./use-cases/operator-registry.js";
+export {
+  answerProspect,
+  PROSPECT_PERSONA,
+  PROSPECT_SESSION,
+  PROSPECT_SKILLS,
+} from "./use-cases/prospect.js";

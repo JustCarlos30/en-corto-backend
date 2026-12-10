@@ -36,6 +36,7 @@ async function panelFixture(charges: Charge[] = []) {
     session: vi.fn(async (hash: string) =>
       sessions.has(hash) ? { operatorId: sessions.get(hash) as string } : null,
     ),
+    openSignupSession: vi.fn(async () => true),
     revoke: vi.fn(async () => {}),
   } as unknown as BusinessAuthStore;
   const store = {
