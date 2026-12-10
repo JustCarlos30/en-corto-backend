@@ -46,9 +46,16 @@ export function createOperatorReply(options: {
         );
       } else if (isPlanPrompt(text)) {
         // Botones Sí/No; si WhatsApp los rechaza, el mismo texto sin botones.
-        await sendKapsoPlan(apiKey ?? "", phoneNumberId, phone, text).catch(
-          () => sendKapsoText(apiKey ?? "", phoneNumberId, phone, text),
+        const withButtons = text.replace(
+          " Responde *Sí* o *No* (10 min).",
+          " Vence en 10 min.",
         );
+        await sendKapsoPlan(
+          apiKey ?? "",
+          phoneNumberId,
+          phone,
+          withButtons,
+        ).catch(() => sendKapsoText(apiKey ?? "", phoneNumberId, phone, text));
       } else {
         await sendKapsoText(apiKey ?? "", phoneNumberId, phone, text);
       }
