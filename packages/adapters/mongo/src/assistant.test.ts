@@ -39,6 +39,9 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
     await store.savePlan(plan("old", new Date(now.getTime() - 60_000)));
     await store.savePlan(plan("new", now));
     await store.savePlan(plan("other", now, "op2"));
+    expect((await store.pendingPlan("op", now)).map((s) => s.n)).toEqual([
+      1, 2, 3,
+    ]);
     const [a, b] = await Promise.all([
       store.claimPlanSteps("op", [2], now),
       store.claimPlanSteps("op", [2], now),
@@ -46,6 +49,7 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
     expect([a, b].map((s) => s.map((x) => x.n)).sort()).toEqual([[], [2]]);
     const rest = await store.claimPlanSteps("op", "all", now);
     expect(rest.map((s) => s.n)).toEqual([1, 3]);
+    expect(await store.pendingPlan("op", now)).toEqual([]);
     expect(await store.claimPlanSteps("op", "all", now)).toEqual([]);
     // El plan viejo no se reactiva al vaciar el nuevo.
     expect(await store.claimPlanSteps("op", [1], now)).toEqual([]);

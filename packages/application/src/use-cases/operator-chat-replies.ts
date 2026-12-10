@@ -4,8 +4,17 @@ import type { ChatTemplateResult } from "../ports/operator-chat-store.js";
 
 export const promptLogin =
   "Para continuar, escribe «Entrar» en este chat. Después de autenticarte, repite tu solicitud.";
-export const help =
-  "Puedes escribir: Ayuda, Uso, Recordatorio, Confirmación, Última respuesta o Salir.";
+export const help = [
+  "Escríbeme normal, como a tu asistente:",
+  "• ¿Qué tengo hoy?",
+  "• Agrega a Ana López, 55 1234 5678, ya aceptó cobros",
+  "• Cóbrale 550 a Ana por su consulta de mañana a las 10",
+  "• ¿Ana ya pagó?",
+  "",
+  "Te muestro el plan y respondes *Sí* o *No*. Nada se envía sin tu Sí.",
+  "",
+  "_Otros: Uso · Salir_",
+].join("\n");
 
 export function describeTemplate(
   result: ChatTemplateResult,

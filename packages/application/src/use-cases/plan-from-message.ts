@@ -1,6 +1,10 @@
 // Mensaje libre → plan numerado. Lo que escribe queda pendiente de aprobación.
 import { createHash } from "node:crypto";
-import { describeDraft, prepareDrafts } from "../operations/handlers/drafts.js";
+import {
+  describeDraft,
+  formatPhone,
+  prepareDrafts,
+} from "../operations/handlers/drafts.js";
 import {
   MAX_DRAFTS,
   MAX_PLAN_STEPS,
@@ -33,8 +37,12 @@ export async function planFromMessage(
   },
 ): Promise<string> {
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
+  const pending = await d.assistant.pendingPlan(d.task.operatorId, d.now());
   const result = await d.planner({
     text: d.text,
+    ...(pending.length > 0
+      ? { pending: pending.map((s) => `${s.n}. ${s.summary}`) }
+      : {}),
     ...(d.image ? { image: d.image } : {}),
     now: d.now(),
     instructions: ASSISTANT_PERSONA,
@@ -44,7 +52,7 @@ export async function planFromMessage(
   if (!result)
     return "No pude preparar un plan. Usa los comandos de Ayuda; no se envió nada.";
   const prefix = d.simulated ? "SIMULACIÓN. " : "";
-  const reply = clip(result.reply.trim(), 600);
+  const reply = clip(result.reply.trim(), 400);
 
   const entries: Extract<Operation, { kind: "drafts" }>["entries"] = [];
   const others: Exclude<PlanStep, { kind: "charge" }>[] = [];
@@ -64,7 +72,21 @@ export async function planFromMessage(
         ...op,
         summary: `Asistencia de ${op.id}: ${op.value}`,
       });
-    else if (op?.kind === "remember" && d.origin === "text")
+    else if (op?.kind === "patient") {
+      // Una foto o un audio no acreditan consentimiento: se registra sin él.
+      const consent = op.consent && d.origin === "text";
+      if (others.some((o) => o.kind === "patient" && o.phone === op.phone))
+        discarded++;
+      else
+        others.push({
+          n: 0,
+          kind: "patient",
+          alias: op.alias,
+          phone: op.phone,
+          consent,
+          summary: `Agregar paciente *${op.alias}* · ${formatPhone(op.phone)} · consentimiento: ${consent ? "sí" : "no (no se le podrá cobrar ni escribir)"}`,
+        });
+    } else if (op?.kind === "remember" && d.origin === "text")
       // Lo que llega en medios puede venir de un paciente: nunca es memoria.
       others.push({
         n: 0,
@@ -95,7 +117,7 @@ export async function planFromMessage(
         n: 0,
         kind: "charge",
         chargeId: c.id,
-        summary: `Cobro ${c.id}: ${describeDraft(c)}`,
+        summary: `Cobro ${describeDraft(c)}`,
       });
   }
   const room = MAX_PLAN_STEPS - steps.length;
@@ -121,9 +143,9 @@ export async function planFromMessage(
     expiresAt: new Date(now.getTime() + 600_000).toISOString(),
     steps,
   });
-  return `${prefix}${reply ? `${reply}\n\n` : ""}Plan (nada se ha enviado):\n${steps
+  return `${prefix}${reply ? `${reply}\n\n` : ""}*Plan* (aún no se envía nada):\n${steps
     .map((s) => `${s.n}. ${s.summary}`)
     .join(
       "\n",
-    )}${note}\nRevisa destinatario, importe y fechas. ¿Lo hago? Responde antes de 10 minutos:\nSí · No · o elige: Aprobar 1,3`;
+    )}${note}\n\n¿Lo hago? Responde *Sí* o *No* (10 min).${steps.length > 1 ? " Para elegir: Aprobar 1,3" : ""}`;
 }

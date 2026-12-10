@@ -13,7 +13,7 @@ export async function sendKapsoLoginLink(
       apiKey,
       phoneNumberId,
       phone,
-      `Entra a tu negocio con este enlace de acceso: ${url}`,
+      `Tu panel de pacientes y agenda (enlace de un solo uso): ${url}`,
     );
   } catch {
     throw new Error("Business login delivery failed");

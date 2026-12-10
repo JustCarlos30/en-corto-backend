@@ -85,6 +85,8 @@ describe("business login decoder", () => {
     "confirmacion to=15555550200",
     "__proto__",
     "toString",
+    "Paciente Carlos 4761509858",
+    "Cobrar Ana 500",
   ])(
     "does not infer commands; free text goes to the assistant verbatim: %j",
     (text) => {

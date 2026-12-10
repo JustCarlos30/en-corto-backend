@@ -7,7 +7,10 @@ export function patientOperations({
   scope,
   patients,
   key,
-}: PaymentContext): Pick<PaymentStore, "savePatient" | "patients" | "optOut"> {
+}: PaymentContext): Pick<
+  PaymentStore,
+  "savePatient" | "patients" | "allPatients" | "optOut"
+> {
   return {
     async savePatient(patient, operatorId, now) {
       if (
@@ -39,6 +42,15 @@ export function patientOperations({
             : { aliasKey: normalize(query) }),
         })
         .limit(21)
+        .toArray();
+    },
+    async allPatients(limit) {
+      return patients
+        .find(scope, {
+          projection: { _id: 0, alias: 1, phone: 1, consent: 1, reminders: 1 },
+        })
+        .sort({ aliasKey: 1 })
+        .limit(Math.min(Math.max(1, limit), 1000))
         .toArray();
     },
     async optOut(phone, now) {

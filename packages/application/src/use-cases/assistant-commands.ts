@@ -85,6 +85,13 @@ export async function executeAssistantOperation(
             id: step.id,
             value: step.value,
           });
+        else if (step.kind === "patient")
+          result = await run({
+            kind: "patient",
+            alias: step.alias,
+            phone: step.phone,
+            consent: step.consent,
+          });
         else {
           const problem = memoryProblem(step.subject, step.fact);
           result = problem ?? (await saveMemory(d, step.subject, step.fact));
