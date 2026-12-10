@@ -53,6 +53,28 @@ export function safePlan(input: unknown): PlannerResult | null {
   };
 }
 
+/**
+ * Turnos previos como mensajes alternados que empiezan por la operadora. Turnos
+ * seguidos del mismo rol se unen; el último debe ser del asistente porque el
+ * mensaje actual va después.
+ */
+export function conversationMessages(
+  history: readonly { role: "operadora" | "asistente"; text: string }[],
+): Anthropic.MessageParam[] {
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  for (const turn of history) {
+    const role = turn.role === "operadora" ? "user" : "assistant";
+    const text = turn.text.trim().slice(0, 600);
+    if (!text) continue;
+    if (out.length === 0 && role === "assistant") continue;
+    const last = out.at(-1);
+    if (last?.role === role) last.content += `\n${text}`;
+    else out.push({ role, content: text });
+  }
+  if (out.at(-1)?.role === "user") out.pop();
+  return out;
+}
+
 const imageTypes = ["image/jpeg", "image/png"] as const;
 type ImageType = (typeof imageTypes)[number];
 
@@ -86,6 +108,7 @@ export function createPlanner(client: Anthropic, model: string) {
       ? `${JSON.stringify({ plan_pendiente: req.pending })}\n\n${req.text}`
       : req.text;
     const messages: Anthropic.MessageParam[] = [
+      ...conversationMessages(req.history ?? []),
       {
         role: "user",
         content: image

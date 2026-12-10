@@ -62,6 +62,31 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
     ).toEqual([]);
   });
 
+  it("conversation keeps the last turns of one session and expires", async () => {
+    const store = await openAssistantStore(db, {
+      businessId: "c",
+      mode: "live",
+    });
+    const turns = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        role: i % 2 ? ("asistente" as const) : ("operadora" as const),
+        text: `t${i}`,
+      }));
+    await store.appendConversation("op", "g1", turns(6), now);
+    await store.appendConversation("op", "g1", turns(4), now);
+    const kept = await store.conversation("op", "g1", now);
+    expect(kept).toHaveLength(8);
+    expect(kept.at(-1)?.text).toBe("t3");
+    // Otra sesión no ve nada y, al escribir, empieza de cero.
+    expect(await store.conversation("op", "g2", now)).toEqual([]);
+    await store.appendConversation("op", "g2", turns(2), now);
+    expect(await store.conversation("op", "g2", now)).toHaveLength(2);
+    expect(await store.conversation("op", "g1", now)).toEqual([]);
+    // Media hora sin actividad: vencida.
+    const later = new Date(now.getTime() + 30 * 60_000 + 1);
+    expect(await store.conversation("op", "g2", later)).toEqual([]);
+  });
+
   it("memory is tenant-scoped, audited on forget and bounded", async () => {
     const live = await openAssistantStore(db, {
       businessId: "m",

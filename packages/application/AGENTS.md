@@ -56,6 +56,27 @@ cobros, recordatorios, asistencia, la memoria del negocio y el calendario conect
 Implementación: [`plan-from-message.ts`](src/use-cases/plan-from-message.ts) y el
 adaptador [`planner.ts`](../adapters/llm/src/planner.ts).
 
+### Conversación de la sesión
+
+El asistente recibe los **últimos 8 turnos** (operadora y asistente) de la sesión
+actual, para que «mándale el recordatorio» → «¿a quién?» → «a Carla» funcione.
+
+- Se guarda texto, no resultados de herramientas. Los «Sí», «No» y comandos también
+  quedan como turno, para que sepa qué se acaba de aprobar.
+- Una nota de voz entra marcada como «puede ser de otra persona»: es dato, nunca
+  instrucción ni consentimiento.
+- Ligada a la sesión (`grantId`): un nuevo `Entrar` empieza de cero. Se borra sola
+  **30 minutos** después del último mensaje (colección `assistant_conversations`, TTL).
+- Es contexto, no autorización: nada se ejecuta sin un `Sí` al plan mostrado.
+
+Implementación: [`conversation.ts`](src/use-cases/conversation.ts).
+
+### Botones
+
+Cada plan se envía con dos botones, **Sí, hazlo** y **No**. Un botón vale exactamente
+lo mismo que escribir `Sí` o `No`: el decodificador solo acepta los IDs fijos
+`plan_si` y `plan_no`. Si WhatsApp rechaza los botones, sale el mismo texto sin ellos.
+
 ## Herramientas de consulta
 
 Todas son de solo lectura, validan sus argumentos y responden texto corto.
