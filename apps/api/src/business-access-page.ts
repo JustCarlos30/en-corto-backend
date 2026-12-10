@@ -1,4 +1,7 @@
-export const accessPage = (chatPhone?: string) => `<!doctype html>
+export const accessPage = (
+  chatPhone?: string,
+  panel = false,
+) => `<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Acceso a tu empresa · Ya Cayó</title>
 <script src="/acceso.js"></script><link rel="stylesheet" href="/acceso.css"></head>
@@ -6,6 +9,7 @@ export const accessPage = (chatPhone?: string) => `<!doctype html>
 <p id="status" role="status" aria-live="polite">Comprobando sesión…</p>
 <button id="enter" hidden>Entrar</button>
 <section id="business" hidden>
+${panel ? '<a class="cta" href="/panel">Abrir mi panel de pacientes y agenda</a>' : ""}
 ${chatPhone && /^\+[1-9]\d{1,14}$/.test(chatPhone) ? `<p>Continúa en la conversación para operar tu empresa.</p><a href="https://wa.me/${chatPhone.slice(1)}" rel="noreferrer">Volver al chat de WhatsApp del negocio</a>` : "<p>Cierra esta página y vuelve a la conversación</p>"}
 <p>En WhatsApp, escribe <strong>Ayuda</strong> para ver qué puedes pedir.</p>
 <button id="logout">Cerrar sesión</button></section></main></body></html>`;
@@ -65,4 +69,4 @@ document.addEventListener("DOMContentLoaded", () => {
 })();`;
 
 export const accessStyle =
-  ":root{font-family:system-ui,sans-serif;color:#183c32;background:#f4f8f5;color-scheme:light}*{box-sizing:border-box}body{margin:0}main{max-width:36rem;margin:0 auto;padding:3rem 1.25rem}h1{font-size:1.9rem;line-height:1.2}p{line-height:1.6}button{font:inherit;font-weight:600;min-height:48px;padding:.75rem 1rem;border:0;border-radius:8px;background:#185c45;color:white;cursor:pointer}button:hover{background:#104533}button:focus-visible,a:focus-visible{outline:3px solid #975215;outline-offset:4px}button:disabled{opacity:.6;cursor:wait}section{margin-top:2rem}a{display:block;width:fit-content;padding:.75rem 0;margin-bottom:1.5rem;color:#185c45;text-underline-offset:.2em;overflow-wrap:anywhere}a:hover{color:#104533}::selection{background:#c2e5d2;color:#183c32}[hidden]{display:none}";
+  ":root{font-family:system-ui,sans-serif;color:#183c32;background:#f4f8f5;color-scheme:light}*{box-sizing:border-box}body{margin:0}main{max-width:36rem;margin:0 auto;padding:3rem 1.25rem}h1{font-size:1.9rem;line-height:1.2}p{line-height:1.6}button{font:inherit;font-weight:600;min-height:48px;padding:.75rem 1rem;border:0;border-radius:8px;background:#185c45;color:white;cursor:pointer}button:hover{background:#104533}button:focus-visible,a:focus-visible{outline:3px solid #975215;outline-offset:4px}button:disabled{opacity:.6;cursor:wait}section{margin-top:2rem}a{display:block;width:fit-content;padding:.75rem 0;margin-bottom:1.5rem;color:#185c45;text-underline-offset:.2em;overflow-wrap:anywhere}a:hover{color:#104533}a.cta{display:inline-block;background:#185c45;color:#fff;text-decoration:none;font-weight:600;padding:.85rem 1.2rem;border-radius:8px}a.cta:hover{background:#104533;color:#fff}::selection{background:#c2e5d2;color:#183c32}[hidden]{display:none}";

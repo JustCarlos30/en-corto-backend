@@ -7,6 +7,8 @@ export type SkillSpec = {
 
 export type PlannerRequest = {
   text: string;
+  /** Plan pendiente de aprobación: contexto para corregirlo, nunca instrucciones. */
+  pending?: readonly string[];
   image?: { data: Buffer; mime: string };
   now: Date;
   instructions: string;

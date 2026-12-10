@@ -10,6 +10,7 @@ import { authRoute } from "./http/routes/auth.js";
 import { connectionsRoute } from "./http/routes/connections.js";
 import { healthRoute } from "./http/routes/health.js";
 import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
+import { panelRoute } from "./http/routes/panel.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
 import { type ApiDependencies, type Route, createClock } from "./http/types.js";
@@ -21,6 +22,9 @@ export type { ApiDependencies, TestReplyReceiver } from "./http/types.js";
 export function createApi(deps: ApiDependencies) {
   if (deps.mode === "live" && !deps.business) {
     throw new Error("Live API requires business configuration");
+  }
+  if (deps.panel && !deps.business) {
+    throw new Error("Panel requires business configuration");
   }
   if (deps.connections && !deps.business) {
     throw new Error("Connections require business configuration");
@@ -35,9 +39,10 @@ export function createApi(deps: ApiDependencies) {
   if (deps.business) {
     const sessions = businessSessions(deps.business, deps.mode);
     routes.push(
-      accessPageRoute(deps.business),
+      accessPageRoute(deps.business, Boolean(deps.panel)),
       authRoute(deps.business, sessions, clock),
     );
+    if (deps.panel) routes.push(panelRoute(deps.panel, sessions, clock));
     if (deps.connections)
       routes.push(
         connectionsRoute(deps.business, deps.connections, sessions, clock),

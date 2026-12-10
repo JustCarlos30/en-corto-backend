@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   IncomingTestReply,
+  PanelStore,
   TemplateStore,
   TestMode,
   TestReplyStore,
@@ -44,6 +45,8 @@ export interface ApiDependencies {
       now: Date,
     ): Promise<"connected" | "rejected" | "failed">;
   };
+  /** Panel web de pacientes y agenda. Requiere business y sesión. */
+  panel?: PanelStore;
   payments?: {
     receive(
       raw: Buffer,
