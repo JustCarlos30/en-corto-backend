@@ -1,4 +1,5 @@
 // Aprobación, cancelación, reconciliación y estado de cobros existentes.
+import { formatPesos } from "@yacayo/domain";
 import type { PaymentGateway } from "../../ports/payment-gateway.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
@@ -17,18 +18,23 @@ export async function approveCharges(
     const existing = await store.get(id);
     const patient =
       existing && (await store.patients(existing.patient.phone))[0];
+    const who = existing ? `*${existing.patient.alias}*` : "ese cobro";
     if (!patient?.consent) {
-      lines.push(`${id}: consentimiento ausente.`);
+      lines.push(
+        `⚠️ ${who} no tiene permiso para cobros. Dale de alta con permiso y vuelve a pedirlo.`,
+      );
       continue;
     }
     const charge = await store.approve(id, d.task.operatorId, d.now());
     if (!charge) {
-      lines.push(`${id}: no disponible, ya procesado o propuesta vencida.`);
+      lines.push(
+        `⚠️ El cobro de ${who} ya no está disponible (ya se procesó o venció la propuesta).`,
+      );
       continue;
     }
     if (!(await d.allowed())) {
       await store.creationResult(id, { status: "rejected" }, d.now());
-      lines.push(`${id}: autorización vencida antes de enviar.`);
+      lines.push("⚠️ Tu sesión venció antes de enviar; no se cobró nada.");
       break;
     }
     let result: Awaited<ReturnType<PaymentGateway["create"]>>;
@@ -38,8 +44,13 @@ export async function approveCharges(
       result = { status: "unknown" };
     }
     await store.creationResult(id, result, d.now());
+    const amount = `*$${formatPesos(charge.amountMinor)}*`;
     lines.push(
-      `${id}: ${result.status === "accepted" ? "push aceptado; pago pendiente" : result.status === "rejected" ? "rechazado por proveedor" : "resultado incierto; NO repetir el cobro, revisar con proveedor"}.`,
+      result.status === "accepted"
+        ? `📲 Le mandé a ${who} la solicitud de ${amount} por CoDi. Te aviso cuando caiga.`
+        : result.status === "rejected"
+          ? `⚠️ pey rechazó el cobro de ${amount} a ${who}${result.reason ? ` (${result.reason})` : ""}. No se cobró nada.`
+          : `⚠️ No sé si el cobro de ${amount} a ${who} llegó a pey. No lo repitas; revísalo con Estado.`,
     );
   }
   return `${d.simulated ? "SIMULACIÓN. " : ""}${lines.join("\n")}`;

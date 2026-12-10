@@ -53,8 +53,16 @@ export function createPeyGateway(options: {
           ),
           metadata: { chargeId: charge.id },
         });
-        if ([400, 401, 403, 429].includes(response.status))
-          return { status: "rejected" };
+        if ([400, 401, 403, 429].includes(response.status)) {
+          const reason = await rejection(response);
+          // Sin datos del paciente: solo el código HTTP y el tipo de error.
+          console.error(
+            `pey rechazó el cobro: HTTP ${response.status}${reason ? ` ${reason.split(":")[0]}` : ""}`,
+          );
+          return reason
+            ? { status: "rejected", reason }
+            : { status: "rejected" };
+        }
         if (response.status !== 200) return { status: "unknown" };
         const data = await readJson(response);
         return typeof data.transactionId === "string" &&
@@ -82,4 +90,24 @@ export function createPeyGateway(options: {
       }
     },
   };
+}
+
+/** «TIPO: mensaje» del error de pey, corto y sin números largos (teléfonos, CLABE). */
+async function rejection(response: Response): Promise<string | undefined> {
+  try {
+    const error = (await readJson(response)).error as
+      | { type?: unknown; message?: unknown }
+      | undefined;
+    const type = typeof error?.type === "string" ? error.type : "";
+    const message = typeof error?.message === "string" ? error.message : "";
+    const text = `${type}${type && message ? ": " : ""}${message}`
+      .replace(/\d{6,}/g, "-")
+      .replace(/[^\p{L}\p{N} .,:;_()'-]/gu, "")
+      .replace(/\s+/g, " ")
+      .slice(0, 160)
+      .trim();
+    return text || undefined;
+  } catch {
+    return undefined;
+  }
 }
