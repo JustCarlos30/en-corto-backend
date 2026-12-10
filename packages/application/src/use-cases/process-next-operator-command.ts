@@ -32,6 +32,8 @@ interface ChatDependencies {
     task: ChatTask,
     allowed: () => Promise<boolean>,
   ) => Promise<string>;
+  /** «Escribiendo…» mientras se prepara la respuesta; si falla, no importa. */
+  typing?: (task: ChatTask) => Promise<void>;
 }
 
 export async function processNextOperatorCommand(
@@ -54,6 +56,8 @@ export async function processNextOperatorCommand(
       return true;
     }
     let text: string;
+    if (task.command === "operacion" && d.typing)
+      void d.typing(task).catch(() => undefined);
     switch (task.command) {
       case "operacion":
         text =

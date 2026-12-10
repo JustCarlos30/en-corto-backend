@@ -1,4 +1,8 @@
-import { type OperatorMessage, parseOperation } from "@yacayo/application";
+import {
+  type OperatorMessage,
+  WA_MESSAGE_ID,
+  parseOperation,
+} from "@yacayo/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";
@@ -79,6 +83,7 @@ export function createOperatorDecoder(options: {
         return {
           operatorId,
           messageKey: result.reply.messageKey,
+          ...waId(payload),
           sentAt: result.reply.sentAt,
           command: "operacion",
           operation: {
@@ -125,6 +130,7 @@ export function createOperatorDecoder(options: {
       return {
         operatorId,
         messageKey: result.reply.messageKey,
+        ...waId(payload),
         sentAt: result.reply.sentAt,
         command: command ?? "operacion",
         ...(operation ? { operation } : {}),
@@ -144,4 +150,12 @@ export function createLoginDecoder(
       ? { operatorId: message.operatorId, messageKey: message.messageKey }
       : null;
   };
+}
+
+/** El ID de WhatsApp viaja solo si tiene el formato esperado. */
+function waId(payload: InboundPayload): { waMessageId?: string } {
+  const id = (payload.message as { id?: unknown }).id;
+  return typeof id === "string" && WA_MESSAGE_ID.test(id)
+    ? { waMessageId: id }
+    : {};
 }

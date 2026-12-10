@@ -1,7 +1,8 @@
-import type {
-  ChatTask,
-  OperatorChatStore,
-  TestMode,
+import {
+  type ChatTask,
+  type OperatorChatStore,
+  type TestMode,
+  WA_MESSAGE_ID,
 } from "@yacayo/application";
 import { type Db, MongoServerError } from "mongodb";
 import type { LoginRequest } from "../business-access/records.js";
@@ -76,6 +77,9 @@ export async function openOperatorChatStore(
             ...(grant && message.operation
               ? { operation: message.operation }
               : {}),
+            ...(message.waMessageId && WA_MESSAGE_ID.test(message.waMessageId)
+              ? { waMessageId: message.waMessageId }
+              : {}),
             grantId: grant?.grantId ?? null,
             status: "queued",
             sentAt,
@@ -116,6 +120,7 @@ export async function openOperatorChatStore(
             command: record.command,
             grantId: record.grantId,
             ...(record.operation ? { operation: record.operation } : {}),
+            ...(record.waMessageId ? { waMessageId: record.waMessageId } : {}),
           }
         : null;
     },

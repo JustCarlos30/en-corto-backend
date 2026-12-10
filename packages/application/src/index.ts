@@ -33,6 +33,7 @@ export type {
   OperatorCommand,
   OperatorMessage,
 } from "./ports/operator-chat-store.js";
+export { WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
 export type { PaymentGateway } from "./ports/payment-gateway.js";
 export type { PaymentStore } from "./ports/payment-store.js";
 export type { TemplateSender } from "./ports/template-sender.js";
@@ -84,6 +85,7 @@ export {
 export {
   isPlanPrompt,
   recordConversation,
+  TYPE_ANSWER,
 } from "./use-cases/conversation.js";
 export type {
   Planner,

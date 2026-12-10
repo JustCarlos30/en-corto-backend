@@ -4,6 +4,7 @@ import { executeOperation } from "../operations/execute.js";
 import { memoryProblem } from "../operations/memory.js";
 import type { AssistantOperation, Operation } from "../operations/operation.js";
 import type { AssistantDeps } from "./assistant-skills.js";
+import { stepNumber } from "./conversation.js";
 
 /** Comandos del asistente que la operadora escribe directamente. */
 export async function executeAssistantOperation(
@@ -54,7 +55,7 @@ export async function executeAssistantOperation(
         return d.converse(op.text);
       return steps.length === 0
         ? "No hay un plan pendiente."
-        : "Listo, no envié nada. Si quieres otra cosa, dime.";
+        : "👌 Listo, no envié nada.";
     }
     case "approvePlan": {
       const steps = await d.assistant.claimPlanSteps(
@@ -69,9 +70,7 @@ export async function executeAssistantOperation(
       const lines: string[] = [];
       for (const step of steps) {
         if (!(await d.allowed())) {
-          lines.push(
-            `${step.n}. Sesión vencida; pasos restantes sin ejecutar.`,
-          );
+          lines.push("⚠️ Sesión vencida; los pasos restantes no se ejecutaron.");
           break;
         }
         let result: string;
@@ -96,7 +95,9 @@ export async function executeAssistantOperation(
           const problem = memoryProblem(step.subject, step.fact);
           result = problem ?? (await saveMemory(d, step.subject, step.fact));
         }
-        lines.push(`${step.n}. ${result}`);
+        lines.push(
+          steps.length === 1 ? result : `${stepNumber(step.n)} ${result}`,
+        );
       }
       return lines.join("\n");
     }
@@ -119,6 +120,6 @@ async function saveMemory(
     now,
   );
   return saved === "saved"
-    ? `Lo recordaré: *${subject.trim()}*, ${fact.trim()}.`
+    ? `🧠 Lo recordaré: *${subject.trim()}*, ${fact.trim()}.`
     : "Memoria llena; borra hechos con Olvida ID antes de agregar más.";
 }

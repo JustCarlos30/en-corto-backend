@@ -205,10 +205,14 @@ describe("memoria sin envenenamiento", () => {
     );
     expect(a.chat.turns.at(-2)).toEqual({ role: "operadora", text: "Sí" });
     expect(
-      isPlanPrompt("*Plan*:\n1. x\n\n¿Lo hago? Responde *Sí* o *No* (10 min)."),
+      isPlanPrompt(
+        "1️⃣ x\n\n👉 ¿Lo hago? Responde *Sí* o *No* · vence en 10 min",
+      ),
     ).toBe(true);
     expect(
-      isPlanPrompt("¿Lo hago? Responde *Sí* o *No* (10 min). y algo más"),
+      isPlanPrompt(
+        "👉 ¿Lo hago? Responde *Sí* o *No* · vence en 10 min y algo más",
+      ),
     ).toBe(false);
   });
 
@@ -232,8 +236,8 @@ describe("memoria sin envenenamiento", () => {
     });
     expect(out).toContain("Descarté 3");
     // El alta se propone sin guardarse aún; el permiso lo confirma ella al aprobar.
-    expect(out).toContain("Agregar paciente *Eva*");
-    expect(out).toContain("lo confirmas al aprobar");
+    expect(out).toContain("👤 Alta de *Eva*");
+    expect(out).toContain("declaras que acepta mensajes y cobros");
     expect(p.store.savePatient).not.toHaveBeenCalled();
     expect(a.store.remember).not.toHaveBeenCalled();
     expect(p.store.draft).not.toHaveBeenCalled();
@@ -252,7 +256,7 @@ describe("memoria sin envenenamiento", () => {
       text: "acuérdate que Ana prefiere tardes y que paga 0",
       origin: "text",
     });
-    expect(out).toContain("1. Recordar sobre «Ana»: prefiere tardes");
+    expect(out).toContain("1️⃣ 🧠 Recordar: *Ana*, prefiere tardes");
     expect(out).toContain("Descarté 1");
     expect(a.store.remember).not.toHaveBeenCalled();
     await executeAssistantOperation({
@@ -301,7 +305,7 @@ describe("plan multiacción", () => {
     expect(p.drafts).toHaveLength(2);
     expect(p.drafts.every((c) => c.status === "draft")).toBe(true);
     expect(out).toContain("Responde *Sí* o *No*");
-    expect(out).toContain("*Ana* · 55 1234 5678 · *$500.00*");
+    expect(out).toContain("💸 *$500.00* a *Ana*");
     expect(gateway.create).not.toHaveBeenCalled();
     const steps = a.plan()?.steps as PlanStep[];
     expect(steps.map((s) => [s.n, s.kind])).toEqual([
@@ -400,7 +404,7 @@ describe("plan multiacción", () => {
       text: "agrega a Luis Peña 348 133 2885, ya aceptó cobros",
       origin: "text",
     });
-    expect(out).toContain("Agregar paciente *Luis Peña* · 34 8133 2885");
+    expect(out).toContain("👤 Alta de *Luis Peña* · 34 8133 2885");
     expect(out).toContain("Descarté 2");
     expect(p.store.savePatient).not.toHaveBeenCalled();
     await executeAssistantOperation({
@@ -426,7 +430,9 @@ describe("plan multiacción", () => {
       text: "foto de la libreta",
       origin: "media",
     });
-    expect(out).toContain("acepta mensajes y cobros (lo confirmas al aprobar)");
+    expect(out).toContain(
+      "ℹ️ Al confirmar, declaras que acepta mensajes y cobros.",
+    );
     expect(p.store.savePatient).not.toHaveBeenCalled();
   });
 

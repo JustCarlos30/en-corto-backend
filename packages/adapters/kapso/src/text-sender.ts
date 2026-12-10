@@ -47,6 +47,35 @@ export async function sendKapsoPlan(
   });
 }
 
+/** Marca el mensaje como leído y muestra «escribiendo…» (hasta 25 s o la respuesta). */
+export async function sendKapsoTyping(
+  apiKey: string,
+  phoneNumberId: string,
+  messageId: string,
+): Promise<void> {
+  if (!apiKey.trim() || !/^\d+$/.test(phoneNumberId)) throw new Error();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3_000);
+  try {
+    const response = await fetch(`${KAPSO_API}/${phoneNumberId}/messages`, {
+      method: "POST",
+      redirect: "error",
+      signal: controller.signal,
+      headers: { "X-API-Key": apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        status: "read",
+        message_id: messageId,
+        typing_indicator: { type: "text" },
+      }),
+    });
+    await response.body?.cancel();
+    if (!response.ok) throw new Error();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendKapsoText(
   apiKey: string,
   phoneNumberId: string,
