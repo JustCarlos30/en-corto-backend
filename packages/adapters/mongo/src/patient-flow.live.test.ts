@@ -81,7 +81,7 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     ).toBe(id);
   });
 
-  it("reschedule goes back to the offer if unpaid; BAJA closes the conversation", async () => {
+  it("reschedule goes back to the offer if unpaid; BAJA withdraws consent", async () => {
     const s = await store();
     if (!s || !mongo) throw new Error();
     const id = `b${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
@@ -101,9 +101,10 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
       flow: { step: "offer", reminded: false },
     });
     expect(moved?.flow?.slots).toBeUndefined();
+    await s.savePatient(draft(id, "5500000001").patient, "op", now);
     await mongo.optOutEverywhere("5500000001", now);
-    expect(await s.activeFlow("5500000001")).toBeNull();
-    expect(await mongo.patientOwner("5500000001")).toBeUndefined();
+    // BAJA solo retira el permiso; el worker cierra la conversación.
+    expect((await s.patients("5500000001"))[0]?.consent).toBe(false);
   });
 
   it("the inbox deduplicates and hands each message out once", async () => {

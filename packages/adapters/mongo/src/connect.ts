@@ -138,6 +138,8 @@ export async function connectTemplateStore(
       },
       optOutEverywhere: async (phone, now) => {
         if (!configuredTenant || !/^\d{10}$/.test(phone)) return;
+        // Solo retira el permiso: la API no escribe cobros (rol mínimo en
+        // Atlas). El worker cierra la conversación al ver que no hay permiso.
         await db
           .collection("payment_patients")
           .updateMany(
@@ -145,21 +147,6 @@ export async function connectTemplateStore(
             { $set: { consent: false, reminders: false, updatedAt: now } },
             { writeConcern: { w: "majority" }, timeoutMS: 2000 },
           );
-        // La conversación de su cita se cierra: ya no le escribimos.
-        await db.collection("payment_charges").updateMany(
-          {
-            mode: configuredTenant.mode,
-            "patient.phone": phone,
-            "flow.step": OPEN_STEPS,
-          },
-          {
-            $set: {
-              "flow.step": "closed",
-              "flow.updatedAt": now.toISOString(),
-            },
-          },
-          { writeConcern: { w: "majority" }, timeoutMS: 2000 },
-        );
       },
       forBusiness: (businessId) => {
         if (!configuredTenant || !/^c[0-9a-f]{20}$/.test(businessId))

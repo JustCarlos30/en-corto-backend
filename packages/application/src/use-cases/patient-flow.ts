@@ -277,6 +277,12 @@ export type PatientFlowDeps = {
   proposeMove?: (c: Charge, at: string) => Promise<boolean>;
 };
 
+/** ¿El paciente sigue aceptando mensajes? (BAJA lo retira en todos los consultorios). */
+async function hasConsent(store: PaymentStore, c: Charge): Promise<boolean> {
+  const patient = (await store.patients(c.patient.phone))[0];
+  return Boolean(patient?.consent);
+}
+
 /** Manda la invitación a apartar: plantilla aprobada o, sin ella, mensaje libre. */
 export async function offerToPatient(
   d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated">,
@@ -308,6 +314,16 @@ export async function handlePatientMessage(
 ): Promise<boolean> {
   const charge = await d.store.activeFlow(message.phone);
   if (!charge?.flow) return false;
+  // BAJA (o la operadora retiró el permiso): se cierra sin contestar.
+  if (!(await hasConsent(d.store, charge))) {
+    await d.store.advanceFlow(
+      charge.id,
+      charge.flow.step,
+      { step: "closed" },
+      d.now(),
+    );
+    return true;
+  }
   const clinic = await d.clinic(charge);
   const reply = async (m: PatientMessage) => {
     if (!d.simulated) await d.send.send(message.phone, m);
@@ -506,6 +522,7 @@ export async function sendConfirmation(
   d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated" | "store" | "now">,
   c: Charge,
 ): Promise<boolean> {
+  if (!(await hasConsent(d.store, c))) return false;
   if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
   if (d.simulated) return true;
   const clinic = await d.clinic(c);
