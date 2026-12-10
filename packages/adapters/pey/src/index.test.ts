@@ -168,6 +168,27 @@ describe("PEY transport", () => {
     ).toThrow();
   });
 
+  it("a rejection carries pey's reason, without long numbers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        {
+          error: {
+            type: "INVALID_BANK_ACCOUNT",
+            message: "No CoDi account for 058580236233200146 <b>",
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    expect(
+      await createPeyGateway({ apiKey: "test-key", transport }).create(charge),
+    ).toEqual({
+      status: "rejected",
+      reason: "INVALID_BANK_ACCOUNT: No CoDi account for - b",
+    });
+  });
+
   it("requires valid response IDs; queries never create", async () => {
     const transport = vi
       .fn<typeof fetch>()
