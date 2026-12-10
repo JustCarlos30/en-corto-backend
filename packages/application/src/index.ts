@@ -119,7 +119,22 @@ export type {
   ConnectedSkill,
   OAuthProvider,
 } from "./ports/oauth-provider.js";
+export type {
+  CalendarEvent,
+  CalendarWriter,
+  McpCaller,
+  McpEventTool,
+  McpReadTool,
+  McpServerSpec,
+  McpToolResult,
+} from "./ports/mcp.js";
 export {
+  MCP_RESULT_MAX,
+  mcpCalendarWriter,
+  mcpSkills,
+} from "./use-cases/mcp-skills.js";
+export {
+  type ConnectionTenant,
   accessToken,
   completeConnection,
   connectionAad,

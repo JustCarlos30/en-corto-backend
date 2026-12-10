@@ -1,15 +1,19 @@
 import type { OAuthProvider } from "@yacayo/application";
 import { type Transport, call, text } from "./http.js";
 
-// OAuth de Google Calendar con PKCE S256 y solo el scope de lectura (ADR 0015).
+// OAuth de Google Calendar con PKCE S256 (ADR 0015). Los scopes son los que
+// documenta el servidor MCP de Calendar (ADR 0018): leer y crear eventos, y
+// la lista de calendarios para saber qué cuenta se conectó.
 
-export const CALENDAR_SCOPE =
-  "https://www.googleapis.com/auth/calendar.readonly";
+export const CALENDAR_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+] as const;
 const AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
 const REVOKE = "https://oauth2.googleapis.com/revoke";
-export const CALENDAR =
-  "https://www.googleapis.com/calendar/v3/calendars/primary";
+const PRIMARY =
+  "https://www.googleapis.com/calendar/v3/users/me/calendarList/primary";
 
 export function createGoogleCalendarOAuth(options: {
   clientId: string;
@@ -25,14 +29,14 @@ export function createGoogleCalendarOAuth(options: {
   });
   return {
     provider: "google-calendar",
-    scopes: [CALENDAR_SCOPE],
+    scopes: CALENDAR_SCOPES,
     authorizeUrl({ state, challenge }) {
       const url = new URL(AUTHORIZE);
       url.search = new URLSearchParams({
         client_id: options.clientId,
         redirect_uri: options.redirectUri,
         response_type: "code",
-        scope: CALENDAR_SCOPE,
+        scope: CALENDAR_SCOPES.join(" "),
         access_type: "offline",
         prompt: "consent",
         state,
@@ -65,7 +69,7 @@ export function createGoogleCalendarOAuth(options: {
       };
     },
     async account(accessToken) {
-      const { status, body } = await call(transport, `${CALENDAR}?fields=id`, {
+      const { status, body } = await call(transport, `${PRIMARY}?fields=id`, {
         headers: { authorization: `Bearer ${accessToken}` },
       });
       const id = text(body, "id");

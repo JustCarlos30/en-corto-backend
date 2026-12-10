@@ -52,6 +52,7 @@ export async function executeOperation(d: OperationContext): Promise<string> {
     case "connect":
     case "disconnect":
     case "connections":
+    case "event":
       return d.connections
         ? d.connections(op)
         : "Las conexiones no están configuradas en este despliegue.";

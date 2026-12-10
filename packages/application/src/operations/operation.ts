@@ -34,6 +34,8 @@ export type Operation =
   | { kind: "forget"; id: string }
   | { kind: "memory"; subject?: string }
   | { kind: "connect" | "disconnect"; provider: ConnectionProvider }
+  /** Cita en el calendario conectado (ADR 0018); start/end ISO con zona. */
+  | { kind: "event"; title: string; start: string; end: string }
   | { kind: "connections" }
   | { kind: "help" };
 
@@ -43,11 +45,14 @@ export type AssistantOperation = Extract<
   { kind: "approvePlan" | "discardPlan" | "remember" | "forget" | "memory" }
 >;
 
-/** Conexiones OAuth de solo lectura (ADR 0015). */
+/** Conexiones (ADR 0015 y 0018): conectar, desconectar, listar y agendar. */
 export type ConnectionOperation = Extract<
   Operation,
-  { kind: "connect" | "disconnect" | "connections" }
+  { kind: "connect" | "disconnect" | "connections" | "event" }
 >;
+
+/** Duración máxima de una cita que agenda el asistente. */
+export const MAX_EVENT_MS = 12 * 3_600_000;
 
 /** Máximo de propuestas por mensaje; un día de consultorio cabe en un lote. */
 export const MAX_DRAFTS = 15;

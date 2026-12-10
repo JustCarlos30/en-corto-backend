@@ -765,7 +765,7 @@ describe("OAuth connections (ADR 0015)", () => {
       `__Host-encorto-oauth=${binding}`,
     );
     expect(ok.status).toBe(200);
-    expect(await ok.text()).toContain("solo lectura");
+    expect(await ok.text()).toContain("solo agenda citas que apruebes");
     expect(c.complete).toHaveBeenCalledWith(
       state,
       binding,

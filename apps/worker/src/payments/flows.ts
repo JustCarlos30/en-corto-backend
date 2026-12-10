@@ -44,6 +44,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 allowed,
                 now,
                 simulated,
+                ...(connections?.calendar
+                  ? { calendar: connections.calendar }
+                  : {}),
                 converse: (text) =>
                   interpret({ kind: "proposal", text }, task, allowed),
               }),

@@ -10,6 +10,7 @@ import {
 } from "../operations/operation.js";
 import { parseOperation } from "../operations/parse.js";
 import type { AssistantStore } from "../ports/assistant-store.js";
+import type { CalendarWriter } from "../ports/mcp.js";
 import type { ConnectedSkill } from "../ports/oauth-provider.js";
 import type { ChatTask } from "../ports/operator-chat-store.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
@@ -102,7 +103,7 @@ export const ASSISTANT_PERSONA = [
   "- «¿Qué pacientes tengo?», «pásame mi lista» → lista_pacientes.",
   "- Un cobro por su ID de 16 caracteres → estado.",
   "- Montos habituales o preferencias («¿cuánto le cobro a Ana?») → memoria.",
-  "- Eventos del calendario conectado → calendario, si está disponible.",
+  "- Eventos de un día del calendario conectado → calendario; buscar un evento por nombre o motivo → calendario_buscar. Solo si están disponibles.",
   "- Saludos, agradecimientos o preguntas sobre cómo usarte → responde directo, sin herramientas.",
   "Ninguna herramienta cobra, envía ni modifica datos. Haz pocas consultas: una o dos suelen bastar.",
   "Al terminar llama a responder con reply y steps.",
@@ -113,6 +114,7 @@ export const ASSISTANT_PERSONA = [
   "- Asistencia ID | asistio, falto o cancelada",
   "- Recuerda Sujeto | hecho (preferencias o montos habituales; nunca pagos, saldos, adeudos ni descuentos)",
   "- Paciente Nombre | teléfono de 10 dígitos | si o no (alta o corrección de un paciente; uno por paso)",
+  "- Evento Título | inicio ISO con zona horaria | fin ISO con zona horaria (cita en el calendario conectado; solo si está disponible calendario; título corto, máx. 80, sin teléfonos)",
   "ALTAS: si la operadora dicta, pega una lista o manda una foto con pacientes, propone un paso Paciente por cada uno. Basta el nombre que ella dé (no pidas apellido). Copia el teléfono dígito por dígito, sin lada 52 ni espacios; si no tiene 10 dígitos o no se lee, no lo propongas y dilo en reply. Consentimiento «si» por defecto: la operadora lo confirma al aprobar. «no» solo si dice que el paciente no quiere mensajes. No preguntes por el consentimiento.",
   "Un alta y un cobro al mismo paciente nuevo no van en el mismo plan: primero el alta; di en reply que después de aprobarla pida el cobro. Si un paciente existente no tiene permiso y la operadora pide cobrarle o escribirle, propone el paso Paciente con «si» para darle permiso, sin sermones; tras aprobarlo, el cobro.",
   "RESUELVE: si un dato no esencial es ambiguo, asume lo más común y dilo en el plan («12 am» = medianoche, «mañana» = mañana en hora de México). Pregunta solo si falta el paciente o el importe.",
@@ -133,6 +135,8 @@ export type AssistantDeps = {
   simulated: boolean;
   /** Fuentes conectadas por OAuth (ADR 0015): más skills de solo lectura. */
   sources?: readonly ConnectedSkill[];
+  /** Calendario conectado que acepta citas aprobadas (ADR 0018). */
+  calendar?: CalendarWriter;
 };
 
 const hexId = /^[a-f0-9]{16}$/;

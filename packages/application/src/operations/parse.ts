@@ -6,7 +6,12 @@ import {
 } from "@yacayo/domain";
 import { CONNECTION_PROVIDERS } from "../ports/connection-store.js";
 import { memoryProblem } from "./memory.js";
-import { MAX_DRAFTS, MAX_PLAN_STEPS, type Operation } from "./operation.js";
+import {
+  MAX_DRAFTS,
+  MAX_EVENT_MS,
+  MAX_PLAN_STEPS,
+  type Operation,
+} from "./operation.js";
 
 const norm = (v: string) =>
   v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
@@ -120,6 +125,20 @@ export function parseOperation(text: string): Operation | null {
       CONNECTION_PROVIDERS[norm(args) as keyof typeof CONNECTION_PROVIDERS];
     return provider
       ? { kind: command === "conectar" ? "connect" : "disconnect", provider }
+      : { kind: "help" };
+  }
+  if (command === "evento") {
+    // Evento Título | inicio ISO con zona | fin ISO con zona
+    const [title = "", start = "", end = ""] = parts;
+    const span = Date.parse(end) - Date.parse(start);
+    return parts.length === 3 &&
+      title.length > 0 &&
+      title.length <= 80 &&
+      validInstant(start) &&
+      validInstant(end) &&
+      span > 0 &&
+      span <= MAX_EVENT_MS
+      ? { kind: "event", title, start, end }
       : { kind: "help" };
   }
   if (command === "conexiones")

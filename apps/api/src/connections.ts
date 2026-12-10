@@ -2,6 +2,7 @@ import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
 import { createGoogleCalendarOAuth } from "@yacayo/adapter-google";
 import {
   type ConnectionStore,
+  type ConnectionTenant,
   type TestMode,
   completeConnection,
   startConnection,
@@ -12,15 +13,19 @@ import type { ApiDependencies } from "./http/types.js";
 type Config = NonNullable<ReturnType<typeof readApiConfig>["connections"]>;
 
 /**
- * Lado API de las conexiones OAuth (ADR 0015). Solo recibe la llave pública:
- * puede cifrar el refresh token, nunca descifrarlo.
+ * Lado API de las conexiones OAuth (ADR 0015 y 0018). Solo recibe la llave
+ * pública: puede cifrar el refresh token, nunca descifrarlo.
+ *
+ * `requests` guarda las solicitudes en curso (plataforma); `tenant` dice en
+ * qué consultorio queda la conexión de cada operadora (ADR 0017).
  */
 export function createApiConnections(
   config: Config,
-  store: ConnectionStore,
+  requests: ConnectionStore,
   business: { businessId: string; origin: string },
   mode: TestMode,
   hasOperator: (id: string) => boolean,
+  tenant: (operatorId: string) => Promise<ConnectionTenant | null>,
 ): NonNullable<ApiDependencies["connections"]> {
   const google = createGoogleCalendarOAuth({
     clientId: config.clientId,
@@ -31,10 +36,10 @@ export function createApiConnections(
   const cipher = createSealedBoxCipher({ publicKey: config.keys.publicKey });
   return {
     start: (token, operatorId, now) =>
-      startConnection({ store, providers, token, operatorId, now }),
+      startConnection({ store: requests, providers, token, operatorId, now }),
     complete: (state, binding, code, now) =>
       completeConnection({
-        store,
+        store: requests,
         providers,
         cipher,
         businessId: business.businessId,
@@ -43,6 +48,7 @@ export function createApiConnections(
         binding,
         code,
         hasOperator,
+        tenant,
         now,
       }),
   };

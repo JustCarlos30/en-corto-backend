@@ -118,6 +118,12 @@ async function main() {
       });
     const platformAssistant =
       cfg.payments && business ? await mongo.openAssistantStore() : undefined;
+    // Los enlaces de Conectar viven en la plataforma; cada consultorio guarda
+    // sus propias conexiones (ADR 0017 y 0018).
+    const connectionRequests =
+      business && cfg.connections
+        ? await mongo.openConnectionStore()
+        : undefined;
     const payments =
       cfg.payments && reply && directory
         ? paymentFlows(
@@ -127,11 +133,14 @@ async function main() {
             hasOperator,
             {
               ...(platformAssistant ? { assistant: platformAssistant } : {}),
-              ...(business && cfg.connections
+              ...(business && cfg.connections && connectionRequests
                 ? {
                     connections: createConnectionFlows(
                       cfg.connections,
-                      await mongo.openConnectionStore(),
+                      {
+                        requests: connectionRequests,
+                        connections: connectionRequests,
+                      },
                       business,
                       cfg.mode,
                     ),
@@ -155,6 +164,19 @@ async function main() {
             hasOperator,
             {
               assistant: await stores.openAssistantStore(),
+              ...(business && cfg.connections && connectionRequests
+                ? {
+                    connections: createConnectionFlows(
+                      cfg.connections,
+                      {
+                        requests: connectionRequests,
+                        connections: await stores.openConnectionStore(),
+                      },
+                      { businessId, origin: business.origin },
+                      cfg.mode,
+                    ),
+                  }
+                : {}),
             },
           ))();
         flows.catch(() => tenants.delete(businessId));

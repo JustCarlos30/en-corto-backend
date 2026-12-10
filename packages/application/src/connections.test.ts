@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { type AssistantStore, type Planner, planFromMessage } from "./index.js";
+import {
+  type AssistantStore,
+  type Planner,
+  executeAssistantOperation,
+  planFromMessage,
+} from "./index.js";
 import {
   type ConnectionStore,
+  type McpCaller,
   type OAuthProvider,
   type StoredConnection,
   type TokenCipher,
@@ -10,6 +16,8 @@ import {
   completeConnection,
   connectionAad,
   disconnect,
+  mcpCalendarWriter,
+  mcpSkills,
   requestConnection,
   startConnection,
 } from "./index.js";
@@ -236,6 +244,59 @@ describe("conectar con OAuth", () => {
     ).rejects.toThrow();
   });
 
+  it("con varios consultorios, la conexión queda en el de quien la pidió", async () => {
+    const f = await connectFlow();
+    const own = memoryStore();
+    const tenant = vi.fn(async (operatorId: string) =>
+      operatorId === "op" ? { store: own.store, businessId: "c-propio" } : null,
+    );
+    const result = await completeConnection({
+      store: f.m.store,
+      providers: f.providers,
+      cipher,
+      businessId: "b",
+      mode: "live",
+      state: stateFrom(f.started?.url ?? ""),
+      binding: f.started?.binding ?? "",
+      code: "auth-code",
+      hasOperator: (id) => id === "op",
+      tenant,
+      now,
+    });
+    expect(result).toBe("connected");
+    expect(tenant).toHaveBeenCalledWith("op");
+    // La plataforma no guarda el token; el consultorio propio sí, ligado a él.
+    expect(f.m.connection()).toBeNull();
+    const saved = own.connection();
+    expect(saved?.status).toBe("active");
+    await expect(
+      cipher.open(
+        saved?.refreshToken ?? { ciphertext: "", key: "" },
+        connectionAad("c-propio", "live", "google-calendar"),
+      ),
+    ).resolves.toBe("refresh-secret");
+  });
+
+  it("sin consultorio para la operadora, el regreso se rechaza sin pedir tokens", async () => {
+    const f = await connectFlow();
+    expect(
+      await completeConnection({
+        store: f.m.store,
+        providers: f.providers,
+        cipher,
+        businessId: "b",
+        mode: "live",
+        state: stateFrom(f.started?.url ?? ""),
+        binding: f.started?.binding ?? "",
+        code: "auth-code",
+        hasOperator: () => true,
+        tenant: async () => null,
+        now,
+      }),
+    ).toBe("rejected");
+    expect(f.provider.exchange).not.toHaveBeenCalled();
+  });
+
   it("rechaza y revoca si el proveedor concede scopes de más", async () => {
     const provider = fakeGoogle({
       exchange: vi.fn(async () => ({
@@ -335,5 +396,229 @@ describe("fuentes conectadas en el asistente", () => {
     expect(run).toHaveBeenCalledWith({ day: "2026-12-10" });
     expect(seen[0]).toContain("Ana");
     expect(out).toBe("Mañana tienes a Ana.");
+  });
+});
+
+describe("skills sobre un servidor MCP", () => {
+  const server = {
+    provider: "google-calendar" as const,
+    url: "https://mcp.example/mcp",
+    reads: [
+      {
+        spec: { name: "calendario", description: "d", parameters: {} },
+        tool: "list_events",
+        args: (input: Record<string, unknown>) =>
+          typeof input.day === "string"
+            ? { startTime: input.day }
+            : "Fecha inválida",
+        shape: (text: string) => `forma:${text}`,
+      },
+    ],
+  };
+  const caller = (
+    result: Awaited<ReturnType<McpCaller["callTool"]>>,
+  ): McpCaller & { callTool: ReturnType<typeof vi.fn> } => ({
+    callTool: vi.fn(async () => result),
+  });
+
+  it("llama solo la herramienta permitida con argumentos validados y recorta", async () => {
+    const mcp = caller({ text: "x".repeat(10_000), isError: false });
+    const [skill] = mcpSkills(server, mcp, async () => "access");
+    const out = await skill?.run({ day: "2026-12-10", extra: "ignorar" });
+    expect(mcp.callTool).toHaveBeenCalledWith(
+      "https://mcp.example/mcp",
+      "list_events",
+      { startTime: "2026-12-10" },
+      "access",
+    );
+    expect(out?.startsWith("forma:")).toBe(true);
+    expect(out?.length).toBe(4000);
+  });
+
+  it("no llama al servidor con argumentos inválidos ni sin conexión", async () => {
+    const mcp = caller({ text: "", isError: false });
+    const [skill] = mcpSkills(server, mcp, async () => null);
+    expect(await skill?.run({})).toBe("Fecha inválida");
+    expect(await skill?.run({ day: "2026-12-10" })).toContain(
+      "Conectar calendario",
+    );
+    expect(mcp.callTool).not.toHaveBeenCalled();
+  });
+
+  it("explica un token rechazado o un error del servidor sin exponer detalles", async () => {
+    const [rejected] = mcpSkills(
+      server,
+      caller("unauthorized"),
+      async () => "a",
+    );
+    expect(await rejected?.run({ day: "d" })).toContain("rechazó");
+    const [failed] = mcpSkills(
+      server,
+      caller({ text: "stack trace secreto", isError: true }),
+      async () => "a",
+    );
+    const out = await failed?.run({ day: "d" });
+    expect(out).toContain("no pudo responder");
+    expect(out).not.toContain("secreto");
+  });
+});
+
+describe("agendar en el calendario conectado", () => {
+  const event = {
+    title: "Ana · consulta",
+    start: "2026-12-11T10:00:00-06:00",
+    end: "2026-12-11T11:00:00-06:00",
+  };
+  const server = {
+    provider: "google-calendar" as const,
+    url: "https://mcp.example/mcp",
+    reads: [],
+    createEvent: {
+      tool: "create_event",
+      args: (e: { title: string; start: string; end: string }) => ({
+        summary: e.title,
+        startTime: e.start,
+        endTime: e.end,
+      }),
+    },
+  };
+  const caller = (
+    result: Awaited<ReturnType<McpCaller["callTool"]>> | Error,
+  ): McpCaller & { callTool: ReturnType<typeof vi.fn> } => ({
+    callTool: vi.fn(async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    }),
+  });
+
+  it("parsea Evento con zona horaria, fin posterior y máximo 12 horas", () => {
+    expect(
+      parseOperation(
+        "Evento Ana · consulta | 2026-12-11T10:00:00-06:00 | 2026-12-11T11:00:00-06:00",
+      ),
+    ).toEqual({ kind: "event", ...event });
+    for (const bad of [
+      "Evento Ana | 2026-12-11T10:00:00 | 2026-12-11T11:00:00",
+      "Evento Ana | 2026-12-11T11:00:00-06:00 | 2026-12-11T10:00:00-06:00",
+      "Evento Ana | 2026-12-11T00:00:00-06:00 | 2026-12-11T13:00:00-06:00",
+      `Evento ${"x".repeat(81)} | 2026-12-11T10:00:00-06:00 | 2026-12-11T11:00:00-06:00`,
+      "Evento | 2026-12-11T10:00:00-06:00 | 2026-12-11T11:00:00-06:00",
+    ])
+      expect(parseOperation(bad)?.kind).toBe("help");
+  });
+
+  it("crea la cita con la herramienta permitida y avisa cada falla sin detalles", async () => {
+    const ok = caller({ text: "{}", isError: false });
+    const writer = mcpCalendarWriter(server, ok, async () => "access");
+    expect(await writer?.createEvent(event)).toContain(
+      "Agendé *Ana · consulta*",
+    );
+    expect(ok.callTool).toHaveBeenCalledWith(
+      "https://mcp.example/mcp",
+      "create_event",
+      {
+        summary: "Ana · consulta",
+        startTime: event.start,
+        endTime: event.end,
+      },
+      "access",
+    );
+    const cases: [Parameters<typeof caller>[0], string][] = [
+      ["unauthorized", "rechazó el permiso"],
+      [{ text: "detalle interno", isError: true }, "no aceptó"],
+      [new Error("timeout"), "no respondió"],
+    ];
+    for (const [result, text] of cases) {
+      const out = await mcpCalendarWriter(
+        server,
+        caller(result),
+        async () => "a",
+      )?.createEvent(event);
+      expect(out).toContain(text);
+      expect(out).not.toContain("detalle interno");
+    }
+    const offline = caller({ text: "", isError: false });
+    expect(
+      await mcpCalendarWriter(server, offline, async () => null)?.createEvent(
+        event,
+      ),
+    ).toContain("no está conectado");
+    expect(offline.callTool).not.toHaveBeenCalled();
+    expect(
+      mcpCalendarWriter(
+        { provider: server.provider, url: server.url, reads: [] },
+        ok,
+        async () => "a",
+      ),
+    ).toBeUndefined();
+  });
+
+  const planDeps = (calendar?: { createEvent: ReturnType<typeof vi.fn> }) => {
+    const savePlan = vi.fn(async () => {});
+    return {
+      savePlan,
+      deps: {
+        task: { id: "t", operatorId: "op" } as ChatTask,
+        store: {} as PaymentStore,
+        assistant: {
+          pendingPlan: async () => [],
+          conversation: async () => [],
+          savePlan,
+        } as unknown as AssistantStore,
+        gateway: {} as PaymentGateway,
+        allowed: async () => true,
+        now: () => now,
+        simulated: false,
+        ...(calendar ? { calendar } : {}),
+        planner: (async () => ({
+          reply: "Te la agendo.",
+          steps: [
+            "Evento Ana · consulta | 2026-12-11T10:00:00-06:00 | 2026-12-11T11:00:00-06:00",
+          ],
+        })) as Planner,
+        text: "agéndame a Ana mañana a las 10",
+        origin: "text" as const,
+      },
+    };
+  };
+
+  it("el modelo solo propone la cita; queda en el plan esperando el Sí", async () => {
+    const calendar = { createEvent: vi.fn(async () => "📅 Agendé") };
+    const { deps, savePlan } = planDeps(calendar);
+    const out = await planFromMessage(deps);
+    expect(out).toContain("📅 Agendar *Ana · consulta*");
+    expect(calendar.createEvent).not.toHaveBeenCalled();
+    expect(savePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        steps: [expect.objectContaining({ kind: "event", ...event })],
+      }),
+    );
+  });
+
+  it("sin calendario que acepte citas, el paso se descarta", async () => {
+    const { deps, savePlan } = planDeps();
+    expect(await planFromMessage(deps)).toContain("Descarté 1 paso");
+    expect(savePlan).not.toHaveBeenCalled();
+  });
+
+  it("al aprobar, se crea la cita una vez", async () => {
+    const calendar = { createEvent: vi.fn(async () => "📅 Agendé *Ana*") };
+    const step = { n: 1, kind: "event" as const, ...event, summary: "s" };
+    const out = await executeAssistantOperation({
+      operation: { kind: "approvePlan", items: "all" },
+      task: { id: "t2", operatorId: "op" } as ChatTask,
+      store: {} as PaymentStore,
+      assistant: {
+        claimPlanSteps: async () => [step],
+      } as unknown as AssistantStore,
+      gateway: {} as PaymentGateway,
+      allowed: async () => true,
+      now: () => now,
+      simulated: false,
+      calendar,
+    });
+    expect(out).toBe("📅 Agendé *Ana*");
+    expect(calendar.createEvent).toHaveBeenCalledTimes(1);
+    expect(calendar.createEvent).toHaveBeenCalledWith(step);
   });
 });

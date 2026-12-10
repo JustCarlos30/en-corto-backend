@@ -109,7 +109,14 @@ export async function planFromMessage(
           consent,
           summary: `👤 Alta de *${op.alias}* · ${formatPhone(op.phone)}${consent ? "" : " · sin mensajes ni cobros"}`,
         });
-    } else if (op?.kind === "remember" && d.origin === "text")
+    } else if (op?.kind === "event" && d.calendar)
+      // Solo con un calendario conectado que acepte citas (ADR 0018).
+      others.push({
+        n: 0,
+        ...op,
+        summary: `📅 Agendar *${op.title}* · ${formatWhen(op.start)}`,
+      });
+    else if (op?.kind === "remember" && d.origin === "text")
       // Lo que llega en medios puede venir de un paciente: nunca es memoria.
       others.push({
         n: 0,

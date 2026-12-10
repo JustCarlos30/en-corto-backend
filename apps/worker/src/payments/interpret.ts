@@ -46,6 +46,9 @@ export function createInterpreter(ports: PaymentPorts) {
           // Medios pueden venir de un paciente: nunca se vuelven memoria.
           origin: input.kind === "proposal" ? "text" : "media",
           ...(ports.connections ? { sources: ports.connections.sources } : {}),
+          ...(ports.connections?.calendar
+            ? { calendar: ports.connections.calendar }
+            : {}),
           task,
           store,
           assistant: ports.assistant,
