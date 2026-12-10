@@ -98,6 +98,10 @@ async function main() {
             ),
           }
         : {}),
+      // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
+      ...(business && operators && authStore && payments
+        ? { panel: payments }
+        : {}),
       ...(cfg.token ? { token: cfg.token } : {}),
       ...(receiver
         ? { receiver, replyStore: await mongo.openReplyStore() }
