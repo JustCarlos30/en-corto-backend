@@ -81,6 +81,10 @@ export function createPlanner(client: Anthropic, model: string) {
       ),
       finalTool,
     ];
+    // El plan pendiente viaja como dato citado para poder corregirlo.
+    const text = req.pending?.length
+      ? `${JSON.stringify({ plan_pendiente: req.pending })}\n\n${req.text}`
+      : req.text;
     const messages: Anthropic.MessageParam[] = [
       {
         role: "user",
@@ -94,9 +98,9 @@ export function createPlanner(client: Anthropic, model: string) {
                   data: image.data.toString("base64"),
                 },
               },
-              { type: "text", text: req.text || "Revisa esta imagen." },
+              { type: "text", text: text || "Revisa esta imagen." },
             ]
-          : req.text,
+          : text,
       },
     ];
     for (let round = 0; round <= MAX_ROUNDS; round++) {

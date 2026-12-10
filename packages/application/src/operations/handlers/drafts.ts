@@ -8,8 +8,27 @@ import type { OperationOf } from "../operation.js";
 
 /** Resumen de un borrador para que la operadora confirme destinatario, importe y cita. */
 export function describeDraft(c: Charge): string {
-  return `${c.patient.alias}, teléfono ${c.patient.phone}, $${formatPesos(c.amountMinor)} MXN, ${c.appointmentAt}, ${c.concept}.`;
+  return `*${c.patient.alias}* · ${formatPhone(c.patient.phone)} · *$${formatPesos(c.amountMinor)}* · ${formatWhen(c.appointmentAt)} · ${c.concept}`;
 }
+
+/** 5512345678 → 55 1234 5678 */
+export const formatPhone = (phone: string) =>
+  phone.replace(/^(\d{2})(\d{4})(\d{4})$/, "$1 $2 $3");
+
+const when = new Intl.DateTimeFormat("es-MX", {
+  timeZone: "America/Mexico_City",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+/** Fecha ISO → «jue 10 de dic, 10:00» en hora del centro de México. */
+export const formatWhen = (iso: string) => {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : when.format(at);
+};
 
 /**
  * Crea borradores de cobro (status `draft`, vencen en 10 minutos). Resuelve cada

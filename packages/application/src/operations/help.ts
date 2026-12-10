@@ -1,2 +1,8 @@
-export const operationsHelp =
-  "Pagos: Paciente Nombre | teléfono MX de 10 dígitos | si/no (consentimiento de cobro y recordatorios). Cobrar Nombre o teléfono | importe MXN | fecha ISO con zona | concepto; separa un lote con ;. Revisa cada propuesta y escribe Aprobar ID. También: Cancelar ID, Estado ID, Verificar ID, Agenda AAAA-MM-DD, Historial Nombre, Recordar ID | fecha ISO, Asistencia ID | asistio/falto/cancelada. Asistente: Proponer texto libre, audio o imagen arma un plan numerado; nada se ejecuta hasta Aprobar todo o Aprobar 1,3. Memoria: Recuerda Sujeto | hecho, Memoria [sujeto], Olvida ID; no guarda pagos ni saldos. Conexiones (solo lectura): Conectar calendario, Desconectar calendario, Conexiones. Para adjuntar CEP envía XML con pie CEP ID.";
+export const operationsHelp = [
+  "No entendí ese comando. Escríbeme normal o usa uno de estos:",
+  "• *Paciente* Ana López 55 1234 5678 sí",
+  "• *Cobrar* Ana | 550 | 2026-12-10T10:00-06:00 | Consulta",
+  "• *Aprobar* ID · *Cancelar* ID · *Estado* ID",
+  "• *Agenda* 2026-12-10 · *Historial* Ana",
+  "• *Memoria* · *Recuerda* Ana | prefiere tardes",
+].join("\n");

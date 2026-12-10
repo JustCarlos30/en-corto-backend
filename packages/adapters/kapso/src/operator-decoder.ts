@@ -103,12 +103,15 @@ export function createOperatorDecoder(options: {
         : undefined;
       // Lo que no es un comando va al asistente conversacional (ADR 0016).
       const free = result.reply.answer.trim();
+      // Un comando mal escrito también va al asistente, que entiende la intención.
+      const parsed = command ? null : parseOperation(result.reply.answer);
       const operation = command
         ? null
-        : (parseOperation(result.reply.answer) ??
-          (free
+        : parsed && parsed.kind !== "help"
+          ? parsed
+          : free
             ? { kind: "proposal" as const, text: free.slice(0, 4096) }
-            : null));
+            : null;
       if (!command && !operation) return null;
       return {
         operatorId,

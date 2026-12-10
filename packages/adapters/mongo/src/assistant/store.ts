@@ -88,6 +88,15 @@ export async function openAssistantStore(
         options,
       );
     },
+    async pendingPlan(operatorId, now) {
+      const latest = await plans.findOne(
+        { ...scope, operatorId, expiresAt: { $gt: now } },
+        { sort: { createdAt: -1 } },
+      );
+      return latest
+        ? latest.steps.filter((s) => latest.pending.includes(s.n))
+        : [];
+    },
     async claimPlanSteps(operatorId, selection, now) {
       // Solo el plan más reciente de esa operadora; uno anterior no se aprueba
       // por accidente con un «Aprobar todo» posterior.

@@ -20,6 +20,14 @@ export type PlanStep =
     }
   | {
       n: number;
+      kind: "patient";
+      alias: string;
+      phone: string;
+      consent: boolean;
+      summary: string;
+    }
+  | {
+      n: number;
       kind: "remember";
       subject: string;
       fact: string;
@@ -37,10 +45,12 @@ export type AssistantPlan = {
 /** Puerto de persistencia de planes y memoria, con ámbito empresa + modo. */
 export interface AssistantStore {
   savePlan(plan: AssistantPlan): Promise<void>;
+  /** Pasos aún pendientes del plan vigente más reciente; solo lectura. */
   /**
    * Reclama atómicamente pasos pendientes del plan vigente más reciente de la
    * operadora. Un paso reclamado no vuelve a devolverse.
    */
+  pendingPlan(operatorId: string, now: Date): Promise<PlanStep[]>;
   claimPlanSteps(
     operatorId: string,
     selection: number[] | "all",
