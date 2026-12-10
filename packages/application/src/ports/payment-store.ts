@@ -1,5 +1,17 @@
-import type { Attendance, Charge, Patient, PaymentEvent } from "@yacayo/domain";
-import type { PaymentGateway } from "./payment-gateway.js";
+import type {
+  Attendance,
+  Charge,
+  FlowStep,
+  Patient,
+  PatientFlow,
+  PaymentEvent,
+} from "@yacayo/domain";
+import type { CreationResult } from "./payment-gateway.js";
+
+/** Cambios que el flujo del paciente aplica junto con su paso. */
+export type FlowChange = Pick<PatientFlow, "step"> &
+  Partial<Pick<PatientFlow, "slots" | "confirmed">> &
+  Partial<Pick<Charge, "amountMinor" | "payMethod" | "payPhone">>;
 
 export interface PaymentStore {
   savePatient(patient: Patient, operatorId: string, now: Date): Promise<void>;
@@ -14,9 +26,30 @@ export interface PaymentStore {
   cancel(id: string, operatorId: string): Promise<boolean>;
   creationResult(
     id: string,
-    result: Awaited<ReturnType<PaymentGateway["create"]>>,
+    result: CreationResult | { status: "accepted"; qrId: string },
     now: Date,
   ): Promise<void>;
+  /** Borrador → offered: el paciente elige monto y forma de pago (flujo de cita). */
+  offer(id: string, operatorId: string, now: Date): Promise<Charge | null>;
+  /** Cita abierta más reciente de ese teléfono (10 dígitos). */
+  activeFlow(phone: string): Promise<Charge | null>;
+  /** Avanza el flujo solo si sigue en `from` (sin carreras entre mensajes). */
+  advanceFlow(
+    id: string,
+    from: FlowStep,
+    change: FlowChange,
+    now: Date,
+  ): Promise<boolean>;
+  /** offered → sending con el monto y medio que eligió el paciente. */
+  startPayment(id: string, now: Date): Promise<Charge | null>;
+  /** Nueva fecha aprobada por la operadora; cierra el flujo. */
+  reschedule(id: string, at: string, now: Date): Promise<Charge | null>;
+  /** Cobros del flujo de cita ya pagados cuyo comprobante falta mandar. */
+  receipts(now: Date): Promise<Charge[]>;
+  /** Citas pagadas de las próximas 24 h sin recordatorio de asistencia. */
+  confirmations(now: Date): Promise<Charge[]>;
+  /** Reclama el recordatorio de asistencia una sola vez. */
+  claimConfirmation(id: string, now: Date): Promise<boolean>;
   receive(event: PaymentEvent, now: Date): Promise<"queued" | "duplicate">;
   nextEvent(now: Date): Promise<PaymentEvent | null>;
   findEventCharge(event: PaymentEvent): Promise<Charge | null>;

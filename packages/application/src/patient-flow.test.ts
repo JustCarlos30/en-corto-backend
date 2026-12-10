@@ -1,0 +1,446 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  PATIENT_BUTTONS as B,
+  type Charge,
+  type FlowChange,
+  type PatientFlowDeps,
+  type PatientSender,
+  type PaymentEvent,
+  type PaymentGateway,
+  type PaymentStore,
+  type PaymentTransaction,
+  decide,
+  executeOperation,
+  freeSlots,
+  handlePatientMessage,
+  moveAppointment,
+  parseOperation,
+  paymentMatches,
+  promptFor,
+} from "./index.js";
+
+const now = new Date("2026-12-10T18:00:00Z");
+const base: Charge = {
+  id: "abcdef0123456789",
+  operatorId: "op",
+  patient: {
+    alias: "Valeria Ruiz",
+    phone: "5512345678",
+    consent: true,
+    reminders: true,
+  },
+  amountMinor: 55000,
+  totalMinor: 55000,
+  depositMinor: 20000,
+  concept: "Consulta",
+  appointmentAt: "2026-12-11T17:00-06:00",
+  createdAt: now.toISOString(),
+  draftExpiresAt: now.toISOString(),
+  status: "offered",
+  attendance: "scheduled",
+  flow: { step: "offer", updatedAt: now.toISOString() },
+};
+const at = (
+  step: NonNullable<Charge["flow"]>["step"],
+  extra: Partial<Charge> = {},
+) => ({
+  ...base,
+  ...extra,
+  flow: { step, updatedAt: now.toISOString(), ...(extra.flow ?? {}) },
+});
+const button = (id: string) => ({ kind: "button" as const, id });
+const text = (t: string) => ({ kind: "text" as const, text: t });
+
+describe("patient flow decisions", () => {
+  it("follows the landing script: pay, amount, CoDi, method, phone", () => {
+    expect(decide(at("offer"), button(B.pagar)).change).toEqual({
+      step: "amount",
+    });
+    expect(decide(at("amount"), button(B.anticipo)).change).toEqual({
+      step: "codi",
+      amountMinor: 20000,
+    });
+    expect(decide(at("amount"), button(B.total)).change).toEqual({
+      step: "codi",
+      amountMinor: 55000,
+    });
+    expect(decide(at("codi"), button(B.codiAyuda)).change?.step).toBe("learn");
+    expect(decide(at("learn"), button(B.codiListo)).change?.step).toBe(
+      "method",
+    );
+    expect(decide(at("method"), button(B.push)).change?.step).toBe("phone");
+    expect(decide(at("phone"), button(B.telSi))).toEqual({
+      change: { step: "waiting", payMethod: "push", payPhone: "5512345678" },
+      action: { kind: "pay" },
+    });
+  });
+
+  it("without a deposit, «Pagar ahora» charges the total and skips the amount", () => {
+    const { depositMinor: _, ...noDeposit } = base;
+    expect(decide({ ...noDeposit }, button(B.pagar)).change).toEqual({
+      step: "codi",
+      amountMinor: 55000,
+    });
+  });
+
+  it("QR pays right away; another phone needs exactly 10 digits", () => {
+    expect(decide(at("method"), button(B.qr))).toEqual({
+      change: { step: "waiting", payMethod: "qr" },
+      action: { kind: "pay" },
+    });
+    expect(decide(at("other_phone"), text("55 9876 5432")).change).toEqual({
+      step: "waiting",
+      payMethod: "push",
+      payPhone: "5598765432",
+    });
+    expect(decide(at("other_phone"), text("+52 1 55")).change).toBeUndefined();
+  });
+
+  it("ignores buttons from another step: the question repeats", () => {
+    expect(decide(at("offer"), button(B.qr))).toEqual({
+      action: { kind: "none" },
+    });
+    expect(decide(at("amount"), button(B.pagar)).change).toBeUndefined();
+    // «Anticipo» sin anticipo configurado no cambia el monto.
+    const { depositMinor: _, ...noDeposit } = base;
+    expect(
+      decide(
+        { ...noDeposit, flow: { step: "amount", updatedAt: "" } },
+        button(B.anticipo),
+      ).change,
+    ).toBeUndefined();
+  });
+
+  it("«Necesito cambiar» asks for slots; a slot proposes the move", () => {
+    expect(decide(at("offer"), button(B.cambiar))).toEqual({
+      change: { step: "reschedule" },
+      action: { kind: "slots" },
+    });
+    expect(decide(at("remind"), button(B.cambiar)).change).toEqual({
+      step: "reschedule",
+      confirmed: "reschedule",
+    });
+    const slots = ["2026-12-12T10:00-06:00"];
+    expect(
+      decide(
+        at("reschedule", {
+          flow: { step: "reschedule", updatedAt: "", slots },
+        }),
+        button("pac_slot_0"),
+      ),
+    ).toEqual({
+      change: { step: "moving" },
+      action: { kind: "move", at: slots[0] },
+    });
+    // Un botón de un horario que no se ofreció no hace nada.
+    expect(
+      decide(at("reschedule"), button("pac_slot_2")).change,
+    ).toBeUndefined();
+    expect(decide(at("reschedule"), text("el lunes en la tarde"))).toEqual({
+      change: { step: "handoff" },
+      action: { kind: "handoff", text: "el lunes en la tarde" },
+    });
+  });
+
+  it("«Ahí estaré» confirms attendance and closes the conversation", () => {
+    expect(decide(at("remind"), button(B.vengo))).toEqual({
+      change: { step: "closed", confirmed: "yes" },
+      action: { kind: "confirmed" },
+    });
+  });
+
+  it("button titles fit WhatsApp's 20 characters and ids are allowlisted", () => {
+    for (const step of [
+      "offer",
+      "amount",
+      "codi",
+      "learn",
+      "method",
+      "phone",
+      "paid",
+    ] as const)
+      for (const b of promptFor(step, at(step), "Consultorio Dra. López")
+        .buttons ?? []) {
+        expect(b.title.length).toBeLessThanOrEqual(20);
+        expect(b.id).toMatch(/^pac_[a-z0-9_]{1,24}$/);
+      }
+    expect(promptFor("phone", at("phone"), "x").text).toContain("55 •••• 5678");
+  });
+});
+
+function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
+  let current: Charge = { ...charge };
+  const sent: unknown[] = [];
+  const notes: string[] = [];
+  const store = {
+    activeFlow: vi.fn(async () => current),
+    advanceFlow: vi.fn(
+      async (_id: string, from: string, change: FlowChange) => {
+        if (current.flow?.step !== from) return false;
+        const { step, slots, confirmed, ...rest } = change;
+        current = {
+          ...current,
+          ...rest,
+          flow: {
+            ...(current.flow ?? { updatedAt: "" }),
+            step,
+            ...(slots ? { slots } : {}),
+            ...(confirmed ? { confirmed } : {}),
+          },
+        };
+        return true;
+      },
+    ),
+    startPayment: vi.fn(async () => {
+      if (current.status !== "offered") return null;
+      current = {
+        ...current,
+        status: "sending",
+        approvedAt: now.toISOString(),
+      };
+      return current;
+    }),
+    creationResult: vi.fn(async () => {}),
+    reschedule: vi.fn(async (_id: string, appointmentAt: string) => {
+      current = { ...current, appointmentAt };
+      return current;
+    }),
+  } as unknown as PaymentStore;
+  const send: PatientSender = {
+    send: vi.fn(async (_phone, m) => {
+      sent.push(m);
+    }),
+    sendImage: vi.fn(async () => {}),
+    sendTemplate: vi.fn(async () => false),
+  };
+  const deps: PatientFlowDeps = {
+    store,
+    gateway: {
+      create: vi.fn(async () => ({
+        status: "accepted" as const,
+        transactionId: "01M3QR5E7XHXMNZDEPFH3JAWS0",
+        codiId: "00000000000000000000",
+      })),
+      get: vi.fn(async () => null),
+      ...gateway,
+    },
+    send,
+    now: () => now,
+    simulated: false,
+    clinic: async () => "Consultorio Dra. López",
+    notify: vi.fn(async (_op, _id, t) => {
+      notes.push(t);
+    }),
+  };
+  const message = (
+    input: { kind: "button"; id: string } | { kind: "text"; text: string },
+  ) => ({
+    id: "m",
+    businessId: "b",
+    phone: "5512345678",
+    input,
+    receivedAt: now.toISOString(),
+  });
+  return { deps, store, send, sent, notes, message, get: () => current };
+}
+
+describe("handlePatientMessage", () => {
+  it("walks to a push to the phone the patient chose, with the chosen amount", async () => {
+    const h = harness(at("offer"));
+    await handlePatientMessage(h.deps, h.message(button(B.pagar)));
+    await handlePatientMessage(h.deps, h.message(button(B.anticipo)));
+    await handlePatientMessage(h.deps, h.message(button(B.codiSi)));
+    await handlePatientMessage(h.deps, h.message(button(B.push)));
+    await handlePatientMessage(h.deps, h.message(button(B.telOtro)));
+    await handlePatientMessage(h.deps, h.message(text("5598765432")));
+    expect(h.deps.gateway.create).toHaveBeenCalledTimes(1);
+    const pushed = vi.mocked(h.deps.gateway.create).mock.calls[0]?.[0];
+    expect(pushed?.amountMinor).toBe(20000);
+    expect(pushed?.patient.phone).toBe("5598765432");
+    expect(h.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("$200"),
+    });
+    expect(h.notes.at(-1)).toContain("55 9876 5432");
+  });
+
+  it("repeats the question when the answer does not apply and never pays twice", async () => {
+    const h = harness(at("waiting", { payMethod: "push" }));
+    await handlePatientMessage(h.deps, h.message(button(B.telSi)));
+    expect(h.deps.gateway.create).not.toHaveBeenCalled();
+    expect(h.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("Ya te mandé"),
+    });
+  });
+
+  it("QR sends the image and tells the operator", async () => {
+    const createQr = vi.fn(async () => ({
+      status: "accepted" as const,
+      qrId: "35a13c183a",
+      image: "iVBORw0KGgo=",
+    }));
+    const h = harness(at("method", { amountMinor: 55000 }), { createQr });
+    await handlePatientMessage(h.deps, h.message(button(B.qr)));
+    expect(createQr).toHaveBeenCalledTimes(1);
+    expect(h.store.creationResult).toHaveBeenCalledWith(
+      base.id,
+      { status: "accepted", qrId: "35a13c183a" },
+      now,
+    );
+    expect(h.send.sendImage).toHaveBeenCalledWith(
+      "5512345678",
+      "iVBORw0KGgo=",
+      expect.stringContaining("$550"),
+    );
+    expect(h.notes.at(-1)).toContain("QR");
+  });
+
+  it("reschedule offers calendar slots and leaves the move to the operator", async () => {
+    const h = harness(at("paid", { status: "verified" }));
+    const proposeMove = vi.fn(async () => true);
+    h.deps.slots = async () => [
+      "2026-12-12T10:00-06:00",
+      "2026-12-14T09:00-06:00",
+    ];
+    h.deps.proposeMove = proposeMove;
+    await handlePatientMessage(h.deps, h.message(button(B.cambiar)));
+    expect(h.sent.at(-1)).toMatchObject({
+      buttons: [{ id: "pac_slot_0" }, { id: "pac_slot_1" }],
+    });
+    await handlePatientMessage(h.deps, h.message(button("pac_slot_1")));
+    expect(proposeMove).toHaveBeenCalledWith(
+      expect.anything(),
+      "2026-12-14T09:00-06:00",
+    );
+    expect(h.store.reschedule).not.toHaveBeenCalled();
+  });
+
+  it("free text while rescheduling goes to the operator", async () => {
+    const h = harness(at("reschedule"));
+    await handlePatientMessage(h.deps, h.message(text("¿el lunes a las 6?")));
+    expect(h.notes.at(-1)).toContain("«¿el lunes a las 6?»");
+    expect(h.get().flow?.step).toBe("handoff");
+  });
+
+  it("returns false when the phone has no open appointment", async () => {
+    const h = harness(at("offer"));
+    vi.mocked(h.store.activeFlow).mockResolvedValueOnce(null);
+    expect(await handlePatientMessage(h.deps, h.message(button(B.pagar)))).toBe(
+      false,
+    );
+  });
+
+  it("moving the appointment tells the patient", async () => {
+    const h = harness(at("moving", { status: "verified" }));
+    const reply = await moveAppointment(h.deps, {
+      chargeId: base.id,
+      at: "2026-12-12T10:00-06:00",
+    });
+    expect(reply).toContain("Moví la cita");
+    expect(h.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("tu cita quedó"),
+    });
+  });
+});
+
+describe("approve with the patient flow", () => {
+  it("offers instead of pushing", async () => {
+    const offered = { ...base };
+    const store = {
+      get: vi.fn(async () => ({ ...base, status: "draft" })),
+      patients: vi.fn(async () => [base.patient]),
+      offer: vi.fn(async () => offered),
+      approve: vi.fn(),
+    } as unknown as PaymentStore;
+    const gateway = {
+      create: vi.fn(),
+      get: vi.fn(),
+    } as unknown as PaymentGateway;
+    const offer = vi.fn(async () => true);
+    const reply = await executeOperation({
+      operation: { kind: "approve", ids: [base.id] },
+      task: { id: "t", operatorId: "op", command: "operacion", grantId: "g" },
+      store,
+      gateway,
+      allowed: async () => true,
+      now: () => now,
+      simulated: false,
+      offer,
+    });
+    expect(offer).toHaveBeenCalledWith(offered);
+    expect(gateway.create).not.toHaveBeenCalled();
+    expect(store.approve).not.toHaveBeenCalled();
+    expect(reply).toContain("anticipo *$200.00*");
+  });
+});
+
+describe("Cobrar with a deposit", () => {
+  it("parses «anticipo N» and rejects a deposit that is not below the total", () => {
+    const ok = parseOperation(
+      "Cobrar Ana | 550 | 2026-12-11T17:00-06:00 | Consulta | anticipo 200",
+    );
+    expect(ok).toMatchObject({
+      kind: "drafts",
+      entries: [{ amountMinor: 55000, depositMinor: 20000 }],
+    });
+    expect(
+      parseOperation(
+        "Cobrar Ana | 550 | 2026-12-11T17:00-06:00 | Consulta | anticipo 550",
+      )?.kind,
+    ).toBe("help");
+  });
+});
+
+describe("QR payments", () => {
+  const event: PaymentEvent = {
+    id: "e",
+    transactionId: "01M3QR8H0RH0XBCKYYD242YXNV",
+    amountMinor: 55000,
+    apiKeyId: "a",
+    bankAccountId: "b",
+    datePaid: 1,
+    chargeId: base.id,
+    codiQrId: "35a13c183a",
+  };
+  const tx: PaymentTransaction = {
+    id: event.transactionId,
+    amountMinor: 55000,
+    status: "PAID",
+    currency: "MXN",
+    payableType: "API_CODI_QR",
+    paymentMethod: "CODI",
+    chargeId: base.id,
+  };
+  const qr: Charge = {
+    ...base,
+    status: "pending",
+    approvedAt: now.toISOString(),
+    payMethod: "qr",
+    codiId: "35a13c183a",
+  };
+  it("credit a QR charge only with its own QR id and QR payable type", () => {
+    expect(paymentMatches(qr, event, tx)).toBe(true);
+    expect(paymentMatches(qr, { ...event, codiQrId: "otroqr1234" }, tx)).toBe(
+      false,
+    );
+    expect(
+      paymentMatches(qr, event, { ...tx, payableType: "API_CODI_PN" }),
+    ).toBe(false);
+    // Un cobro push no se acredita con un pago QR.
+    expect(paymentMatches({ ...qr, payMethod: "push" }, event, tx)).toBe(false);
+  });
+});
+
+describe("freeSlots", () => {
+  it("offers one free hour per day from tomorrow, skipping Sundays and busy times", () => {
+    // Jueves 10 dic 12:00 en CDMX.
+    const slots = freeSlots(
+      [{ start: "2026-12-11T09:00-06:00", end: "2026-12-11T11:00-06:00" }],
+      now,
+    );
+    expect(slots).toEqual([
+      "2026-12-11T11:00-06:00",
+      "2026-12-12T09:00-06:00",
+      "2026-12-14T09:00-06:00",
+    ]);
+  });
+});

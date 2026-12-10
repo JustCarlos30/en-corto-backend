@@ -17,15 +17,22 @@ export function lifecycleOperations({
         { _id: key(id), ...scope, status: "sending" },
         {
           $set:
-            result.status === "accepted"
+            result.status === "accepted" && "qrId" in result
               ? {
+                  // QR: la transacción existe hasta que el paciente paga.
                   status: "pending",
-                  transactionId: result.transactionId,
-                  transactionKey: result.transactionId,
-                  codiId: result.codiId,
+                  codiId: result.qrId,
                   nextCheck: new Date(now.getTime() + 660_000),
                 }
-              : { status: result.status },
+              : result.status === "accepted"
+                ? {
+                    status: "pending",
+                    transactionId: result.transactionId,
+                    transactionKey: result.transactionId,
+                    codiId: result.codiId,
+                    nextCheck: new Date(now.getTime() + 660_000),
+                  }
+                : { status: result.status },
         },
         options,
       );

@@ -31,7 +31,11 @@ cobros, recordatorios, asistencia, la memoria del negocio y las conexiones (MCP)
   herramientas y con `steps` vacío.
 - **Reactivo:** solo responde cuando una operadora autenticada le escribe. No hay
   heartbeat, cron ni mensajes por iniciativa propia; los recordatorios programados
-  son pasos que la operadora aprobó.
+  son pasos que la operadora aprobó. La conversación con el paciente (flujo de
+  cita, [ADR 0019](../../docs/asistente/0019-flujo-paciente.md)) no pasa por este
+  agente: son botones fijos y el paciente solo elige entre opciones que fijó la
+  operadora. Si el paciente pide cambiar de horario, a ella le llega un plan
+  «Mover la cita» que vence en 2 h y solo se ejecuta con su `Sí`.
 - **Nada destructivo:** ninguna herramienta escribe ni borra. Lo que propone son
   borradores (una cita en el calendario también); `Cancelar` y `Olvida` solo los escribe la operadora como comandos. Un
   alta de paciente es un paso del plan: no se guarda sin su `Sí`.
@@ -153,7 +157,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 
 | Paso | Formato |
 | --- | --- |
-| Cobro | `Cobrar Nombre o teléfono \| importe MXN decimal \| fecha ISO con zona horaria \| concepto (máx. 40)` |
+| Cobro | `Cobrar Nombre o teléfono \| importe MXN decimal \| fecha ISO con zona horaria \| concepto (máx. 40) \| anticipo N` (el anticipo es opcional y menor que el importe) |
 | Recordatorio | `Recordar ID \| fecha ISO futura con zona horaria` |
 | Asistencia | `Asistencia ID \| asistio, falto o cancelada` |
 | Memoria | `Recuerda Sujeto \| hecho` |

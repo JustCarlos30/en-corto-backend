@@ -55,6 +55,12 @@ export function readWorkerPayments(env: Env, mode: "preview" | "live") {
     ...base,
     apiKey: mode === "live" ? required(env, "PEY_API_KEY") : "",
     reminderTemplate: env.KAPSO_TEMPLATE_RECORDATORIO ?? "",
+    // Flujo de cita: Aprobar invita al paciente y él elige monto y pago.
+    patientFlow: env.PATIENT_FLOW === "on",
+    appointmentTemplates: {
+      apartar: env.KAPSO_TEMPLATE_CITA ?? "",
+      recordatorio: env.KAPSO_TEMPLATE_CITA_RECORDATORIO ?? "",
+    },
     templateLanguage: env.KAPSO_TEMPLATE_LANGUAGE ?? "es_MX",
     mediaHosts: (env.KAPSO_MEDIA_HOSTS ?? "lookaside.fbsbx.com")
       .split(",")

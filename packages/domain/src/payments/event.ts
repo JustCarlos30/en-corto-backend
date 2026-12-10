@@ -9,6 +9,8 @@ export type PaymentEvent = {
   chargeId?: string;
   trackingKey?: string;
   senderBankCode?: string;
+  /** IDC del QR CoDi (solo pagos con QR). */
+  codiQrId?: string;
 };
 export type PaymentTransaction = {
   id: string;

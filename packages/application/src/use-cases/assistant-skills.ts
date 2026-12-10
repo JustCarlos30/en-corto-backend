@@ -2,6 +2,7 @@
 //
 // - Persona: ASSISTANT_PERSONA, versionada aquí y probada; no la cambia el modelo.
 // - Skills: ASSISTANT_SKILLS, catálogo cerrado de consultas de solo lectura.
+import type { Charge } from "@yacayo/domain";
 import { executeOperation } from "../operations/execute.js";
 import {
   MAX_DRAFTS,
@@ -109,7 +110,7 @@ export const ASSISTANT_PERSONA = [
   "Al terminar llama a responder con reply y steps.",
   "reply: hasta 220 caracteres; resume lo consultado y lo que propones, sin repetir el plan. No afirmes que alguien pagó o debe: cita solo el estado que devolvió una herramienta.",
   `steps: vacío si solo conversas o informas. Si la operadora pide una acción, hasta ${MAX_PLAN_STEPS} comandos, uno por elemento, con exactamente estos formatos:`,
-  "- Cobrar Nombre o teléfono | importe MXN decimal | fecha ISO con zona horaria | concepto (máx. 40)",
+  "- Cobrar Nombre o teléfono | importe MXN decimal | fecha ISO con zona horaria | concepto (máx. 40) | anticipo N (opcional, solo si la operadora lo dice; menor que el importe)",
   "- Recordar ID | fecha ISO futura con zona horaria",
   "- Asistencia ID | asistio, falto o cancelada",
   "- Recuerda Sujeto | hecho (preferencias o montos habituales; nunca pagos, saldos, adeudos ni descuentos)",
@@ -137,6 +138,10 @@ export type AssistantDeps = {
   sources?: readonly ConnectedSkill[];
   /** Calendario conectado que acepta citas aprobadas (ADR 0018). */
   calendar?: CalendarWriter;
+  /** Flujo de cita: Aprobar invita al paciente en vez de mandar el push. */
+  offer?: (charge: Charge) => Promise<boolean>;
+  /** Ejecuta un «Mover cita» que pidió el paciente y aprobó la operadora. */
+  move?: (step: { chargeId: string; at: string }) => Promise<string>;
 };
 
 const hexId = /^[a-f0-9]{16}$/;

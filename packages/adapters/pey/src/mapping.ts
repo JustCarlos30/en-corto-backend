@@ -45,7 +45,7 @@ export function toTransaction(
 const reportedId = (value: unknown) =>
   typeof value === "string" && idPattern.test(value) ? value : "";
 
-/** Evento codi.pn.payment_received ya autenticado; null si es inválido. */
+/** Evento codi.pn/qr.payment_received ya autenticado; null si es inválido. */
 export function toPaymentEvent(
   deliveryId: string,
   data: Record<string, unknown>,
@@ -79,5 +79,9 @@ export function toPaymentEvent(
       ? { trackingKey: metadata.trackingKey }
       : {}),
     ...(/^\d{5}$/.test(senderBankCode) ? { senderBankCode } : {}),
+    ...(typeof data.codiQrId === "string" &&
+    /^[A-Za-z0-9]{6,40}$/.test(data.codiQrId)
+      ? { codiQrId: data.codiQrId }
+      : {}),
   };
 }

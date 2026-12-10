@@ -1,3 +1,4 @@
+import type { Charge } from "@yacayo/domain";
 import type { ChatTask } from "../ports/operator-chat-store.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
@@ -24,4 +25,9 @@ export type OperationContext = {
   assistant?: (operation: AssistantOperation) => Promise<string>;
   /** Conexiones (ADR 0015 y 0018): Conectar, Desconectar, Conexiones y Evento. */
   connections?: (operation: ConnectionOperation) => Promise<string>;
+  /**
+   * Flujo de cita: al aprobar, el paciente recibe la invitación a apartar y él
+   * elige monto y forma de pago. Sin él, Aprobar manda el push directo.
+   */
+  offer?: (charge: Charge) => Promise<boolean>;
 };

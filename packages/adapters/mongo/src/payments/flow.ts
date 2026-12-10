@@ -1,0 +1,174 @@
+import type { PaymentStore } from "@yacayo/application";
+import { options } from "./documents.js";
+import type { PaymentContext } from "./indexes.js";
+
+// Flujo de cita del paciente: oferta, pasos con CAS, pago, cambio de horario
+// y recordatorio de asistencia. Cada cambio exige el estado esperado.
+const after = {
+  ...options,
+  returnDocument: "after" as const,
+  includeResultMetadata: false as const,
+};
+
+/** Pasos en los que la conversación sigue abierta. */
+export const OPEN_STEPS = { $nin: ["closed"] };
+
+export function flowOperations({
+  scope,
+  charges,
+  key,
+}: PaymentContext): Pick<
+  PaymentStore,
+  | "offer"
+  | "activeFlow"
+  | "advanceFlow"
+  | "startPayment"
+  | "reschedule"
+  | "confirmations"
+  | "claimConfirmation"
+  | "receipts"
+> {
+  return {
+    async offer(id, operatorId, now) {
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          operatorId,
+          status: "draft",
+          draftExpiresAt: { $gt: now.toISOString() },
+        },
+        {
+          $set: {
+            status: "offered",
+            flow: { step: "offer", updatedAt: now.toISOString() },
+          },
+        },
+        after,
+      );
+    },
+    async activeFlow(phone) {
+      if (!/^\d{10}$/.test(phone)) return null;
+      return charges.findOne(
+        { ...scope, "patient.phone": phone, "flow.step": OPEN_STEPS },
+        { sort: { "flow.updatedAt": -1 } },
+      );
+    },
+    async advanceFlow(id, from, change, now) {
+      const { step, slots, confirmed, ...charge } = change;
+      return (
+        (
+          await charges.updateOne(
+            { _id: key(id), ...scope, "flow.step": from },
+            {
+              $set: {
+                "flow.step": step,
+                "flow.updatedAt": now.toISOString(),
+                ...(slots ? { "flow.slots": slots } : {}),
+                ...(confirmed ? { "flow.confirmed": confirmed } : {}),
+                ...charge,
+              },
+            },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async startPayment(id, now) {
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          status: "offered",
+          "flow.step": "waiting",
+          amountMinor: { $gt: 0 },
+        },
+        {
+          $set: {
+            status: "sending",
+            approvedAt: now.toISOString(),
+            expiresAt: new Date(now.getTime() + 600_000).toISOString(),
+          },
+        },
+        after,
+      );
+    },
+    async reschedule(id, at, now) {
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          "flow.step": "moving",
+          attendance: { $ne: "cancelled" },
+        },
+        [
+          {
+            $set: {
+              appointmentAt: at,
+              attendance: "scheduled",
+              // Pagada: espera el recordatorio; sin pagar: vuelve a la oferta.
+              "flow.step": {
+                $cond: [{ $eq: ["$status", "verified"] }, "paid", "offer"],
+              },
+              "flow.updatedAt": now.toISOString(),
+              "flow.reminded": false,
+            },
+          },
+          { $unset: ["flow.slots", "flow.confirmed"] },
+        ],
+        after,
+      );
+    },
+    async receipts() {
+      return charges
+        .find({ ...scope, status: "verified", "flow.step": "waiting" })
+        .limit(10)
+        .toArray();
+    },
+    async confirmations(now) {
+      // appointmentAt guarda la zona que escribió la operadora: se compara
+      // como instante, no como texto.
+      const due = (at: string) => {
+        const ms = Date.parse(at) - now.getTime();
+        return ms > 0 && ms <= 24 * 3_600_000;
+      };
+      return (
+        await charges
+          .find({
+            ...scope,
+            status: "verified",
+            attendance: "scheduled",
+            flow: { $exists: true },
+            "flow.reminded": { $ne: true },
+          })
+          .sort({ "flow.updatedAt": 1 })
+          .limit(200)
+          .toArray()
+      )
+        .filter((c) => due(c.appointmentAt))
+        .slice(0, 10);
+    },
+    async claimConfirmation(id, now) {
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              status: "verified",
+              "flow.reminded": { $ne: true },
+            },
+            {
+              $set: {
+                "flow.reminded": true,
+                "flow.step": "remind",
+                "flow.updatedAt": now.toISOString(),
+              },
+            },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+  };
+}

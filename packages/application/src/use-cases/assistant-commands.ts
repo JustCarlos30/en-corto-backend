@@ -25,6 +25,7 @@ export async function executeAssistantOperation(
       allowed: d.allowed,
       now: d.now,
       simulated: d.simulated,
+      ...(d.offer ? { offer: d.offer } : {}),
     });
   switch (op.kind) {
     case "remember": {
@@ -91,6 +92,10 @@ export async function executeAssistantOperation(
             phone: step.phone,
             consent: step.consent,
           });
+        else if (step.kind === "move")
+          result = d.move
+            ? await d.move(step)
+            : "⚠️ No puedo mover citas en este consultorio.";
         else if (step.kind === "event")
           result = d.calendar
             ? await d.calendar.createEvent(step)

@@ -54,5 +54,10 @@ export async function ensurePaymentIndexes({
     events.createIndex({ businessId: 1, mode: 1, status: 1, dueAt: 1 }),
     events.createIndex({ businessId: 1, mode: 1, transactionId: 1 }),
     patients.createIndex({ businessId: 1, mode: 1, aliasKey: 1 }),
+    // Flujo de cita: cita abierta por teléfono y recordatorios de asistencia.
+    charges.createIndex(
+      { mode: 1, "patient.phone": 1, "flow.updatedAt": -1 },
+      { partialFilterExpression: { "flow.step": { $type: "string" } } },
+    ),
   ]);
 }

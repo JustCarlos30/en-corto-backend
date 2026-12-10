@@ -67,8 +67,16 @@ export function eventOperations({
         ? charges.findOne({
             ...scope,
             _id: key(event.chargeId),
-            status: { $in: ["sending", "unknown"] },
             approvedAt: { $type: "string" },
+            $or: [
+              { status: { $in: ["sending", "unknown"] } },
+              // QR: el transactionId llega con el primer pago.
+              {
+                payMethod: "qr",
+                status: { $in: ["pending", "expired"] },
+                transactionId: { $exists: false },
+              },
+            ],
           })
         : null;
     },

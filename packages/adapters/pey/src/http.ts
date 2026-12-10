@@ -3,6 +3,7 @@ import { MAX_JSON_BYTES, obj, strictUtf8 } from "./shared.js";
 /** Lee la respuesta con tope de tamaño y siempre libera el stream. */
 export async function readJson(
   response: Response,
+  maxBytes = MAX_JSON_BYTES,
 ): Promise<Record<string, unknown>> {
   if (!response.body) throw new Error("Invalid provider response");
   let length = 0;
@@ -13,7 +14,7 @@ export async function readJson(
       const chunk = await reader.read();
       if (chunk.done) break;
       length += chunk.value.length;
-      if (length > MAX_JSON_BYTES) throw new Error("Invalid provider response");
+      if (length > maxBytes) throw new Error("Invalid provider response");
       chunks.push(chunk.value);
     }
     return obj(JSON.parse(strictUtf8(Buffer.concat(chunks))));

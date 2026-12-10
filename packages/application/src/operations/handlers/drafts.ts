@@ -8,7 +8,10 @@ import type { OperationOf } from "../operation.js";
 
 /** Resumen de un borrador para que la operadora confirme destinatario, importe y cita. */
 export function describeDraft(c: Charge): string {
-  return `*${c.patient.alias}* · ${formatPhone(c.patient.phone)} · *$${formatPesos(c.amountMinor)}* · ${formatWhen(c.appointmentAt)} · ${c.concept}`;
+  const deposit = c.depositMinor
+    ? ` (anticipo $${formatPesos(c.depositMinor)})`
+    : "";
+  return `*${c.patient.alias}* · ${formatPhone(c.patient.phone)} · *$${formatPesos(c.amountMinor)}*${deposit} · ${formatWhen(c.appointmentAt)} · ${c.concept}`;
 }
 
 /** 5512345678 → 55 1234 5678 */
@@ -75,6 +78,9 @@ export async function prepareDrafts(d: {
       draftExpiresAt: new Date(d.now().getTime() + 600_000).toISOString(),
       status: "draft",
       attendance: "scheduled",
+      ...(entry.depositMinor
+        ? { depositMinor: entry.depositMinor, totalMinor: entry.amountMinor }
+        : {}),
     };
     await d.store.draft(charge);
     charges.push(charge);

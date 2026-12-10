@@ -88,7 +88,7 @@ export async function sendKapsoText(
   });
 }
 
-async function postKapso(
+export async function postKapso(
   apiKey: string,
   phoneNumberId: string,
   phone: string,

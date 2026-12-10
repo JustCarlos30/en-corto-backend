@@ -13,7 +13,9 @@ export { validDay, validInstant } from "./time.js";
 export type {
   Attendance,
   Charge,
+  FlowStep,
   Patient,
+  PatientFlow,
   PaymentStatus,
 } from "./payments/charge.js";
 export type { PaymentEvent, PaymentTransaction } from "./payments/event.js";

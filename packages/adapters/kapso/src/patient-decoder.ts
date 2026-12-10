@@ -1,0 +1,61 @@
+import { PATIENT_BUTTON_ID, type PatientInput } from "@yacayo/application";
+import { type Headers, type InboundPayload, strictJson } from "./http.js";
+import { createKapsoReceiver } from "./receiver.js";
+import { validKapsoSignature } from "./signature.js";
+
+// Mensajes de pacientes (números mexicanos): texto, botón de un mensaje
+// interactivo o respuesta rápida de plantilla. Solo firmados y recientes.
+// Si el paciente tiene una cita abierta lo decide la API, no este decodificador.
+
+export type PatientDecoded = {
+  /** 10 dígitos, sin lada de país. */
+  phone: string;
+  messageKey: string;
+  input: PatientInput;
+};
+
+export function createPatientDecoder(options: {
+  secret: string;
+  phoneNumberId: string;
+  mode: "preview" | "live";
+}) {
+  return (raw: Buffer, headers: Headers, now: Date): PatientDecoded | null => {
+    if (!validKapsoSignature(raw, headers, options.secret)) return null;
+    try {
+      const payload = strictJson(raw) as InboundPayload;
+      const from = payload.message?.from;
+      const type = payload.message?.type;
+      if (
+        typeof from !== "string" ||
+        !/^52\d{10}$/.test(from) ||
+        !["text", "interactive", "button"].includes(String(type))
+      )
+        return null;
+      const decoded = createKapsoReceiver({
+        ...options,
+        recipient: from,
+        acceptTemplateButtons: true,
+      }).decode(raw, headers);
+      if (decoded.kind !== "reply") return null;
+      const age = now.getTime() - Date.parse(decoded.reply.sentAt);
+      if (!Number.isFinite(age) || age < -60_000 || age > 300_000) return null;
+      const answer = decoded.reply.answer;
+      let input: PatientInput;
+      if (type === "text") {
+        const text = answer.trim();
+        if (!text) return null;
+        input = { kind: "text", text: text.slice(0, 1000) };
+      } else {
+        if (!PATIENT_BUTTON_ID.test(answer)) return null;
+        input = { kind: "button", id: answer };
+      }
+      return {
+        phone: from.slice(2),
+        messageKey: decoded.reply.messageKey,
+        input,
+      };
+    } catch {
+      return null;
+    }
+  };
+}

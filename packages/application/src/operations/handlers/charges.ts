@@ -1,6 +1,6 @@
 // Aprobación, cancelación, reconciliación y estado de cobros existentes.
-import { formatPesos } from "@yacayo/domain";
-import type { PaymentGateway } from "../../ports/payment-gateway.js";
+import { type Charge, formatPesos } from "@yacayo/domain";
+import type { CreationResult } from "../../ports/payment-gateway.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
 
@@ -25,6 +25,10 @@ export async function approveCharges(
       );
       continue;
     }
+    if (d.offer) {
+      lines.push(await offerCharge(id, who, d, d.offer));
+      continue;
+    }
     const charge = await store.approve(id, d.task.operatorId, d.now());
     if (!charge) {
       lines.push(
@@ -37,7 +41,7 @@ export async function approveCharges(
       lines.push("⚠️ Tu sesión venció antes de enviar; no se cobró nada.");
       break;
     }
-    let result: Awaited<ReturnType<PaymentGateway["create"]>>;
+    let result: CreationResult;
     try {
       result = await d.gateway.create(charge);
     } catch {
@@ -54,6 +58,24 @@ export async function approveCharges(
     );
   }
   return `${d.simulated ? "SIMULACIÓN. " : ""}${lines.join("\n")}`;
+}
+
+/** Aprobar con flujo de cita: el paciente elige monto y forma de pago. */
+async function offerCharge(
+  id: string,
+  who: string,
+  d: OperationContext,
+  offer: (charge: Charge) => Promise<boolean>,
+): Promise<string> {
+  const charge = await d.store.offer(id, d.task.operatorId, d.now());
+  if (!charge)
+    return `⚠️ El cobro de ${who} ya no está disponible (ya se procesó o venció la propuesta).`;
+  const amount = charge.depositMinor
+    ? `anticipo *$${formatPesos(charge.depositMinor)}* o total *$${formatPesos(charge.totalMinor ?? charge.amountMinor)}*`
+    : `*$${formatPesos(charge.amountMinor)}*`;
+  return (await offer(charge))
+    ? `📨 Le mandé a ${who} su cita para apartarla (${amount}). Elige cómo pagar por CoDi; te aviso cuando caiga.`
+    : `⚠️ No pude mandarle el mensaje a ${who}. Revisa que la plantilla de cita esté aprobada en Kapso o pídele que te escriba primero.`;
 }
 
 export async function cancelCharges(

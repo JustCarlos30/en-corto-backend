@@ -19,4 +19,6 @@ export {
   createOperatorDecoder,
 } from "./operator-decoder.js";
 export { createPatientOptOutDecoder } from "./patient-opt-out.js";
+export { createPatientDecoder } from "./patient-decoder.js";
+export { createKapsoPatientSender } from "./patient-sender.js";
 export { createMediaDownloader } from "./media.js";

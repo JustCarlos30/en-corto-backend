@@ -82,12 +82,18 @@ export function parseOperation(text: string): Operation | null {
         amount = "",
         appointmentAt = "",
         concept = "Consulta",
+        deposit = "",
       ] = line.split("|").map((v) => v.trim());
+      // Quinto campo opcional: «anticipo 200».
+      const depositMinor = deposit
+        ? (moneyMinor(deposit.replace(/^anticipo\s*/i, "")) ?? -1)
+        : undefined;
       return {
         query,
         amountMinor: moneyMinor(amount) ?? 0,
         appointmentAt,
         concept,
+        ...(depositMinor !== undefined ? { depositMinor } : {}),
       };
     });
     return entries.length <= MAX_DRAFTS &&
@@ -98,7 +104,9 @@ export function parseOperation(text: string): Operation | null {
           entry.amountMinor > 0 &&
           validInstant(entry.appointmentAt) &&
           entry.concept.length > 0 &&
-          entry.concept.length <= 40,
+          entry.concept.length <= 40 &&
+          (entry.depositMinor === undefined ||
+            (entry.depositMinor > 0 && entry.depositMinor < entry.amountMinor)),
       )
       ? { kind: "drafts", entries }
       : { kind: "help" };

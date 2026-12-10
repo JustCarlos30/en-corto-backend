@@ -1,0 +1,583 @@
+// Flujo del paciente por WhatsApp: apartar la cita, elegir monto y forma de
+// pago CoDi, recibir el comprobante, confirmar asistencia o reagendar.
+// El paciente solo elige entre opciones que fijó la operadora (monto total o
+// anticipo, horarios libres); mover una cita siempre lo aprueba ella con «Sí».
+import { type Charge, type FlowStep, formatPesos } from "@yacayo/domain";
+import { formatPhone, formatWhen } from "../operations/handlers/drafts.js";
+import type {
+  PatientInboxMessage,
+  PatientInput,
+  PatientMessage,
+  PatientSender,
+} from "../ports/patient-sender.js";
+import type { PaymentGateway } from "../ports/payment-gateway.js";
+import type { FlowChange, PaymentStore } from "../ports/payment-store.js";
+
+/** IDs de los botones del paciente; la API solo enruta estos. */
+export const PATIENT_BUTTONS = {
+  pagar: "pac_pagar",
+  cambiar: "pac_cambiar",
+  anticipo: "pac_anticipo",
+  total: "pac_total",
+  codiSi: "pac_codi_si",
+  codiAyuda: "pac_codi_ayuda",
+  codiListo: "pac_codi_listo",
+  push: "pac_push",
+  qr: "pac_qr",
+  telSi: "pac_tel_si",
+  telOtro: "pac_tel_otro",
+  vengo: "pac_vengo",
+} as const;
+const B = PATIENT_BUTTONS;
+export const SLOT_BUTTON = /^pac_slot_([0-2])$/;
+export const PATIENT_BUTTON_ID = /^pac_[a-z0-9_]{1,24}$/;
+
+/** Cuántos minutos dura una cita al buscar horarios libres. */
+export const SLOT_MINUTES = 60;
+
+const money = (minor: number) => `$${formatPesos(minor)}`;
+const total = (c: Charge) => c.totalMinor ?? c.amountMinor;
+const firstName = (c: Charge) => c.patient.alias.split(/\s+/)[0] ?? "";
+/** 5512345678 → 55 •••• 5678 */
+export const maskPhone = (phone: string) =>
+  phone.replace(/^(\d{2})\d{4}(\d{4})$/, "$1 •••• $2");
+
+/** Cómo se lee el pago en el primer mensaje. */
+export const amountText = (c: Charge) =>
+  c.depositMinor
+    ? `un anticipo de ${money(c.depositMinor)} o el total de ${money(total(c))}`
+    : money(total(c));
+
+/** Variables de la plantilla «apartar»: nombre, consultorio, fecha y pago. */
+export const offerParams = (c: Charge, clinic: string) => [
+  firstName(c),
+  clinic,
+  formatWhen(c.appointmentAt),
+  amountText(c),
+];
+
+/** Pregunta que corresponde a cada paso; se repite si la respuesta no aplica. */
+export function promptFor(
+  step: FlowStep,
+  c: Charge,
+  clinic: string,
+): PatientMessage {
+  switch (step) {
+    case "offer":
+      return {
+        text: `Hola ${firstName(c)} 👋 Tu cita en ${clinic} es el ${formatWhen(c.appointmentAt)}. Para apartarla, paga ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
+        buttons: [
+          { id: B.pagar, title: "Pagar ahora" },
+          { id: B.cambiar, title: "Necesito cambiar" },
+        ],
+      };
+    case "amount":
+      return {
+        text: "¿Cuánto quieres pagar ahora?",
+        buttons: [
+          { id: B.anticipo, title: `Anticipo ${money(c.depositMinor ?? 0)}` },
+          { id: B.total, title: `Total ${money(total(c))}` },
+        ],
+      };
+    case "codi":
+      return {
+        text: "¿Ya tienes CoDi en tu banco?",
+        buttons: [
+          { id: B.codiSi, title: "Sí, ya lo uso" },
+          { id: B.codiAyuda, title: "Enséñame a activarlo" },
+        ],
+      };
+    case "learn":
+      return {
+        text: "Es una sola vez:\n1. Abre la app de tu banco.\n2. Entra a *CoDi* y registra tu celular.\n3. Cuando llegue el cobro, toca *Pagar*.",
+        buttons: [{ id: B.codiListo, title: "Ya lo activé" }],
+      };
+    case "method":
+      return {
+        text: "¿Cómo quieres pagar?",
+        buttons: [
+          { id: B.push, title: "Notificación al cel" },
+          { id: B.qr, title: "Código QR" },
+        ],
+      };
+    case "phone":
+      return {
+        text: `¿Te lo mando al *${maskPhone(c.patient.phone)}*? Debe ser el celular que registraste en CoDi.`,
+        buttons: [
+          { id: B.telSi, title: "Sí, ese" },
+          { id: B.telOtro, title: "Usar otro" },
+        ],
+      };
+    case "other_phone":
+      return {
+        text: "Escríbeme los 10 dígitos del celular que registraste en CoDi.",
+      };
+    case "waiting":
+      return {
+        text: "Ya te mandé tu cobro. Cuando el banco lo confirme te aviso por aquí.",
+      };
+    case "paid":
+    case "remind":
+    case "closed":
+      return {
+        text: `Tu cita del ${formatWhen(c.appointmentAt)} está apartada ✅. Si necesitas cambiarla, avísame.`,
+        buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
+      };
+    case "reschedule":
+      return c.flow?.slots?.length
+        ? {
+            text: "¿Cuál de estos horarios te acomoda? Si ninguno te queda, escríbeme qué día prefieres.",
+            buttons: c.flow.slots.map((at, i) => ({
+              id: `pac_slot_${i}`,
+              title: formatWhen(at).slice(0, 20),
+            })),
+          }
+        : {
+            text: "¿Qué día y hora te acomodan? Escríbemelo y le aviso al consultorio.",
+          };
+    case "moving":
+      return {
+        text: "Le pedí al consultorio que confirme tu cambio. Te aviso por aquí.",
+      };
+    case "handoff":
+      return { text: "Ya le pasé tu mensaje al consultorio." };
+  }
+}
+
+/** Lo que hay que hacer después de guardar el paso. */
+export type FlowAction =
+  | { kind: "none" }
+  | { kind: "pay" }
+  | { kind: "slots" }
+  | { kind: "move"; at: string }
+  | { kind: "handoff"; text: string }
+  | { kind: "confirmed" };
+
+export type FlowDecision = { change?: FlowChange; action: FlowAction };
+
+const tenDigits = (text: string) => {
+  const digits = text.replace(/\D/g, "").replace(/^(?:52)?(\d{10})$/, "$1");
+  return /^\d{10}$/.test(digits) ? digits : null;
+};
+
+/**
+ * Siguiente paso según el paso actual y la respuesta. Sin cambio = se repite
+ * la pregunta del paso. Pura: no habla con nadie ni guarda nada.
+ */
+export function decide(c: Charge, input: PatientInput): FlowDecision {
+  const step = c.flow?.step ?? "closed";
+  const button = input.kind === "button" ? input.id : null;
+  const text = input.kind === "text" ? input.text.trim().slice(0, 300) : "";
+  const keep: FlowDecision = { action: { kind: "none" } };
+  if (button === B.cambiar && ["offer", "paid", "remind"].includes(step))
+    return {
+      change: {
+        step: "reschedule",
+        ...(step === "remind" ? { confirmed: "reschedule" } : {}),
+      },
+      action: { kind: "slots" },
+    };
+  switch (step) {
+    case "offer":
+      if (button !== B.pagar) return keep;
+      return c.depositMinor
+        ? { change: { step: "amount" }, action: { kind: "none" } }
+        : {
+            change: { step: "codi", amountMinor: total(c) },
+            action: { kind: "none" },
+          };
+    case "amount":
+      if (button === B.anticipo && c.depositMinor)
+        return {
+          change: { step: "codi", amountMinor: c.depositMinor },
+          action: { kind: "none" },
+        };
+      if (button === B.total)
+        return {
+          change: { step: "codi", amountMinor: total(c) },
+          action: { kind: "none" },
+        };
+      return keep;
+    case "codi":
+      if (button === B.codiSi)
+        return { change: { step: "method" }, action: { kind: "none" } };
+      if (button === B.codiAyuda)
+        return { change: { step: "learn" }, action: { kind: "none" } };
+      return keep;
+    case "learn":
+      return button === B.codiListo
+        ? { change: { step: "method" }, action: { kind: "none" } }
+        : keep;
+    case "method":
+      if (button === B.push)
+        return { change: { step: "phone" }, action: { kind: "none" } };
+      if (button === B.qr)
+        return {
+          change: { step: "waiting", payMethod: "qr" },
+          action: { kind: "pay" },
+        };
+      return keep;
+    case "phone":
+      if (button === B.telSi)
+        return {
+          change: {
+            step: "waiting",
+            payMethod: "push",
+            payPhone: c.patient.phone,
+          },
+          action: { kind: "pay" },
+        };
+      if (button === B.telOtro)
+        return { change: { step: "other_phone" }, action: { kind: "none" } };
+      return keep;
+    case "other_phone": {
+      const phone = tenDigits(text);
+      return phone
+        ? {
+            change: { step: "waiting", payMethod: "push", payPhone: phone },
+            action: { kind: "pay" },
+          }
+        : keep;
+    }
+    case "remind":
+      return button === B.vengo
+        ? {
+            change: { step: "closed", confirmed: "yes" },
+            action: { kind: "confirmed" },
+          }
+        : keep;
+    case "reschedule": {
+      const slot = button ? SLOT_BUTTON.exec(button) : null;
+      const at = slot ? c.flow?.slots?.[Number(slot[1])] : undefined;
+      if (at)
+        return { change: { step: "moving" }, action: { kind: "move", at } };
+      return text
+        ? { change: { step: "handoff" }, action: { kind: "handoff", text } }
+        : keep;
+    }
+    case "handoff":
+      return text ? { action: { kind: "handoff", text } } : keep;
+    default:
+      return keep;
+  }
+}
+
+export type PatientFlowDeps = {
+  store: PaymentStore;
+  gateway: PaymentGateway;
+  send: PatientSender;
+  now: () => Date;
+  simulated: boolean;
+  /** Nombre del consultorio que ve el paciente. */
+  clinic: (c: Charge) => Promise<string>;
+  notify: (operatorId: string, id: string, text: string) => Promise<void>;
+  /** Hasta 3 horarios libres del calendario conectado; vacío si no hay. */
+  slots?: (c: Charge) => Promise<string[]>;
+  /** Deja a la operadora un plan «Mover cita» para que lo apruebe con «Sí». */
+  proposeMove?: (c: Charge, at: string) => Promise<boolean>;
+};
+
+/** Manda la invitación a apartar: plantilla aprobada o, sin ella, mensaje libre. */
+export async function offerToPatient(
+  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated">,
+  c: Charge,
+): Promise<boolean> {
+  if (d.simulated) return true;
+  const clinic = await d.clinic(c);
+  try {
+    if (
+      await d.send.sendTemplate(
+        c.patient.phone,
+        "apartar",
+        offerParams(c, clinic),
+        [B.pagar, B.cambiar],
+      )
+    )
+      return true;
+    await d.send.send(c.patient.phone, promptFor("offer", c, clinic));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Atiende un mensaje del paciente. false si no tiene una cita abierta. */
+export async function handlePatientMessage(
+  d: PatientFlowDeps,
+  message: PatientInboxMessage,
+): Promise<boolean> {
+  const charge = await d.store.activeFlow(message.phone);
+  if (!charge?.flow) return false;
+  const clinic = await d.clinic(charge);
+  const reply = async (m: PatientMessage) => {
+    if (!d.simulated) await d.send.send(message.phone, m);
+  };
+  const decision = decide(charge, message.input);
+  const from = charge.flow.step;
+  if (decision.change) {
+    let change = decision.change;
+    if (decision.action.kind === "slots") {
+      const slots = (await d.slots?.(charge).catch(() => [])) ?? [];
+      change = { ...change, slots: slots.slice(0, 3) };
+    }
+    if (!(await d.store.advanceFlow(charge.id, from, change, d.now())))
+      return true; // Otro mensaje ya movió el flujo: no se responde doble.
+    const next: Charge = {
+      ...charge,
+      ...pickCharge(change),
+      flow: { ...charge.flow, ...change, updatedAt: d.now().toISOString() },
+    };
+    await act(d, next, decision.action, clinic, reply);
+    if (decision.action.kind === "none")
+      await reply(promptFor(change.step, next, clinic));
+    return true;
+  }
+  if (decision.action.kind === "handoff") {
+    await act(d, charge, decision.action, clinic, reply);
+    return true;
+  }
+  await reply(promptFor(from, charge, clinic));
+  return true;
+}
+
+const pickCharge = (change: FlowChange) => ({
+  ...(change.amountMinor !== undefined
+    ? { amountMinor: change.amountMinor }
+    : {}),
+  ...(change.payMethod ? { payMethod: change.payMethod } : {}),
+  ...(change.payPhone ? { payPhone: change.payPhone } : {}),
+});
+
+async function act(
+  d: PatientFlowDeps,
+  c: Charge,
+  action: FlowAction,
+  clinic: string,
+  reply: (m: PatientMessage) => Promise<void>,
+): Promise<void> {
+  const who = `*${c.patient.alias}*`;
+  const when = formatWhen(c.appointmentAt);
+  switch (action.kind) {
+    case "pay":
+      return pay(d, c, reply);
+    case "slots":
+      return reply(promptFor("reschedule", c, clinic));
+    case "move": {
+      const proposed = (await d.proposeMove?.(c, action.at)) ?? false;
+      if (proposed)
+        return reply({
+          text: `Le pedí al consultorio que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
+        });
+      await d.notify(
+        c.operatorId,
+        c.id,
+        `📅 ${who} quiere cambiar su cita del ${when} al ${formatWhen(action.at)}. Escríbele para confirmarlo.`,
+      );
+      return reply(promptFor("handoff", c, clinic));
+    }
+    case "handoff":
+      await d.notify(
+        c.operatorId,
+        c.id,
+        `💬 ${who} (cita del ${when}) escribió: «${action.text}». Respóndele directo a su WhatsApp.`,
+      );
+      return reply(promptFor("handoff", c, clinic));
+    case "confirmed":
+      await d.notify(
+        c.operatorId,
+        c.id,
+        `✅ ${who} confirmó que viene a su cita del ${when}.`,
+      );
+      return reply({ text: `¡Perfecto, ${firstName(c)}! Te esperamos. 🙌` });
+    case "none":
+      return;
+  }
+}
+
+/** Crea el cobro que eligió el paciente (push o QR) y le explica qué sigue. */
+async function pay(
+  d: PatientFlowDeps,
+  c: Charge,
+  reply: (m: PatientMessage) => Promise<void>,
+): Promise<void> {
+  const who = `*${c.patient.alias}*`;
+  const amount = money(c.amountMinor);
+  const charge = await d.store.startPayment(c.id, d.now());
+  if (!charge) return;
+  if (charge.payMethod === "qr" && d.gateway.createQr) {
+    let result: Awaited<ReturnType<NonNullable<PaymentGateway["createQr"]>>> = {
+      status: "unknown",
+    };
+    try {
+      result = await d.gateway.createQr(charge);
+    } catch {}
+    await d.store.creationResult(
+      charge.id,
+      result.status === "accepted"
+        ? { status: "accepted", qrId: result.qrId }
+        : result,
+      d.now(),
+    );
+    if (result.status === "accepted") {
+      if (result.image && !d.simulated)
+        await d.send.sendImage(
+          charge.patient.phone,
+          result.image,
+          `Tu código QR CoDi de *${amount}*. Ábrelo desde tu app del banco → CoDi → leer QR (puedes elegirlo de tu galería). Vence en 10 min.`,
+        );
+      else
+        await reply({
+          text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo al consultorio o elige notificación.`,
+        });
+      await d.notify(
+        charge.operatorId,
+        charge.id,
+        `📲 ${who} eligió pagar ${amount} con QR; ya se lo mandé. Te aviso cuando caiga.`,
+      );
+      return;
+    }
+    await reply({
+      text: "No pude generar tu QR. El consultorio te contactará para cobrarte.",
+    });
+    await d.notify(
+      charge.operatorId,
+      charge.id,
+      `⚠️ No pude generar el QR de ${amount} para ${who}. No se cobró nada.`,
+    );
+    return;
+  }
+  let result: Awaited<ReturnType<PaymentGateway["create"]>> = {
+    status: "unknown",
+  };
+  try {
+    result = await d.gateway.create({
+      ...charge,
+      patient: {
+        ...charge.patient,
+        phone: charge.payPhone ?? charge.patient.phone,
+      },
+    });
+  } catch {}
+  await d.store.creationResult(charge.id, result, d.now());
+  const to = formatPhone(charge.payPhone ?? charge.patient.phone);
+  if (result.status === "accepted") {
+    await reply({
+      text: `Te mandé tu cobro CoDi de *${amount}*. Ábrelo en tu banco y toca *Pagar*. Vence en 10 min.`,
+    });
+    await d.notify(
+      charge.operatorId,
+      charge.id,
+      `📲 ${who} eligió pagar ${amount} con notificación al ${to}; ya se la mandé. Te aviso cuando caiga.`,
+    );
+    return;
+  }
+  await reply({
+    text: "No pude mandarte el cobro. El consultorio te contactará.",
+  });
+  await d.notify(
+    charge.operatorId,
+    charge.id,
+    result.status === "rejected"
+      ? `⚠️ pey rechazó el cobro de ${amount} a ${who}${result.reason ? ` (${result.reason})` : ""}. No se cobró nada.`
+      : `⚠️ No sé si el cobro de ${amount} a ${who} llegó a pey. No lo repitas; revísalo con Estado.`,
+  );
+}
+
+/** Comprobante al paciente cuando el banco confirma el pago. */
+export async function sendReceipt(
+  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated" | "store" | "now">,
+  c: Charge,
+): Promise<void> {
+  if (!c.flow) return;
+  const step = c.flow.step;
+  if (!(await d.store.advanceFlow(c.id, step, { step: "paid" }, d.now())))
+    return;
+  if (d.simulated) return;
+  const clinic = await d.clinic(c);
+  await d.send
+    .send(c.patient.phone, {
+      text: `✅ Pago recibido. Tu cita del *${formatWhen(c.appointmentAt)}* quedó apartada.\nComprobante: ${c.concept} · ${clinic}\nPagado: ${money(c.amountMinor)} con CoDi, confirmado por el banco.\n¡Muchas gracias, ${firstName(c)}!`,
+    })
+    .catch(() => undefined);
+}
+
+/** Recordatorio del día anterior con «Ahí estaré» / «Necesito cambiar». */
+export async function sendConfirmation(
+  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated" | "store" | "now">,
+  c: Charge,
+): Promise<boolean> {
+  if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
+  if (d.simulated) return true;
+  const clinic = await d.clinic(c);
+  try {
+    return await d.send.sendTemplate(
+      c.patient.phone,
+      "recordatorio",
+      [firstName(c), clinic, formatWhen(c.appointmentAt)],
+      [B.vengo, B.cambiar],
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Ejecuta el «Mover cita» que aprobó la operadora y avisa al paciente. */
+export async function moveAppointment(
+  d: Pick<PatientFlowDeps, "send" | "store" | "now" | "simulated">,
+  step: { chargeId: string; at: string },
+  calendar?: (c: Charge) => Promise<string>,
+): Promise<string> {
+  const charge = await d.store.reschedule(step.chargeId, step.at, d.now());
+  if (!charge) return "⚠️ Esa cita ya no se puede mover.";
+  const when = formatWhen(step.at);
+  if (!d.simulated)
+    await d.send
+      .send(charge.patient.phone, {
+        text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
+      })
+      .catch(() => undefined);
+  const agenda = calendar ? `\n${await calendar(charge)}` : "";
+  return `📅 Moví la cita de *${charge.patient.alias}* al ${when} y le avisé.${agenda}`;
+}
+
+/** Hasta `count` horarios libres en horario de consultorio a partir de mañana. */
+export function freeSlots(
+  busy: { start: string; end: string }[],
+  from: Date,
+  options: { count?: number; minutes?: number; days?: number } = {},
+): string[] {
+  const count = options.count ?? 3;
+  const minutes = options.minutes ?? SLOT_MINUTES;
+  const days = options.days ?? 5;
+  const taken = busy
+    .map((b) => [Date.parse(b.start), Date.parse(b.end)] as const)
+    .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e));
+  const result: string[] = [];
+  // Hora del centro de México (UTC-6, sin horario de verano desde 2022).
+  const offset = -6 * 3_600_000;
+  const local = new Date(from.getTime() + offset);
+  for (let day = 1; day <= days && result.length < count; day++) {
+    const base = Date.UTC(
+      local.getUTCFullYear(),
+      local.getUTCMonth(),
+      local.getUTCDate() + day,
+    );
+    const weekday = new Date(base).getUTCDay();
+    if (weekday === 0) continue; // domingo
+    for (
+      let hour = 9;
+      hour + minutes / 60 <= 19 && result.length < count;
+      hour++
+    ) {
+      const start = base + hour * 3_600_000 - offset;
+      const end = start + minutes * 60_000;
+      if (taken.some(([s, e]) => s < end && e > start)) continue;
+      result.push(
+        `${new Date(start + offset).toISOString().slice(0, 16)}-06:00`,
+      );
+      // Uno por día para dar opciones distintas.
+      break;
+    }
+  }
+  return result;
+}

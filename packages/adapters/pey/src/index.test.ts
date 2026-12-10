@@ -223,3 +223,70 @@ describe("PEY transport", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("PEY CoDi QR", () => {
+  const charge: Charge = {
+    id: "abcdef0123456789",
+    operatorId: "op",
+    patient: {
+      alias: "Test",
+      phone: "5512345678",
+      consent: true,
+      reminders: true,
+    },
+    amountMinor: 55000,
+    concept: "Consulta con un concepto que pasa de cuarenta letras",
+    appointmentAt: now.toISOString(),
+    createdAt: now.toISOString(),
+    draftExpiresAt: now.toISOString(),
+    status: "sending",
+    attendance: "scheduled",
+    approvedAt: now.toISOString(),
+    payMethod: "qr",
+  };
+  it("creates a 10-minute QR with our chargeId and returns the image", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { id: "35a13c183a", qrString: "x", qrImage: "iVBORw0KGgo=" },
+          { status: 201 },
+        ),
+      );
+    const gateway = createPeyGateway({ apiKey: "test-key", transport });
+    expect(await gateway.createQr?.(charge)).toEqual({
+      status: "accepted",
+      qrId: "35a13c183a",
+      image: "iVBORw0KGgo=",
+    });
+    const call = transport.mock.calls[0];
+    expect(call?.[0]).toBe("https://api.pey.mx/codi/qr");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      amount: 550,
+      expiration: 600,
+      generateImage: true,
+      metadata: { chargeId: "abcdef0123456789" },
+    });
+    expect(JSON.parse(String(call?.[1]?.body)).concept).toHaveLength(40);
+    expect(await gateway.createQr?.({ ...charge, status: "offered" })).toEqual({
+      status: "rejected",
+    });
+  });
+  it("accepts the signed QR payment event with its QR id", () => {
+    const qr = delivery({
+      ...payload,
+      type: "codi.qr.payment_received",
+      codiQrId: "35a13c183a",
+    });
+    expect(receiver(qr.raw, qr.headers, now)).toMatchObject({
+      kind: "event",
+      event: {
+        transactionId,
+        codiQrId: "35a13c183a",
+        chargeId: "abcdef0123456789",
+      },
+    });
+    const other = delivery({ ...payload, type: "payment_link.updated" });
+    expect(receiver(other.raw, other.headers, now).kind).toBe("ignored");
+  });
+});

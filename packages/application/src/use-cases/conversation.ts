@@ -13,7 +13,7 @@ export const planQuestion = (steps: number) =>
 export const TYPE_ANSWER = " Responde *Sí* o *No*";
 
 const planQuestionAtEnd =
-  /\n👉 ¿Lo hago\? Responde \*Sí\* o \*No\* · vence en 10 min(\nPara elegir solo algunos: «Aprobar 1,3»)?$/;
+  /\n👉 ¿Lo hago\? Responde \*Sí\* o \*No\* · vence en (?:10 min|2 h)(\nPara elegir solo algunos: «Aprobar 1,3»)?$/;
 
 const KEYCAPS = ["0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
 /** 1 → 1️⃣ … 10 → 🔟; después, «11.». */

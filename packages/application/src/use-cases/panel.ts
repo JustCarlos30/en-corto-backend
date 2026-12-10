@@ -84,6 +84,7 @@ export async function savePanelPatients(
 
 const STATUS: Record<Charge["status"], string> = {
   draft: "Borrador",
+  offered: "Esperando al paciente",
   sending: "Enviando",
   pending: "Esperando pago",
   verified: "Pagado",
