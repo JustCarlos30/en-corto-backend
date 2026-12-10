@@ -9,7 +9,12 @@ import {
 import { createProposalInterpreter } from "@yacayo/adapter-llm";
 import { connectTemplateStore } from "@yacayo/adapter-mongo";
 import { createPeyGateway, createPreviewPeyGateway } from "@yacayo/adapter-pey";
-import type { PaymentStore } from "@yacayo/application";
+import type { ChatTask } from "@yacayo/application";
+import {
+  type PaymentStore,
+  answerProspect,
+  createOperatorRegistry,
+} from "@yacayo/application";
 import { readWorkerConfig } from "@yacayo/config";
 import {
   createOperatorReply,
@@ -88,6 +93,10 @@ async function main() {
         ? createKapsoTemplateSender(cfg.kapso)
         : null;
     const authStore = business && (await mongo.openBusinessAuthStore());
+    // Prospectos y cuentas propias (ADR 0017).
+    const accounts = business?.signup
+      ? await mongo.openAccountStore()
+      : undefined;
     const chat = business && (await mongo.openOperatorChatStore());
     const directory =
       business &&
@@ -96,16 +105,28 @@ async function main() {
         business.phoneNumberId,
         business.phones,
       );
-    const reply = business && createOperatorReply(business);
+    const registry = directory && createOperatorRegistry(directory, accounts);
+    await registry?.refresh();
+    registry?.start(controller.signal);
+    const hasOperator = (id: string) => registry?.has(id) ?? false;
+    const reply =
+      business &&
+      createOperatorReply({
+        ...business,
+        phoneOf: async (id) =>
+          registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
+      });
+    const platformAssistant =
+      cfg.payments && business ? await mongo.openAssistantStore() : undefined;
     const payments =
       cfg.payments && reply && directory
         ? paymentFlows(
             cfg,
             await mongo.openPaymentStore(),
             reply,
-            (id) => directory.has(id),
+            hasOperator,
             {
-              assistant: await mongo.openAssistantStore(),
+              ...(platformAssistant ? { assistant: platformAssistant } : {}),
               ...(business && cfg.connections
                 ? {
                     connections: createConnectionFlows(
@@ -118,6 +139,63 @@ async function main() {
                 : {}),
             },
           )
+        : undefined;
+    // Cada cuenta activa opera su propio consultorio (ADR 0017).
+    type Flows = NonNullable<typeof payments>;
+    const tenants = new Map<string, Promise<Flows>>();
+    const tenantFlows = (businessId: string) => {
+      let flows = tenants.get(businessId);
+      if (!flows && reply) {
+        const stores = mongo.forBusiness(businessId);
+        flows = (async () =>
+          paymentFlows(
+            cfg,
+            await stores.openPaymentStore(),
+            reply,
+            hasOperator,
+            {
+              assistant: await stores.openAssistantStore(),
+            },
+          ))();
+        flows.catch(() => tenants.delete(businessId));
+        tenants.set(businessId, flows);
+      }
+      if (!flows) throw new Error("Payments configuration required");
+      return flows;
+    };
+    const operation =
+      payments &&
+      (async (task: ChatTask, allowed: () => Promise<boolean>) => {
+        const businessId = registry?.get(task.operatorId)?.businessId;
+        return businessId
+          ? (await tenantFlows(businessId)).operation(task, allowed)
+          : payments.operation(task, allowed);
+      });
+    const maintain =
+      payments &&
+      (async () => {
+        await payments.maintain();
+        const ids = new Set(
+          (registry?.businesses() ?? []).flatMap(([, e]) =>
+            e.businessId ? [e.businessId] : [],
+          ),
+        );
+        for (const id of ids) await (await tenantFlows(id)).maintain();
+      });
+    const prospectPlanner = cfg.payments?.llm
+      ? createProposalInterpreter(cfg.payments.llm).plan
+      : undefined;
+    const prospect =
+      accounts && platformAssistant && business
+        ? (task: ChatTask) =>
+            answerProspect({
+              task,
+              accounts,
+              assistant: platformAssistant,
+              ...(prospectPlanner ? { planner: prospectPlanner } : {}),
+              origin: business.origin,
+              now: new Date(),
+            })
         : undefined;
     const patientScope =
       business && cfg.testRecipient
@@ -133,12 +211,13 @@ async function main() {
         ? {
             processChat: createOperatorChatTask({
               chat,
-              ...(payments ? { operation: payments.operation } : {}),
+              ...(operation ? { operation } : {}),
+              ...(prospect ? { prospect } : {}),
               mode: cfg.mode,
               templates: mongo.store,
               claimTemplate: mongo.claimChatTemplateById,
               sender,
-              hasOperator: (id: string) => directory.has(id),
+              hasOperator,
               usage: mongo.usage,
               ...(patientScope && replies
                 ? { patientReplies: { store: replies, scope: patientScope } }
@@ -162,7 +241,7 @@ async function main() {
       ...(business && authStore
         ? { processLogin: () => processNextBusinessLogin(authStore, business) }
         : {}),
-      ...(payments ? { processPayments: payments.maintain } : {}),
+      ...(maintain ? { processPayments: maintain } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,
       onError: () => console.error("Worker processing failed"),

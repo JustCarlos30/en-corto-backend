@@ -44,6 +44,8 @@ export function createOperatorDecoder(options: {
   phones: readonly string[];
   secret: string;
   mode: "preview" | "live";
+  /** Acepta también números desconocidos (prospectos, ADR 0017). */
+  open?: boolean;
 }): (raw: Buffer, headers: Headers, now: Date) => OperatorMessage | null {
   // Build once and snapshot the entire allowlist, never identities from the payload.
   const receivers = [
@@ -63,9 +65,44 @@ export function createOperatorDecoder(options: {
   ) {
     throw new Error("Invalid business access configuration");
   }
+  const fixed = new Set(receivers.map((r) => r.operatorId));
+  // Un receptor para el remitente del payload; la firma la valida el receptor.
+  const sender = (raw: Buffer) => {
+    if (!options.open) return [];
+    try {
+      const payload = strictJson(raw) as InboundPayload;
+      const from = String(payload.message?.from ?? "").replace(/^\+/, "");
+      if (!/^[1-9]\d{6,14}$/.test(from)) return [];
+      const [entry] = operatorDirectory(
+        options.businessId,
+        options.phoneNumberId,
+        [from],
+      );
+      if (!entry || fixed.has(entry[0])) return [];
+      return [
+        {
+          operatorId: entry[0],
+          phone: from,
+          receiver: createKapsoReceiver({
+            ...options,
+            recipient: from,
+            acceptMedia: true,
+          }),
+        },
+      ];
+    } catch {
+      return [];
+    }
+  };
   return (raw, headers, now) => {
     if (!Number.isFinite(now.getTime())) return null;
-    for (const { operatorId, receiver } of receivers) {
+    const candidates: {
+      operatorId: string;
+      phone?: string;
+      receiver: (typeof receivers)[number]["receiver"];
+    }[] = [...receivers, ...sender(raw)];
+    for (const { operatorId, phone, receiver } of candidates) {
+      const who = phone ? { phone } : {};
       const result = receiver.decode(raw, headers);
       if (result.kind !== "reply") continue;
       // Inspect the authenticated payload, not the receiver's button/text abstraction.
@@ -82,6 +119,7 @@ export function createOperatorDecoder(options: {
           mediaType === "audio" ? kapsoTranscript(payload.message) : undefined;
         return {
           operatorId,
+          ...who,
           messageKey: result.reply.messageKey,
           ...waId(payload),
           sentAt: result.reply.sentAt,
@@ -129,6 +167,7 @@ export function createOperatorDecoder(options: {
       if (!command && !operation) return null;
       return {
         operatorId,
+        ...who,
         messageKey: result.reply.messageKey,
         ...waId(payload),
         sentAt: result.reply.sentAt,

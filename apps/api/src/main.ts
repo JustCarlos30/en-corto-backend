@@ -7,6 +7,7 @@ import {
 } from "@yacayo/adapter-kapso";
 import { connectTemplateStore } from "@yacayo/adapter-mongo";
 import { createPeyReceiver } from "@yacayo/adapter-pey";
+import { createOperatorRegistry } from "@yacayo/application";
 import { readApiConfig } from "@yacayo/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections } from "./connections.js";
@@ -33,6 +34,14 @@ async function main() {
     const authStore = business
       ? await mongo.openBusinessAuthStore()
       : undefined;
+    // Operadoras fijas + cuentas activas (ADR 0017).
+    const accountStore = business?.signup
+      ? await mongo.openAccountStore()
+      : undefined;
+    const registry =
+      operators && createOperatorRegistry(operators, accountStore);
+    await registry?.refresh();
+    registry?.start(new AbortController().signal);
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
@@ -59,9 +68,17 @@ async function main() {
                   return { status: decoded.status, result: "rejected" };
                 if (decoded.kind === "ignored")
                   return { status: 200, result: "ignored" };
+                // Cobro de una cuenta propia: el aviso va a la cola de su consultorio.
+                const owner = business?.signup
+                  ? await mongo.chargeOwner(decoded.event)
+                  : undefined;
+                const store =
+                  owner && owner !== business?.businessId
+                    ? await mongo.forBusiness(owner).openPaymentStore()
+                    : payments;
                 return {
                   status: 200,
-                  result: await payments.receive(decoded.event, now),
+                  result: await store.receive(decoded.event, now),
                 };
               },
             },
@@ -72,8 +89,15 @@ async function main() {
             business: {
               businessId: business.businessId,
               origin: business.origin,
-              hasOperator: (id: string) => operators.has(id),
-              decodeOperator: createOperatorDecoder(business),
+              hasOperator: (id: string) => registry?.has(id) ?? false,
+              hasWebOperator: (id: string) => operators.has(id),
+              decodeOperator: createOperatorDecoder({
+                ...business,
+                open: business.signup,
+              }),
+              ...(accountStore && registry
+                ? { accounts: { store: accountStore, registry } }
+                : {}),
               chat: await mongo.openOperatorChatStore(),
               ...(business.chatPhone ? { chatPhone: business.chatPhone } : {}),
               validDelivery: (raw, headers) =>
