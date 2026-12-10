@@ -314,7 +314,7 @@ describe("fuentes conectadas en el asistente", () => {
     const out = await planFromMessage({
       task: { id: "t", operatorId: "op" } as ChatTask,
       store: {} as PaymentStore,
-      assistant: {} as AssistantStore,
+      assistant: { pendingPlan: async () => [] } as unknown as AssistantStore,
       gateway: {} as PaymentGateway,
       allowed: async () => true,
       now: () => now,

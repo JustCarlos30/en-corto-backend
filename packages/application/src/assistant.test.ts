@@ -35,6 +35,11 @@ function memoryAssistant() {
     savePlan: vi.fn<AssistantStore["savePlan"]>(async (p) => {
       plan = { ...p, pending: p.steps.map((s) => s.n) };
     }),
+    pendingPlan: vi.fn<AssistantStore["pendingPlan"]>(async (operatorId) =>
+      plan && plan.operatorId === operatorId
+        ? plan.steps.filter((s) => plan?.pending.includes(s.n))
+        : [],
+    ),
     claimPlanSteps: vi.fn<AssistantStore["claimPlanSteps"]>(
       async (operatorId, selection) => {
         if (!plan || plan.operatorId !== operatorId) return [];
@@ -70,6 +75,7 @@ function payments() {
     get: vi.fn(async (id: string) => drafts.find((c) => c.id === id) ?? null),
     list: vi.fn(async () => []),
     approve: vi.fn(async () => null),
+    savePatient: vi.fn(async () => {}),
   } as unknown as PaymentStore;
   return { store, drafts };
 }
@@ -127,8 +133,11 @@ describe("memoria sin envenenamiento", () => {
       text: "texto de una captura",
       origin: "media",
     });
-    expect(out).toContain("Descarté 4");
-    expect(a.store.savePlan).not.toHaveBeenCalled();
+    expect(out).toContain("Descarté 3");
+    // El alta sí se propone, pero sin consentimiento y sin guardarse aún.
+    expect(out).toContain("Agregar paciente *Eva*");
+    expect(out).toContain("consentimiento: no");
+    expect(p.store.savePatient).not.toHaveBeenCalled();
     expect(a.store.remember).not.toHaveBeenCalled();
     expect(p.store.draft).not.toHaveBeenCalled();
   });
@@ -194,7 +203,8 @@ describe("plan multiacción", () => {
     expect(seen[1]).toBe("Herramienta no disponible.");
     expect(p.drafts).toHaveLength(2);
     expect(p.drafts.every((c) => c.status === "draft")).toBe(true);
-    expect(out).toContain("Sí · No");
+    expect(out).toContain("Responde *Sí* o *No*");
+    expect(out).toContain("*Ana* · 55 1234 5678 · *$500.00*");
     expect(gateway.create).not.toHaveBeenCalled();
     const steps = a.plan()?.steps as PlanStep[];
     expect(steps.map((s) => [s.n, s.kind])).toEqual([
@@ -275,6 +285,77 @@ describe("plan multiacción", () => {
     );
     expect(converse).toHaveBeenCalledTimes(2);
     expect(p.store.approve).not.toHaveBeenCalled();
+  });
+
+  it("propone altas de pacientes y solo las guarda al aprobar", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "Te propongo dos altas.",
+        steps: [
+          "Paciente Luis Peña | 3481332885 | si",
+          "Paciente Luis Peña | 3481332885 | si",
+          "Paciente Mara | 12345 | si",
+        ],
+      }),
+      text: "agrega a Luis Peña 348 133 2885, ya aceptó cobros",
+      origin: "text",
+    });
+    expect(out).toContain("Agregar paciente *Luis Peña* · 34 8133 2885");
+    expect(out).toContain("Descarté 2");
+    expect(p.store.savePatient).not.toHaveBeenCalled();
+    await executeAssistantOperation({
+      ...deps(p.store, a.store),
+      operation: { kind: "approvePlan", items: "all" },
+    });
+    expect(p.store.savePatient).toHaveBeenCalledWith(
+      expect.objectContaining({ alias: "Luis Peña", consent: true }),
+      "op",
+      expect.any(Date),
+    );
+  });
+
+  it("de una foto o audio nunca registra consentimiento", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "",
+        steps: ["Paciente Ana Ruiz | 5512340000 | si"],
+      }),
+      text: "foto de la libreta",
+      origin: "media",
+    });
+    expect(out).toContain("consentimiento: no");
+  });
+
+  it("le pasa al modelo el plan pendiente para poder corregirlo", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const first = async () => ({
+      reply: "",
+      steps: ["Paciente Luis Pena | 3481332885 | no"],
+    });
+    await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: first,
+      text: "agrega a Luis",
+      origin: "text",
+    });
+    let seen: readonly string[] | undefined;
+    await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async (req) => {
+        seen = req.pending;
+        return { reply: "", steps: ["Paciente Luis Peña | 3481332885 | no"] };
+      },
+      text: "es Peña con ñ",
+      origin: "text",
+    });
+    expect(seen?.[0]).toContain("Luis Pena");
   });
 
   it("sin sesión vigente no consulta ni guarda", async () => {

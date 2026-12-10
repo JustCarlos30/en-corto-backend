@@ -9,7 +9,10 @@ import type { Route } from "../types.js";
 const ASSETS = ["/acceso", "/acceso.js", "/acceso.css"];
 
 // GET /acceso(.js|.css): página estática con CSP estricta y sin referrer.
-export function accessPageRoute(business: BusinessApiAccess): Route {
+export function accessPageRoute(
+  business: BusinessApiAccess,
+  panel = false,
+): Route {
   return async (req, res, path) => {
     if (req.method !== "GET" || !ASSETS.includes(path)) return false;
     const html = path === "/acceso";
@@ -27,7 +30,7 @@ export function accessPageRoute(business: BusinessApiAccess): Route {
     });
     res.end(
       html
-        ? accessPage(business.chatPhone)
+        ? accessPage(business.chatPhone, panel)
         : path.endsWith(".js")
           ? accessScript
           : accessStyle,

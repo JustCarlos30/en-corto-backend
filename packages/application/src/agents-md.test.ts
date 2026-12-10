@@ -19,7 +19,13 @@ it("documents every catalog tool and nothing that does not exist", () => {
 it("persona routes every catalog tool and documents the same plan steps", () => {
   for (const { name } of ASSISTANT_SKILLS)
     expect(ASSISTANT_PERSONA).toMatch(new RegExp(`→ ${name}\\b`));
-  for (const step of ["Cobrar", "Recordar", "Asistencia", "Recuerda"])
+  for (const step of [
+    "Cobrar",
+    "Recordar",
+    "Asistencia",
+    "Recuerda",
+    "Paciente",
+  ])
     expect(spec).toContain(`\`${step} `);
   expect(spec).toContain("claude-haiku-5-5");
 });

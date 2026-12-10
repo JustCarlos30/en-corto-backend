@@ -118,3 +118,12 @@ export {
   requestConnection,
   startConnection,
 } from "./use-cases/connections.js";
+export {
+  PANEL_IMPORT_LIMIT,
+  type PanelStore,
+  listPanelPatients,
+  normalizePhone,
+  panelAgenda,
+  panelPatient,
+  savePanelPatients,
+} from "./use-cases/panel.js";

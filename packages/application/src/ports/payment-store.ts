@@ -4,6 +4,8 @@ import type { PaymentGateway } from "./payment-gateway.js";
 export interface PaymentStore {
   savePatient(patient: Patient, operatorId: string, now: Date): Promise<void>;
   patients(query: string): Promise<Patient[]>;
+  /** Todos los pacientes del negocio por nombre, hasta `limit`. */
+  allPatients(limit: number): Promise<Patient[]>;
   optOut(phone: string, now: Date): Promise<void>;
   draft(charge: Charge): Promise<void>;
   get(id: string): Promise<Charge | null>;
