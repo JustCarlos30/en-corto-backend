@@ -1,4 +1,5 @@
 import type {
+  AccountStore,
   AssistantStore,
   BusinessAuthStore,
   BusinessUsage,
@@ -10,6 +11,7 @@ import type {
   TestMode,
   TestReplyStore,
 } from "@yacayo/application";
+import { openAccountStore } from "./accounts/store.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
@@ -33,6 +35,18 @@ export async function connectTemplateStore(
   openPaymentStore: () => Promise<PaymentStore>;
   openAssistantStore: () => Promise<AssistantStore>;
   openConnectionStore: () => Promise<ConnectionStore>;
+  /** Cuentas por número del bot (ADR 0017). */
+  openAccountStore: () => Promise<AccountStore>;
+  /**
+   * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
+   * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
+   */
+  chargeOwner: (event: {
+    transactionId: string;
+    chargeId?: string;
+  }) => Promise<string | undefined>;
+  /** Datos de un consultorio dado de alta; memoizado por id. */
+  forBusiness: (businessId: string) => ReturnType<typeof scopedStores>;
 }> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant
@@ -52,8 +66,48 @@ export async function connectTemplateStore(
     await client.connect();
     const db = client.db();
     const collection = await templateJobs(db, configuredTenant);
+    const tenants = new Map<string, ReturnType<typeof scopedStores>>();
+    let accounts: Promise<AccountStore> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
+      openAccountStore: () => {
+        if (!configuredTenant) throw new Error("Business required");
+        accounts ??= openAccountStore(db, configuredTenant.mode).catch(
+          (error: unknown) => {
+            accounts = undefined;
+            throw error;
+          },
+        );
+        return accounts;
+      },
+      chargeOwner: async (event) => {
+        if (!configuredTenant) return undefined;
+        const charges = db.collection<{ businessId: string }>(
+          "payment_charges",
+        );
+        const or: Record<string, string>[] = [
+          { transactionId: event.transactionId },
+        ];
+        if (event.chargeId) or.push({ id: event.chargeId });
+        const doc = await charges.findOne(
+          { mode: configuredTenant.mode, $or: or },
+          { projection: { _id: 0, businessId: 1 }, timeoutMS: 2000 },
+        );
+        return doc?.businessId;
+      },
+      forBusiness: (businessId) => {
+        if (!configuredTenant || !/^c[0-9a-f]{20}$/.test(businessId))
+          throw new Error("Invalid business scope");
+        let stores = tenants.get(businessId);
+        if (!stores) {
+          stores = scopedStores(db, {
+            businessId,
+            mode: configuredTenant.mode,
+          });
+          tenants.set(businessId, stores);
+        }
+        return stores;
+      },
       store: templateStore(collection, configuredTenant),
       claimChatTemplateById: claimChatTemplateById(
         collection,

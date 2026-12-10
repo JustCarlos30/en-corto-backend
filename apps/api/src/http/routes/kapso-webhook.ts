@@ -1,4 +1,6 @@
-import { recordTestReply } from "@yacayo/application";
+import { randomBytes } from "node:crypto";
+import { BUSINESS_SESSION_MS, recordTestReply } from "@yacayo/application";
+import { hashToken } from "../../business-access.js";
 import { WEBHOOK_BODY_LIMIT, readRawBody } from "../body.js";
 import { HttpError, reply } from "../respond.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
@@ -16,12 +18,65 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       return true;
     }
     const message = deps.business?.decodeOperator(raw, req.headers, receivedAt);
+    // Número desconocido: prospecto (ADR 0017), con tope diario por número.
+    if (
+      message?.phone &&
+      deps.business?.accounts &&
+      !deps.business.hasOperator(message.operatorId)
+    ) {
+      const gate = await deps.business.accounts.store.touch(
+        message.operatorId,
+        message.phone,
+        receivedAt,
+      );
+      if (gate === "limit") {
+        reply(res, 200, { status: "limited" });
+        return true;
+      }
+      const { phone: _, ...task } = message;
+      const status = await deps.business.chat.enqueue(
+        {
+          ...task,
+          command: message.command === "entrar" ? "operacion" : message.command,
+          ...(message.command === "entrar"
+            ? { operation: { kind: "proposal" as const, text: "Entrar" } }
+            : {}),
+        },
+        receivedAt,
+      );
+      reply(res, 200, { status });
+      return true;
+    }
     if (
       message &&
       deps.business &&
       deps.business.hasOperator(message.operatorId)
     ) {
       const { command } = message;
+      const business = deps.business;
+      // Cuenta nueva: su chat no usa el enlace web; el «Entrar» firmado por su
+      // WhatsApp abre la sesión del chat y le contesta la ayuda (ADR 0017).
+      if (
+        command === "entrar" &&
+        business.accounts &&
+        business.hasWebOperator &&
+        !business.hasWebOperator(message.operatorId)
+      ) {
+        const sentAt = new Date(message.sentAt);
+        await business.store.openSignupSession(
+          message.operatorId,
+          hashToken(randomBytes(32).toString("base64url")),
+          sentAt,
+          new Date(sentAt.getTime() + BUSINESS_SESSION_MS),
+        );
+        const { phone: _, ...task } = message;
+        const status = await business.chat.enqueue(
+          { ...task, command: "ayuda" },
+          receivedAt,
+        );
+        reply(res, 200, { status });
+        return true;
+      }
       if (command === "entrar") {
         await deps.business.store.queueLogin(
           message.operatorId,

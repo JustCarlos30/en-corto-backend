@@ -51,6 +51,7 @@ function makeStore() {
       .mockResolvedValue(null),
     issueLink: vi.fn().mockResolvedValue(true),
     exchangeLink: vi.fn(),
+    openSignupSession: vi.fn(async () => true),
     session: vi.fn(),
     revoke: vi.fn(),
   } satisfies BusinessAuthStore;

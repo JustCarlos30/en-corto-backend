@@ -34,6 +34,8 @@ interface ChatDependencies {
   ) => Promise<string>;
   /** «Escribiendo…» mientras se prepara la respuesta; si falla, no importa. */
   typing?: (task: ChatTask) => Promise<void>;
+  /** Número sin cuenta (ADR 0017): contesta el agente prospecto, sin sesión. */
+  prospect?: (task: ChatTask) => Promise<string>;
 }
 
 export async function processNextOperatorCommand(
@@ -51,6 +53,12 @@ export async function processNextOperatorCommand(
     await d.chat.finish(task.id, "denied", d.now());
   };
   try {
+    if (d.prospect && !d.hasOperator(task.operatorId)) {
+      if (d.typing) void d.typing(task).catch(() => undefined);
+      await deliver(await d.prospect(task));
+      await d.chat.finish(task.id, "done", d.now());
+      return true;
+    }
     if (!(await allowed())) {
       await deny();
       return true;
