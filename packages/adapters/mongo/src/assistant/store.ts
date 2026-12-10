@@ -1,9 +1,15 @@
 import type {
   AssistantPlan,
   AssistantStore,
+  ChatTurn,
   MemoryFact,
   PlanStep,
   TestMode,
+} from "@yacayo/application";
+import {
+  CONVERSATION_MS,
+  CONVERSATION_TURNS,
+  TURN_CHARS,
 } from "@yacayo/application";
 import type { Db } from "mongodb";
 
@@ -17,6 +23,13 @@ type PlanDoc = Scope & {
   createdAt: Date;
   expiresAt: Date;
   purgeAt: Date;
+};
+type ConversationDoc = Scope & {
+  _id: string;
+  operatorId: string;
+  grantId: string;
+  turns: ChatTurn[];
+  expiresAt: Date;
 };
 type MemoryDoc = Scope & {
   _id: string;
@@ -43,6 +56,9 @@ export async function openAssistantStore(
 ): Promise<AssistantStore> {
   const plans = db.collection<PlanDoc>("assistant_plans");
   const memory = db.collection<MemoryDoc>("business_memory");
+  const conversations = db.collection<ConversationDoc>(
+    "assistant_conversations",
+  );
   const key = (id: string) =>
     JSON.stringify([scope.businessId, scope.mode, id]);
   await Promise.all([
@@ -52,6 +68,8 @@ export async function openAssistantStore(
       operatorId: 1,
       createdAt: -1,
     }),
+    // La conversación se borra sola 30 minutos después del último turno.
+    conversations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     // Un plan vale 10 minutos; se purga un día después.
     plans.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
     memory.createIndex({
@@ -119,6 +137,47 @@ export async function openAssistantStore(
         (s) =>
           before.pending.includes(s.n) &&
           (selection === "all" || selection.includes(s.n)),
+      );
+    },
+    async conversation(operatorId, grantId, now) {
+      const doc = await conversations.findOne({
+        _id: key(`chat:${operatorId}`),
+        ...scope,
+        grantId,
+        expiresAt: { $gt: now },
+      });
+      return doc?.turns ?? [];
+    },
+    async appendConversation(operatorId, grantId, turns, now) {
+      const clean = turns.map((t) => ({
+        role: t.role,
+        text: t.text.slice(0, TURN_CHARS),
+      }));
+      const expiresAt = new Date(now.getTime() + CONVERSATION_MS);
+      const _id = key(`chat:${operatorId}`);
+      // Misma sesión y vigente: se agrega al final y se conservan los últimos.
+      const kept = await conversations.updateOne(
+        { _id, ...scope, grantId, expiresAt: { $gt: now } },
+        {
+          $push: { turns: { $each: clean, $slice: -CONVERSATION_TURNS } },
+          $set: { expiresAt },
+        },
+        options,
+      );
+      if (kept.matchedCount === 1) return;
+      // Sesión nueva o vencida: empieza de cero.
+      await conversations.updateOne(
+        { _id },
+        {
+          $set: {
+            ...scope,
+            operatorId,
+            grantId,
+            turns: clean.slice(-CONVERSATION_TURNS),
+            expiresAt,
+          },
+        },
+        { upsert: true, ...options },
       );
     },
     async remember(fact, approvedBy, now) {

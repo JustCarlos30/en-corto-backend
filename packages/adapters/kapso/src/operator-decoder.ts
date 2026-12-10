@@ -2,6 +2,7 @@ import { type OperatorMessage, parseOperation } from "@yacayo/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";
+import { PLAN_BUTTONS } from "./text-sender.js";
 
 // Mensajes de operadores autorizados: comandos, operaciones y medios.
 
@@ -92,8 +93,16 @@ export function createOperatorDecoder(options: {
           },
         };
       }
-      if (payload.message.type !== "text") return null;
-      const text = result.reply.answer
+      // Un botón vale exactamente lo mismo que escribir «Sí» o «No».
+      const answer =
+        payload.message.type === "text"
+          ? result.reply.answer
+          : payload.message.type === "interactive" &&
+              Object.hasOwn(PLAN_BUTTONS, result.reply.answer)
+            ? PLAN_BUTTONS[result.reply.answer as keyof typeof PLAN_BUTTONS]
+            : null;
+      if (answer === null) return null;
+      const text = answer
         .normalize("NFKD")
         .replace(/\p{M}/gu, "")
         .trim()
@@ -102,9 +111,9 @@ export function createOperatorDecoder(options: {
         ? commands[text]
         : undefined;
       // Lo que no es un comando va al asistente conversacional (ADR 0016).
-      const free = result.reply.answer.trim();
+      const free = answer.trim();
       // Un comando mal escrito también va al asistente, que entiende la intención.
-      const parsed = command ? null : parseOperation(result.reply.answer);
+      const parsed = command ? null : parseOperation(answer);
       const operation = command
         ? null
         : parsed && parsed.kind !== "help"

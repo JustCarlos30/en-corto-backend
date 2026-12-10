@@ -20,11 +20,50 @@ export async function sendKapsoLoginLink(
   }
 }
 
+/** IDs fijos de los botones del plan; el decodificador solo acepta estos. */
+export const PLAN_BUTTONS = { plan_si: "Sí", plan_no: "No" } as const;
+
+/** Mensaje con botones Sí/No (WhatsApp: cuerpo de hasta 1024 caracteres). */
+export async function sendKapsoPlan(
+  apiKey: string,
+  phoneNumberId: string,
+  phone: string,
+  text: string,
+): Promise<void> {
+  if (text.length > 1024)
+    return sendKapsoText(apiKey, phoneNumberId, phone, text);
+  await postKapso(apiKey, phoneNumberId, phone, {
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text },
+      action: {
+        buttons: [
+          { type: "reply", reply: { id: "plan_si", title: "Sí, hazlo" } },
+          { type: "reply", reply: { id: "plan_no", title: "No" } },
+        ],
+      },
+    },
+  });
+}
+
 export async function sendKapsoText(
   apiKey: string,
   phoneNumberId: string,
   phone: string,
   text: string,
+): Promise<void> {
+  await postKapso(apiKey, phoneNumberId, phone, {
+    type: "text",
+    text: { body: text, preview_url: false },
+  });
+}
+
+async function postKapso(
+  apiKey: string,
+  phoneNumberId: string,
+  phone: string,
+  message: Record<string, unknown>,
 ): Promise<void> {
   if (
     !apiKey.trim() ||
@@ -45,11 +84,7 @@ export async function sendKapsoText(
         messaging_product: "whatsapp",
         recipient_type: "individual",
         to: phone.replace(/^\+/, ""),
-        type: "text",
-        text: {
-          body: text,
-          preview_url: false,
-        },
+        ...message,
       }),
     });
     await response.body?.cancel();
