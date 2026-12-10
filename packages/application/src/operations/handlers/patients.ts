@@ -16,7 +16,7 @@ export async function savePatient(
     d.task.operatorId,
     d.now(),
   );
-  return `Paciente ${op.alias} guardado, teléfono termina ${op.phone.slice(-4)}. Consentimiento: ${op.consent ? "registrado por operadora" : "no; cobros y recordatorios bloqueados"}.`;
+  return `✅ *${op.alias}* guardado (···${op.phone.slice(-4)})${op.consent ? ", con permiso para mensajes y cobros." : ". Sin permiso: no le llegarán cobros ni recordatorios."}`;
 }
 
 export async function patientHistory(
