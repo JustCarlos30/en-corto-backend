@@ -1,17 +1,17 @@
 version: 2
-# Todo PR de Dependabot entra por develop y sube por el flujo normal
-# (develop → sbx → main). Los saltos mayores de Node se hacen a propósito,
+# Todo PR de Dependabot entra directo a main, como cualquier otra rama de
+# trabajo. Los saltos mayores de Node se hacen a propósito,
 # junto con .node-version, no desde un bot.
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule: { interval: weekly }
     groups:
       actions: { patterns: ["*"] }
   - package-ecosystem: npm
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
     ignore:
@@ -20,7 +20,7 @@ updates:
         update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directories: [/apps/api, /apps/worker]
-    target-branch: develop
+    target-branch: main
     schedule: { interval: weekly }
     ignore:
       - dependency-name: node

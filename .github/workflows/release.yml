@@ -1,6 +1,7 @@
 name: release
-# Despliegue al mergear a main, con credenciales temporales (OIDC) y tu
-# aprobación en cada environment. Cada job asume su propio rol: publicar
+# Despliegue al mergear a main, con credenciales temporales (OIDC). Solo
+# release-runtime (y release-infra si cambia Terraform) piden aprobación;
+# publicar imágenes y la landing no. Cada job asume su propio rol: publicar
 # imágenes no permite desplegar y desplegar no permite publicar. La landing
 # (site) solo escribe en su bucket. Si foundation o site cambian, primero se
 # muestran sus cambios (solo lectura) y luego se aplican con aprobación.
