@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@yacayo/application": "workspace:*",
-    "mongodb": "7.9.1"
+    "mongodb": "7.10.0"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
