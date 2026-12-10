@@ -81,8 +81,9 @@ export async function planFromMessage(
         summary: `Asistencia de ${op.id}: ${op.value}`,
       });
     else if (op?.kind === "patient") {
-      // Una foto o un audio no acreditan consentimiento: se registra sin él.
-      const consent = op.consent && d.origin === "text";
+      // El consentimiento lo declara la operadora al aprobar el plan, que lo
+      // muestra explícito. Lo que diga una foto o un audio no basta por sí solo.
+      const consent = op.consent;
       if (others.some((o) => o.kind === "patient" && o.phone === op.phone))
         discarded++;
       else
@@ -92,7 +93,7 @@ export async function planFromMessage(
           alias: op.alias,
           phone: op.phone,
           consent,
-          summary: `Agregar paciente *${op.alias}* · ${formatPhone(op.phone)} · consentimiento: ${consent ? "sí" : "no (no se le podrá cobrar ni escribir)"}`,
+          summary: `Agregar paciente *${op.alias}* · ${formatPhone(op.phone)} · ${consent ? "acepta mensajes y cobros (lo confirmas al aprobar)" : "sin permiso para mensajes ni cobros"}`,
         });
     } else if (op?.kind === "remember" && d.origin === "text")
       // Lo que llega en medios puede venir de un paciente: nunca es memoria.
@@ -110,6 +111,7 @@ export async function planFromMessage(
   }
 
   const steps: PlanStep[] = [];
+  let chargeProblem = "";
   if (entries.length > 0) {
     const prepared = await prepareDrafts({
       entries,
@@ -118,25 +120,27 @@ export async function planFromMessage(
       allowed: d.allowed,
       now: d.now,
     });
-    if ("error" in prepared)
-      return `${prefix}${reply ? `${reply}\n` : ""}${prepared.error}`;
-    for (const c of prepared.charges)
-      steps.push({
-        n: 0,
-        kind: "charge",
-        chargeId: c.id,
-        summary: `Cobro ${describeDraft(c)}`,
-      });
+    // Sin cobros, pero el resto del plan (p. ej. dar consentimiento) sigue.
+    if ("error" in prepared) chargeProblem = prepared.error;
+    else
+      for (const c of prepared.charges)
+        steps.push({
+          n: 0,
+          kind: "charge",
+          chargeId: c.id,
+          summary: `Cobro ${describeDraft(c)}`,
+        });
   }
   const room = MAX_PLAN_STEPS - steps.length;
   discarded += Math.max(0, others.length - room);
   steps.push(...others.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
 
-  const note =
+  const note = `${
     discarded > 0
       ? `\nDescarté ${discarded} paso(s) no permitidos o inválidos.`
-      : "";
+      : ""
+  }${chargeProblem ? `\nCobro no preparado: ${chargeProblem}${others.some((o) => o.kind === "patient") ? " Aprueba primero el paciente y luego pídeme el cobro." : ""}` : ""}`;
   if (steps.length === 0)
     return `${prefix}${reply || "No hay acciones que proponer."}${note}`;
   if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";

@@ -231,9 +231,9 @@ describe("memoria sin envenenamiento", () => {
       origin: "media",
     });
     expect(out).toContain("Descarté 3");
-    // El alta sí se propone, pero sin consentimiento y sin guardarse aún.
+    // El alta se propone sin guardarse aún; el permiso lo confirma ella al aprobar.
     expect(out).toContain("Agregar paciente *Eva*");
-    expect(out).toContain("consentimiento: no");
+    expect(out).toContain("lo confirmas al aprobar");
     expect(p.store.savePatient).not.toHaveBeenCalled();
     expect(a.store.remember).not.toHaveBeenCalled();
     expect(p.store.draft).not.toHaveBeenCalled();
@@ -330,7 +330,7 @@ describe("plan multiacción", () => {
         ...deps(p.store, a.store),
         operation: { kind: "approvePlan", items },
       });
-    expect(await run([2])).toContain("Guardé en memoria");
+    expect(await run([2])).toContain("Lo recordaré: *Ana*");
     expect(p.store.approve).not.toHaveBeenCalled();
     expect(await run([2])).toContain("No hay un plan vigente");
     await run("all");
@@ -414,7 +414,7 @@ describe("plan multiacción", () => {
     );
   });
 
-  it("de una foto o audio nunca registra consentimiento", async () => {
+  it("de una foto o audio el permiso solo cuenta si ella aprueba el plan que lo muestra", async () => {
     const a = memoryAssistant();
     const p = payments();
     const out = await planFromMessage({
@@ -426,7 +426,8 @@ describe("plan multiacción", () => {
       text: "foto de la libreta",
       origin: "media",
     });
-    expect(out).toContain("consentimiento: no");
+    expect(out).toContain("acepta mensajes y cobros (lo confirmas al aprobar)");
+    expect(p.store.savePatient).not.toHaveBeenCalled();
   });
 
   it("le pasa al modelo el plan pendiente para poder corregirlo", async () => {
