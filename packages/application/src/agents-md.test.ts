@@ -10,7 +10,7 @@ const spec = readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8");
 const documented = [...spec.matchAll(/^### `([a-z_]+)`/gm)].map((m) => m[1]);
 
 it("documents every catalog tool and nothing that does not exist", () => {
-  const optional = ["calendario", "responder"];
+  const optional = ["calendario", "calendario_buscar", "responder"];
   expect(documented.filter((n) => !optional.includes(n ?? ""))).toEqual(
     ASSISTANT_SKILLS.map((s) => s.name),
   );

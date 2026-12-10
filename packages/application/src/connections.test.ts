@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { type AssistantStore, type Planner, planFromMessage } from "./index.js";
 import {
   type ConnectionStore,
+  type McpCaller,
   type OAuthProvider,
   type StoredConnection,
   type TokenCipher,
@@ -10,6 +11,7 @@ import {
   completeConnection,
   connectionAad,
   disconnect,
+  mcpSkills,
   requestConnection,
   startConnection,
 } from "./index.js";
@@ -236,6 +238,59 @@ describe("conectar con OAuth", () => {
     ).rejects.toThrow();
   });
 
+  it("con varios consultorios, la conexión queda en el de quien la pidió", async () => {
+    const f = await connectFlow();
+    const own = memoryStore();
+    const tenant = vi.fn(async (operatorId: string) =>
+      operatorId === "op" ? { store: own.store, businessId: "c-propio" } : null,
+    );
+    const result = await completeConnection({
+      store: f.m.store,
+      providers: f.providers,
+      cipher,
+      businessId: "b",
+      mode: "live",
+      state: stateFrom(f.started?.url ?? ""),
+      binding: f.started?.binding ?? "",
+      code: "auth-code",
+      hasOperator: (id) => id === "op",
+      tenant,
+      now,
+    });
+    expect(result).toBe("connected");
+    expect(tenant).toHaveBeenCalledWith("op");
+    // La plataforma no guarda el token; el consultorio propio sí, ligado a él.
+    expect(f.m.connection()).toBeNull();
+    const saved = own.connection();
+    expect(saved?.status).toBe("active");
+    await expect(
+      cipher.open(
+        saved?.refreshToken ?? { ciphertext: "", key: "" },
+        connectionAad("c-propio", "live", "google-calendar"),
+      ),
+    ).resolves.toBe("refresh-secret");
+  });
+
+  it("sin consultorio para la operadora, el regreso se rechaza sin pedir tokens", async () => {
+    const f = await connectFlow();
+    expect(
+      await completeConnection({
+        store: f.m.store,
+        providers: f.providers,
+        cipher,
+        businessId: "b",
+        mode: "live",
+        state: stateFrom(f.started?.url ?? ""),
+        binding: f.started?.binding ?? "",
+        code: "auth-code",
+        hasOperator: () => true,
+        tenant: async () => null,
+        now,
+      }),
+    ).toBe("rejected");
+    expect(f.provider.exchange).not.toHaveBeenCalled();
+  });
+
   it("rechaza y revoca si el proveedor concede scopes de más", async () => {
     const provider = fakeGoogle({
       exchange: vi.fn(async () => ({
@@ -335,5 +390,69 @@ describe("fuentes conectadas en el asistente", () => {
     expect(run).toHaveBeenCalledWith({ day: "2026-12-10" });
     expect(seen[0]).toContain("Ana");
     expect(out).toBe("Mañana tienes a Ana.");
+  });
+});
+
+describe("skills sobre un servidor MCP", () => {
+  const server = {
+    provider: "google-calendar" as const,
+    url: "https://mcp.example/mcp",
+    reads: [
+      {
+        spec: { name: "calendario", description: "d", parameters: {} },
+        tool: "list_events",
+        args: (input: Record<string, unknown>) =>
+          typeof input.day === "string"
+            ? { startTime: input.day }
+            : "Fecha inválida",
+        shape: (text: string) => `forma:${text}`,
+      },
+    ],
+  };
+  const caller = (
+    result: Awaited<ReturnType<McpCaller["callTool"]>>,
+  ): McpCaller & { callTool: ReturnType<typeof vi.fn> } => ({
+    callTool: vi.fn(async () => result),
+  });
+
+  it("llama solo la herramienta permitida con argumentos validados y recorta", async () => {
+    const mcp = caller({ text: "x".repeat(10_000), isError: false });
+    const [skill] = mcpSkills(server, mcp, async () => "access");
+    const out = await skill?.run({ day: "2026-12-10", extra: "ignorar" });
+    expect(mcp.callTool).toHaveBeenCalledWith(
+      "https://mcp.example/mcp",
+      "list_events",
+      { startTime: "2026-12-10" },
+      "access",
+    );
+    expect(out?.startsWith("forma:")).toBe(true);
+    expect(out?.length).toBe(4000);
+  });
+
+  it("no llama al servidor con argumentos inválidos ni sin conexión", async () => {
+    const mcp = caller({ text: "", isError: false });
+    const [skill] = mcpSkills(server, mcp, async () => null);
+    expect(await skill?.run({})).toBe("Fecha inválida");
+    expect(await skill?.run({ day: "2026-12-10" })).toContain(
+      "Conectar calendario",
+    );
+    expect(mcp.callTool).not.toHaveBeenCalled();
+  });
+
+  it("explica un token rechazado o un error del servidor sin exponer detalles", async () => {
+    const [rejected] = mcpSkills(
+      server,
+      caller("unauthorized"),
+      async () => "a",
+    );
+    expect(await rejected?.run({ day: "d" })).toContain("rechazó");
+    const [failed] = mcpSkills(
+      server,
+      caller({ text: "stack trace secreto", isError: true }),
+      async () => "a",
+    );
+    const out = await failed?.run({ day: "d" });
+    expect(out).toContain("no pudo responder");
+    expect(out).not.toContain("secreto");
   });
 });

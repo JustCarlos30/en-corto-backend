@@ -1,12 +1,12 @@
 # @yacayo/adapter-google
 
-> OAuth de Google Calendar (solo lectura) y la skill `calendario`. REST directo, sin SDK. El cifrado de tokens vive en [`adapter-cipher`](../cipher/README.md).
+> OAuth de Google Calendar (solo lectura) y la lista de herramientas permitidas de su servidor MCP. OAuth por REST directo, sin SDK. El cifrado de tokens vive en [`adapter-cipher`](../cipher/README.md).
 
 **Capa:** adaptador · **Depende de:** `@yacayo/application` (puertos `OAuthProvider`, `ConnectedSkill`) · **Contrato:** [Google](../../../docs/integraciones/google.md) · **Decisión:** [0015](../../../docs/decisiones/0015-conexiones-oauth.md)
 
 | Export | Qué hace |
 | --- | --- |
 | [`createGoogleCalendarOAuth`](src/oauth.ts) | URL de consentimiento con PKCE `S256`, cambio de código, cuenta, refresco (`invalid_grant` → `"invalid"`) y revocación. |
-| [`calendarSkill`](src/calendar.ts) | Eventos de un día del calendario principal; títulos recortados a 80 caracteres y entregados como datos. |
+| [`googleCalendarMcp`](src/mcp.ts) | Servidor MCP oficial con solo `list_events` (skill `calendario`) y `search_events` (skill `calendario_buscar`). La respuesta se reduce a id, hora y título (80 caracteres). Decisión: [0018](../../../docs/asistente/0018-conexiones-mcp.md). |
 
 Pruebas: [`src/index.test.ts`](src/index.test.ts) (transporte simulado; no llama a Google).

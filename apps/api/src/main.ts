@@ -42,6 +42,7 @@ async function main() {
       operators && createOperatorRegistry(operators, accountStore);
     await registry?.refresh();
     registry?.start(new AbortController().signal);
+    const connectionsConfig = cfg.connections;
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
@@ -111,16 +112,31 @@ async function main() {
             },
           }
         : {}),
-      ...(business && operators && cfg.connections
-        ? {
-            connections: createApiConnections(
-              cfg.connections,
-              await mongo.openConnectionStore(),
-              business,
-              cfg.mode,
-              (id) => operators.has(id),
-            ),
-          }
+      ...(business && operators && connectionsConfig
+        ? await (async () => {
+            const requests = await mongo.openConnectionStore();
+            return {
+              connections: createApiConnections(
+                connectionsConfig,
+                requests,
+                business,
+                cfg.mode,
+                (id) => registry?.has(id) ?? operators.has(id),
+                // Cuenta propia → su consultorio; operadora fija → plataforma.
+                async (operatorId) => {
+                  const owner = registry?.get(operatorId)?.businessId;
+                  return owner && owner !== business.businessId
+                    ? {
+                        store: await mongo
+                          .forBusiness(owner)
+                          .openConnectionStore(),
+                        businessId: owner,
+                      }
+                    : { store: requests, businessId: business.businessId };
+                },
+              ),
+            };
+          })()
         : {}),
       // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
       ...(business && operators && authStore && payments

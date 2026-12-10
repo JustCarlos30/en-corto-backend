@@ -127,6 +127,9 @@ importers:
       '@yacayo/adapter-llm':
         specifier: workspace:*
         version: link:../../packages/adapters/llm
+      '@yacayo/adapter-mcp':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mcp
       '@yacayo/adapter-mongo':
         specifier: workspace:*
         version: link:../../packages/adapters/mongo
@@ -222,6 +225,22 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 1.14.0
         version: 1.14.0(zod@4.6.7)
+      '@yacayo/application':
+        specifier: workspace:*
+        version: link:../../application
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 'catalog:'
+        version: 1.9.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.7.2
+      vitest:
+        specifier: 'catalog:'
+        version: 2.1.8(@types/node@22.15.3)(lightningcss@1.33.0)
+
+  packages/adapters/mcp:
+    dependencies:
       '@yacayo/application':
         specifier: workspace:*
         version: link:../../application

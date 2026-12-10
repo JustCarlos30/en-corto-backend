@@ -1,17 +1,20 @@
 import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
 import {
-  calendarSkill,
   createGoogleCalendarOAuth,
+  googleCalendarMcp,
 } from "@yacayo/adapter-google";
+import { createMcpClient } from "@yacayo/adapter-mcp";
 import {
   type ChatTask,
   type ConnectedSkill,
   type ConnectionOperation,
   type ConnectionStore,
+  type McpCaller,
   type TestMode,
   accessToken,
   describeConnections,
   disconnect,
+  mcpSkills,
   requestConnection,
 } from "@yacayo/application";
 import type { readWorkerConfig } from "@yacayo/config";
@@ -21,15 +24,19 @@ type Config = NonNullable<ReturnType<typeof readWorkerConfig>["connections"]>;
 export type ConnectionFlows = ReturnType<typeof createConnectionFlows>;
 
 /**
- * Lado worker de las conexiones OAuth (ADR 0015): emite el enlace, desconecta
- * y expone el calendario como skill de solo lectura. Único proceso con la
- * llave privada que descifra el refresh token.
+ * Lado worker de las conexiones (ADR 0015 y 0018): emite el enlace,
+ * desconecta y expone cada servidor MCP conectado como skills de solo
+ * lectura. Único proceso con la llave privada que descifra el refresh token.
+ *
+ * `requests` guarda los enlaces de un uso (plataforma); `connections` es el
+ * consultorio de la operadora (ADR 0017): sus tokens no se mezclan.
  */
 export function createConnectionFlows(
   config: Config,
-  store: ConnectionStore,
+  stores: { requests: ConnectionStore; connections: ConnectionStore },
   business: { businessId: string; origin: string },
   mode: TestMode,
+  mcp: McpCaller = createMcpClient(),
 ) {
   const google = createGoogleCalendarOAuth({
     clientId: config.clientId,
@@ -37,17 +44,15 @@ export function createConnectionFlows(
     redirectUri: `${business.origin}/oauth/callback`,
   });
   const base = {
-    store,
+    store: stores.connections,
     provider: google,
     cipher: createSealedBoxCipher(config.keys),
     businessId: business.businessId,
     mode,
   };
-  const sources: ConnectedSkill[] = [
-    calendarSkill({
-      token: () => accessToken({ ...base, now: () => new Date() }),
-    }),
-  ];
+  const sources: ConnectedSkill[] = mcpSkills(googleCalendarMcp, mcp, () =>
+    accessToken({ ...base, now: () => new Date() }),
+  );
   return {
     sources,
     async handle(
@@ -58,11 +63,11 @@ export function createConnectionFlows(
       if (!(await allowed())) return "Sesión vencida. Escribe Entrar.";
       const now = new Date();
       if (op.kind === "connections")
-        return describeConnections(await store.list());
+        return describeConnections(await stores.connections.list());
       if (op.kind === "disconnect")
         return disconnect({ ...base, operatorId: task.operatorId, now });
       return requestConnection({
-        store,
+        store: stores.requests,
         provider: op.provider,
         operatorId: task.operatorId,
         origin: business.origin,

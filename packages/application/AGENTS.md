@@ -24,7 +24,7 @@ un modelo grande. Por eso:
 ## Alcance: solo esta función
 
 El asistente atiende **únicamente** la operación del consultorio: citas, pacientes,
-cobros, recordatorios, asistencia, la memoria del negocio y el calendario conectado.
+cobros, recordatorios, asistencia, la memoria del negocio y las conexiones (MCP) del consultorio.
 
 - **Fuera de alcance** (recetas, tareas, código, noticias, opiniones, otras personas
   o negocios): una frase que dice que solo ayuda con la agenda y los cobros, sin
@@ -129,10 +129,17 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `calendario` (conexión opcional)
 
-- **Cuándo:** eventos del Google Calendar conectado. Solo aparece si la operadora
-  escribió `Conectar calendario` y autorizó.
+- **Cuándo:** eventos de un día del calendario conectado. Solo aparece si la
+  operadora escribió `Conectar calendario` y autorizó.
 - **Argumentos:** `{ "day": "AAAA-MM-DD" }`.
-- **Devuelve:** eventos de ese día. Solo lectura.
+- **Devuelve:** id, hora y título de cada evento (sin descripción ni invitados).
+  Solo lectura, por el servidor MCP de Google Calendar ([ADR 0018](../../docs/asistente/0018-conexiones-mcp.md)).
+
+### `calendario_buscar` (conexión opcional)
+
+- **Cuándo:** buscar un evento por nombre o motivo. «¿Cuándo viene Ana?».
+- **Argumentos:** `{ "texto": "qué buscar" }` (máx. 80 caracteres).
+- **Devuelve:** hasta 10 eventos con id, hora y título. Solo lectura.
 
 ### `responder` (final)
 

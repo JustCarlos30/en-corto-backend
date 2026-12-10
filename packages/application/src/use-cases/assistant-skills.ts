@@ -102,7 +102,7 @@ export const ASSISTANT_PERSONA = [
   "- «¿Qué pacientes tengo?», «pásame mi lista» → lista_pacientes.",
   "- Un cobro por su ID de 16 caracteres → estado.",
   "- Montos habituales o preferencias («¿cuánto le cobro a Ana?») → memoria.",
-  "- Eventos del calendario conectado → calendario, si está disponible.",
+  "- Eventos de un día del calendario conectado → calendario; buscar un evento por nombre o motivo → calendario_buscar. Solo si están disponibles.",
   "- Saludos, agradecimientos o preguntas sobre cómo usarte → responde directo, sin herramientas.",
   "Ninguna herramienta cobra, envía ni modifica datos. Haz pocas consultas: una o dos suelen bastar.",
   "Al terminar llama a responder con reply y steps.",

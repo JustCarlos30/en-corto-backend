@@ -72,7 +72,14 @@ export async function startConnection(d: {
   return { url: provider.authorizeUrl({ state, challenge }), binding };
 }
 
-/** API: regreso del proveedor. Guarda la conexión con el token cifrado. */
+/** Dónde se guarda la conexión: el consultorio de quien la pidió (ADR 0017). */
+export type ConnectionTenant = { store: ConnectionStore; businessId: string };
+
+/**
+ * API: regreso del proveedor. Guarda la conexión con el token cifrado.
+ * `store` guarda las solicitudes (plataforma); `tenant` decide en qué
+ * consultorio queda la conexión. Sin `tenant`, va a `store` y `businessId`.
+ */
 export async function completeConnection(d: {
   store: ConnectionStore;
   providers: ReadonlyMap<ConnectionProvider, OAuthProvider>;
@@ -83,6 +90,7 @@ export async function completeConnection(d: {
   binding: string;
   code: string;
   hasOperator: (id: string) => boolean;
+  tenant?: (operatorId: string) => Promise<ConnectionTenant | null>;
   now: Date;
 }): Promise<"connected" | "rejected" | "failed"> {
   if (
@@ -99,6 +107,10 @@ export async function completeConnection(d: {
   const provider = pending && d.providers.get(pending.provider);
   if (!pending || !provider || !d.hasOperator(pending.operatorId))
     return "rejected";
+  const target = d.tenant
+    ? await d.tenant(pending.operatorId)
+    : { store: d.store, businessId: d.businessId };
+  if (!target) return "rejected";
   let tokens: Awaited<ReturnType<OAuthProvider["exchange"]>>;
   try {
     tokens = await provider.exchange(d.code, pending.verifier);
@@ -118,9 +130,9 @@ export async function completeConnection(d: {
     const account = await provider.account(tokens.accessToken);
     const refreshToken = await d.cipher.seal(
       tokens.refreshToken,
-      connectionAad(d.businessId, d.mode, provider.provider),
+      connectionAad(target.businessId, d.mode, provider.provider),
     );
-    await d.store.save({
+    await target.store.save({
       provider: provider.provider,
       account: account.slice(0, 254),
       scopes: [...provider.scopes],
