@@ -388,6 +388,25 @@ describe("plan multiacción", () => {
     expect(parseOperation("Memoria")?.kind).toBe("memory");
   });
 
+  it("acepta Paciente sin barras, con el consentimiento explícito", () => {
+    const ana = { kind: "patient", alias: "Ana López", phone: "5512345678" };
+    expect(parseOperation("Paciente Ana López 55 1234 5678 sí")).toEqual({
+      ...ana,
+      consent: true,
+    });
+    expect(parseOperation("paciente Ana López, 55-1234-5678, no")).toEqual({
+      ...ana,
+      consent: false,
+    });
+    expect(parseOperation("Paciente Ana López | 5512345678 | si")).toEqual({
+      ...ana,
+      consent: true,
+    });
+    // Sin consentimiento explícito o con teléfono incompleto no se registra.
+    expect(parseOperation("Paciente Ana 5512345678")?.kind).toBe("help");
+    expect(parseOperation("Paciente Ana 551234567 si")?.kind).toBe("help");
+  });
+
   it("acepta Sí y No solo como mensaje completo", () => {
     for (const yes of ["Sí", "si", "Sí, mándalos", "¡Dale!", "Adelante."])
       expect(parseOperation(yes)).toEqual({

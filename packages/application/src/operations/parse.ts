@@ -50,7 +50,14 @@ export function parseOperation(text: string): Operation | null {
   const args = rest.join(" ");
   const parts = args.split("|").map((v) => v.trim());
   if (command === "paciente") {
-    const [alias, phone, consent] = parts;
+    // También sin barras: "Paciente Ana López 55 1234 5678 sí".
+    const loose =
+      parts.length === 1
+        ? /^(.+?)[\s,]+((?:\d[\s-]?){10})[\s,]+(s[ií]|no)$/i.exec(args)
+        : null;
+    const [alias, phone, consent] = loose
+      ? [loose[1]?.trim(), loose[2]?.replace(/\D/g, ""), loose[3]]
+      : parts;
     return alias &&
       alias.length <= 80 &&
       /^\d{10}$/.test(phone ?? "") &&
