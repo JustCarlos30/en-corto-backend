@@ -19,6 +19,7 @@ import {
   type AssistantDeps,
   runSkill,
 } from "./assistant-skills.js";
+import { planQuestion } from "./conversation.js";
 
 const clip = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -38,8 +39,15 @@ export async function planFromMessage(
 ): Promise<string> {
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
   const pending = await d.assistant.pendingPlan(d.task.operatorId, d.now());
+  // Sin sesión identificable no hay historial: cada mensaje empieza de cero.
+  const history = d.task.grantId
+    ? await d.assistant
+        .conversation(d.task.operatorId, d.task.grantId, d.now())
+        .catch(() => [])
+    : [];
   const result = await d.planner({
     text: d.text,
+    ...(history.length > 0 ? { history } : {}),
     ...(pending.length > 0
       ? { pending: pending.map((s) => `${s.n}. ${s.summary}`) }
       : {}),
@@ -52,7 +60,7 @@ export async function planFromMessage(
   if (!result)
     return "No pude preparar un plan. Usa los comandos de Ayuda; no se envió nada.";
   const prefix = d.simulated ? "SIMULACIÓN. " : "";
-  const reply = clip(result.reply.trim(), 400);
+  const reply = clip(result.reply.trim(), 320);
 
   const entries: Extract<Operation, { kind: "drafts" }>["entries"] = [];
   const others: Exclude<PlanStep, { kind: "charge" }>[] = [];
@@ -145,7 +153,5 @@ export async function planFromMessage(
   });
   return `${prefix}${reply ? `${reply}\n\n` : ""}*Plan* (aún no se envía nada):\n${steps
     .map((s) => `${s.n}. ${s.summary}`)
-    .join(
-      "\n",
-    )}${note}\n\n¿Lo hago? Responde *Sí* o *No* (10 min).${steps.length > 1 ? " Para elegir: Aprobar 1,3" : ""}`;
+    .join("\n")}${note}\n\n${planQuestion(steps.length)}`;
 }

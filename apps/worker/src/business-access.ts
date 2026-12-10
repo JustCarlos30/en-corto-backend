@@ -2,9 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   operatorDirectory,
   sendKapsoLoginLink,
+  sendKapsoPlan,
   sendKapsoText,
 } from "@yacayo/adapter-kapso";
-import { type BusinessAuthStore, LOGIN_LINK_MS } from "@yacayo/application";
+import {
+  type BusinessAuthStore,
+  LOGIN_LINK_MS,
+  isPlanPrompt,
+} from "@yacayo/application";
 import { writePreview } from "./preview-outbox.js";
 
 const processingStores = new WeakSet<BusinessAuthStore>();
@@ -38,6 +43,11 @@ export function createOperatorReply(options: {
           operatorId,
           "reply",
           JSON.stringify({ id: commandId, text }),
+        );
+      } else if (isPlanPrompt(text)) {
+        // Botones Sí/No; si WhatsApp los rechaza, el mismo texto sin botones.
+        await sendKapsoPlan(apiKey ?? "", phoneNumberId, phone, text).catch(
+          () => sendKapsoText(apiKey ?? "", phoneNumberId, phone, text),
         );
       } else {
         await sendKapsoText(apiKey ?? "", phoneNumberId, phone, text);

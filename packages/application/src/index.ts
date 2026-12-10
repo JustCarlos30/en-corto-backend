@@ -72,9 +72,19 @@ export { parseOperation } from "./operations/parse.js";
 export type {
   AssistantPlan,
   AssistantStore,
+  ChatTurn,
   MemoryFact,
   PlanStep,
 } from "./ports/assistant-store.js";
+export {
+  CONVERSATION_MS,
+  CONVERSATION_TURNS,
+  TURN_CHARS,
+} from "./ports/assistant-store.js";
+export {
+  isPlanPrompt,
+  recordConversation,
+} from "./use-cases/conversation.js";
 export type {
   Planner,
   PlannerRequest,

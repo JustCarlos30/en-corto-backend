@@ -5,6 +5,7 @@ import {
   createOperatorDecoder,
   operatorDirectory,
   sendKapsoLoginLink,
+  sendKapsoPlan,
 } from "./index.js";
 
 const options = {
@@ -201,6 +202,28 @@ describe("business login decoder", () => {
     },
   );
 
+  it.each([
+    ["plan_si", "approvePlan"],
+    ["plan_no", "discardPlan"],
+    ["Aprobar todo", null],
+    ["entrar", null],
+  ])("a plan button %j only means Sí or No", (id, kind) => {
+    const payload = fixture();
+    const raw = Buffer.from(
+      JSON.stringify({
+        ...payload,
+        message: {
+          ...payload.message,
+          type: "interactive",
+          interactive: { type: "button_reply", button_reply: { id } },
+        },
+      }),
+    );
+    const message = createOperatorDecoder(options)(raw, signed(raw), now);
+    expect(message?.operation?.kind ?? null).toBe(kind);
+    if (kind) expect(message?.command).toBe("operacion");
+  });
+
   it("rejects interactive button ids even when they say Entrar", () => {
     const payload = fixture();
     expect(
@@ -274,6 +297,33 @@ describe("login delivery (mock transport only)", () => {
     await rejected;
     expect(transport).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a plan goes with exactly the Sí/No buttons; too long goes as plain text", async () => {
+    const transport = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", transport);
+    await sendKapsoPlan("k", options.phoneNumberId, "15555550100", "*Plan*");
+    await sendKapsoPlan(
+      "k",
+      options.phoneNumberId,
+      "15555550100",
+      "x".repeat(1025),
+    );
+    const [first, second] = transport.mock.calls.map(([, r]) =>
+      JSON.parse(r.body),
+    );
+    expect(first).toMatchObject({
+      type: "interactive",
+      interactive: { type: "button", body: { text: "*Plan*" } },
+    });
+    expect(
+      first.interactive.action.buttons.map(
+        (b: { reply: { id: string } }) => b.reply.id,
+      ),
+    ).toEqual(["plan_si", "plan_no"]);
+    expect(second.type).toBe("text");
   });
 
   it("sends one Spanish plain text request to fixed v24 with redirects disabled", async () => {

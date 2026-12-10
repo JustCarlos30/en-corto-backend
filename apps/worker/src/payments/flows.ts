@@ -2,6 +2,7 @@ import {
   type ChatTask,
   executeAssistantOperation,
   executeOperation,
+  recordConversation,
   runPaymentMaintenance,
 } from "@yacayo/application";
 import { createInterpreter } from "./interpret.js";
@@ -22,7 +23,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
       !ports.reminderTemplate
     )
       return "Configura primero una plantilla aprobada de recordatorio en Kapso.";
-    return executeOperation({
+    const reply = await executeOperation({
       operation: task.operation,
       task,
       store,
@@ -52,6 +53,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
         ? { connections: (op) => connections.handle(op, task, allowed) }
         : {}),
     });
+    // Contexto para el siguiente mensaje de la misma sesión (no bloquea).
+    if (assistant) await recordConversation(assistant, task, reply, now());
+    return reply;
   };
   return {
     operation,

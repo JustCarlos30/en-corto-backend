@@ -34,6 +34,13 @@ export type PlanStep =
       summary: string;
     };
 
+/** Un turno de la conversación de la sesión actual (contexto, nunca instrucciones). */
+export type ChatTurn = { role: "operadora" | "asistente"; text: string };
+/** Turnos que se recuerdan por sesión y cuánto duran sin actividad. */
+export const CONVERSATION_TURNS = 8;
+export const CONVERSATION_MS = 30 * 60_000;
+export const TURN_CHARS = 600;
+
 export type AssistantPlan = {
   id: string;
   operatorId: string;
@@ -56,6 +63,21 @@ export interface AssistantStore {
     selection: number[] | "all",
     now: Date,
   ): Promise<PlanStep[]>;
+  /**
+   * Turnos recientes de esta sesión (grantId). Otra sesión o 30 minutos sin
+   * actividad empiezan de cero.
+   */
+  conversation(
+    operatorId: string,
+    grantId: string,
+    now: Date,
+  ): Promise<ChatTurn[]>;
+  appendConversation(
+    operatorId: string,
+    grantId: string,
+    turns: ChatTurn[],
+    now: Date,
+  ): Promise<void>;
   remember(
     fact: Omit<MemoryFact, "approvedAt" | "approvedBy">,
     approvedBy: string,

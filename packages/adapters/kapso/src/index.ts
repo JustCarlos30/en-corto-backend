@@ -6,7 +6,12 @@ export type { KapsoDecodeResult, KapsoReceiverOptions } from "./receiver.js";
 export { validKapsoSignature } from "./signature.js";
 export { createKapsoTemplateSender } from "./template-sender.js";
 export type { KapsoTemplateSenderOptions } from "./template-sender.js";
-export { sendKapsoLoginLink, sendKapsoText } from "./text-sender.js";
+export {
+  PLAN_BUTTONS,
+  sendKapsoLoginLink,
+  sendKapsoPlan,
+  sendKapsoText,
+} from "./text-sender.js";
 export { operatorDirectory } from "./operator-directory.js";
 export {
   createLoginDecoder,
