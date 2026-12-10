@@ -409,3 +409,49 @@ describe("login delivery (mock transport only)", () => {
     },
   );
 });
+
+describe("prospectos (ADR 0017)", () => {
+  const stranger = () => {
+    const payload = fixture();
+    payload.message.from = "5215599998888";
+    payload.message.text.body = "Hola, quiero probar";
+    return Buffer.from(JSON.stringify(payload));
+  };
+
+  it("cerrado: un número desconocido se ignora aunque venga firmado", () => {
+    const raw = stranger();
+    expect(createOperatorDecoder(options)(raw, signed(raw), now)).toBeNull();
+  });
+
+  it("abierto: lo acepta con su operatorId opaco y su teléfono", () => {
+    const raw = stranger();
+    const message = createOperatorDecoder({ ...options, open: true })(
+      raw,
+      signed(raw),
+      now,
+    );
+    const [entry] = operatorDirectory(
+      options.businessId,
+      options.phoneNumberId,
+      ["5215599998888"],
+    );
+    expect(message).toMatchObject({
+      operatorId: entry?.[0],
+      phone: "5215599998888",
+      command: "operacion",
+      operation: { kind: "proposal", text: "Hola, quiero probar" },
+    });
+  });
+
+  it("abierto: sin firma válida no entra nadie; una operadora fija no lleva teléfono", () => {
+    const raw = stranger();
+    const open = createOperatorDecoder({ ...options, open: true });
+    expect(
+      open(raw, { ...signed(raw), "x-webhook-signature": "0".repeat(64) }, now),
+    ).toBeNull();
+    const own = Buffer.from(JSON.stringify(fixture()));
+    const message = open(own, signed(own), now);
+    expect(message?.command).toBe("entrar");
+    expect(message).not.toHaveProperty("phone");
+  });
+});

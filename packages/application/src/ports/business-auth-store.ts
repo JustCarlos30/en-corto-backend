@@ -40,6 +40,16 @@ export interface BusinessAuthStore {
     now: Date,
     expiresAt: Date,
   ): Promise<{ operatorId: string } | null>;
+  /**
+   * Alta completada con el enlace de un solo uso que llegó a su WhatsApp: prueba
+   * lo mismo que canjear el enlace de «Entrar», así que abre la sesión (ADR 0017).
+   */
+  openSignupSession(
+    operatorId: string,
+    sessionHash: string,
+    now: Date,
+    expiresAt: Date,
+  ): Promise<boolean>;
   session(
     sessionHash: string,
     now: Date,

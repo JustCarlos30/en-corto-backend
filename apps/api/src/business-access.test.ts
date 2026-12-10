@@ -59,6 +59,7 @@ async function fixture(
         ? { operatorId: session.operatorId }
         : null;
     }),
+    openSignupSession: vi.fn(async () => true),
     revoke: vi.fn(async (hash) => {
       sessions.delete(hash);
     }),

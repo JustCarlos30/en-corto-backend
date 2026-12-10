@@ -16,6 +16,8 @@ export type OperatorMessage = {
   operation?: Operation;
   /** ID del mensaje en WhatsApp, solo para el indicador «escribiendo…». */
   waMessageId?: string;
+  /** Teléfono de quien escribe, solo si no es una operadora fija (ADR 0017). */
+  phone?: string;
 };
 export type ChatTask = {
   id: string;
