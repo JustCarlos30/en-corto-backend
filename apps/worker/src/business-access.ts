@@ -8,6 +8,7 @@ import {
 import {
   type BusinessAuthStore,
   LOGIN_LINK_MS,
+  TYPE_ANSWER,
   isPlanPrompt,
 } from "@yacayo/application";
 import { writePreview } from "./preview-outbox.js";
@@ -46,10 +47,7 @@ export function createOperatorReply(options: {
         );
       } else if (isPlanPrompt(text)) {
         // Botones Sí/No; si WhatsApp los rechaza, el mismo texto sin botones.
-        const withButtons = text.replace(
-          " Responde *Sí* o *No* (10 min).",
-          " Vence en 10 min.",
-        );
+        const withButtons = text.replace(TYPE_ANSWER, "");
         await sendKapsoPlan(
           apiKey ?? "",
           phoneNumberId,

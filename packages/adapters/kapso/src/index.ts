@@ -10,6 +10,7 @@ export {
   PLAN_BUTTONS,
   sendKapsoLoginLink,
   sendKapsoPlan,
+  sendKapsoTyping,
   sendKapsoText,
 } from "./text-sender.js";
 export { operatorDirectory } from "./operator-directory.js";

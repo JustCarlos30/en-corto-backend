@@ -1,8 +1,9 @@
 // Mensaje libre → plan numerado. Lo que escribe queda pendiente de aprobación.
 import { createHash } from "node:crypto";
+import { type Attendance, formatPesos } from "@yacayo/domain";
 import {
-  describeDraft,
   formatPhone,
+  formatWhen,
   prepareDrafts,
 } from "../operations/handlers/drafts.js";
 import {
@@ -19,7 +20,20 @@ import {
   type AssistantDeps,
   runSkill,
 } from "./assistant-skills.js";
-import { planQuestion } from "./conversation.js";
+import { planQuestion, stepNumber } from "./conversation.js";
+
+const ATTENDANCE: Record<Attendance, string> = {
+  scheduled: "queda con cita",
+  attended: "sí llegó ✅",
+  missed: "faltó ❌",
+  cancelled: "canceló",
+};
+
+/** Nombre del paciente de un cobro, para no mostrar IDs internos. */
+async function whoPays(d: AssistantDeps, id: string): Promise<string> {
+  const charge = await d.store.get(id).catch(() => null);
+  return charge ? `*${charge.patient.alias}*` : "el paciente";
+}
 
 const clip = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -72,13 +86,13 @@ export async function planFromMessage(
       others.push({
         n: 0,
         ...op,
-        summary: `Recordatorio de ${op.id} el ${op.at}`,
+        summary: `⏰ Recordarle a ${await whoPays(d, op.id)} su pago · ${formatWhen(op.at)}`,
       });
     else if (op?.kind === "attendance")
       others.push({
         n: 0,
         ...op,
-        summary: `Asistencia de ${op.id}: ${op.value}`,
+        summary: `📋 ${await whoPays(d, op.id)} ${ATTENDANCE[op.value]}`,
       });
     else if (op?.kind === "patient") {
       // El consentimiento lo declara la operadora al aprobar el plan, que lo
@@ -93,14 +107,14 @@ export async function planFromMessage(
           alias: op.alias,
           phone: op.phone,
           consent,
-          summary: `Agregar paciente *${op.alias}* · ${formatPhone(op.phone)} · ${consent ? "acepta mensajes y cobros (lo confirmas al aprobar)" : "sin permiso para mensajes ni cobros"}`,
+          summary: `👤 Alta de *${op.alias}* · ${formatPhone(op.phone)}${consent ? "" : " · sin mensajes ni cobros"}`,
         });
     } else if (op?.kind === "remember" && d.origin === "text")
       // Lo que llega en medios puede venir de un paciente: nunca es memoria.
       others.push({
         n: 0,
         ...op,
-        summary: `Recordar sobre «${op.subject}»: ${op.fact}`,
+        summary: `🧠 Recordar: *${op.subject}*, ${op.fact}`,
       });
     else discarded++;
   }
@@ -128,7 +142,7 @@ export async function planFromMessage(
           n: 0,
           kind: "charge",
           chargeId: c.id,
-          summary: `Cobro ${describeDraft(c)}`,
+          summary: `💸 *$${formatPesos(c.amountMinor)}* a *${c.patient.alias}* · ${formatWhen(c.appointmentAt)} · ${c.concept}`,
         });
   }
   const room = MAX_PLAN_STEPS - steps.length;
@@ -138,9 +152,9 @@ export async function planFromMessage(
 
   const note = `${
     discarded > 0
-      ? `\nDescarté ${discarded} paso(s) no permitidos o inválidos.`
+      ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
       : ""
-  }${chargeProblem ? `\nCobro no preparado: ${chargeProblem}${others.some((o) => o.kind === "patient") ? " Aprueba primero el paciente y luego pídeme el cobro." : ""}` : ""}`;
+  }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}${others.some((o) => o.kind === "patient") ? " Aprueba primero el paciente y luego pídeme el cobro." : ""}` : ""}`;
   if (steps.length === 0)
     return `${prefix}${reply || "No hay acciones que proponer."}${note}`;
   if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
@@ -155,7 +169,10 @@ export async function planFromMessage(
     expiresAt: new Date(now.getTime() + 600_000).toISOString(),
     steps,
   });
-  return `${prefix}${reply ? `${reply}\n\n` : ""}*Plan* (aún no se envía nada):\n${steps
-    .map((s) => `${s.n}. ${s.summary}`)
-    .join("\n")}${note}\n\n${planQuestion(steps.length)}`;
+  const attests = steps.some((s) => s.kind === "patient" && s.consent)
+    ? "\nℹ️ Al confirmar, declaras que acepta mensajes y cobros."
+    : "";
+  return `${prefix}${reply ? `${reply}\n\n` : ""}${steps
+    .map((s) => `${stepNumber(s.n)} ${s.summary}`)
+    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}`;
 }

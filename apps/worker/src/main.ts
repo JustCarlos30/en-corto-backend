@@ -4,6 +4,7 @@ import {
   createMediaDownloader,
   kapsoChatScope,
   operatorDirectory,
+  sendKapsoTyping,
 } from "@yacayo/adapter-kapso";
 import { createProposalInterpreter } from "@yacayo/adapter-llm";
 import { connectTemplateStore } from "@yacayo/adapter-mongo";
@@ -143,6 +144,18 @@ async function main() {
                 ? { patientReplies: { store: replies, scope: patientScope } }
                 : {}),
               reply,
+              ...(cfg.mode === "live" && "apiKey" in business && business.apiKey
+                ? {
+                    typing: async (task) => {
+                      if (task.waMessageId)
+                        await sendKapsoTyping(
+                          business.apiKey,
+                          business.phoneNumberId,
+                          task.waMessageId,
+                        );
+                    },
+                  }
+                : {}),
             }),
           }
         : {}),
