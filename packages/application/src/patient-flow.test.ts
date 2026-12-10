@@ -174,6 +174,7 @@ function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
   const notes: string[] = [];
   const store = {
     activeFlow: vi.fn(async () => current),
+    patients: vi.fn(async () => [base.patient]),
     advanceFlow: vi.fn(
       async (_id: string, from: string, change: FlowChange) => {
         if (current.flow?.step !== from) return false;
@@ -442,5 +443,19 @@ describe("freeSlots", () => {
       "2026-12-12T09:00-06:00",
       "2026-12-14T09:00-06:00",
     ]);
+  });
+});
+
+describe("BAJA", () => {
+  it("closes the conversation without replying when consent was withdrawn", async () => {
+    const h = harness(at("codi"));
+    (h.store as unknown as { patients: unknown }).patients = vi.fn(async () => [
+      { ...base.patient, consent: false },
+    ]);
+    expect(
+      await handlePatientMessage(h.deps, h.message(button(B.codiSi))),
+    ).toBe(true);
+    expect(h.get().flow?.step).toBe("closed");
+    expect(h.sent).toEqual([]);
   });
 });

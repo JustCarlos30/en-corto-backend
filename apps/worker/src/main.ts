@@ -38,6 +38,7 @@ function paymentFlows(
   hasOperator: (id: string) => boolean,
   extras: Pick<PaymentPorts, "assistant" | "connections">,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
+  patientFlow: boolean,
 ) {
   const config = cfg.payments;
   const business = cfg.business;
@@ -78,7 +79,7 @@ function paymentFlows(
     now: () => new Date(),
     ...extras,
     // Flujo de cita (PATIENT_FLOW=on): en preview no se escribe a nadie.
-    ...(config.patientFlow && (kapsoApiKey || cfg.mode === "preview")
+    ...(patientFlow && (kapsoApiKey || cfg.mode === "preview")
       ? {
           patients: {
             send: createKapsoPatientSender({
@@ -145,6 +146,15 @@ async function main() {
       business && cfg.connections
         ? await mongo.openConnectionStore()
         : undefined;
+    // Una falla aquí (p. ej. permisos de Atlas) apaga solo el flujo de cita
+    // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
+    const patientInbox =
+      cfg.payments?.patientFlow && business
+        ? await mongo.openPatientInbox().catch(() => {
+            console.error("Patient inbox unavailable; patient flow paused");
+            return undefined;
+          })
+        : undefined;
     const payments =
       cfg.payments && reply && directory
         ? paymentFlows(
@@ -169,6 +179,7 @@ async function main() {
                 : {}),
             },
             clinicOf,
+            Boolean(patientInbox),
           )
         : undefined;
     // Cada cuenta activa opera su propio consultorio (ADR 0017).
@@ -201,6 +212,7 @@ async function main() {
                 : {}),
             },
             clinicOf,
+            Boolean(patientInbox),
           ))();
         flows.catch(() => tenants.delete(businessId));
         tenants.set(businessId, flows);
@@ -216,10 +228,6 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
-    const patientInbox =
-      payments && cfg.payments?.patientFlow
-        ? await mongo.openPatientInbox()
-        : undefined;
     const maintain =
       payments &&
       (async () => {
