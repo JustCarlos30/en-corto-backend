@@ -101,9 +101,10 @@ describe("página de alta (ADR 0017)", () => {
   });
 
   it("el HTML no tiene scripts ni estilos en línea", () => {
-    const scripts = signupPage.match(/<script\b[^>]*>/g) ?? [];
+    const scripts = signupPage.match(/<script\b[^>]*>/gi) ?? [];
     expect(scripts).toEqual(['<script src="/alta.js">']);
-    expect(signupPage).not.toMatch(/<script[^>]*>[^<]+<\/script>/);
+    // Un <script> con contenido (en línea), en cualquier combinación de mayúsculas.
+    expect(signupPage).not.toMatch(/<script\b[^>]*>\s*[^\s<]/i);
     expect(signupPage).not.toMatch(/<style\b/i);
     expect(signupPage).not.toMatch(/\sstyle=/i);
     expect(signupPage).not.toMatch(/\son[a-z]+=/i);
