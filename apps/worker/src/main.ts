@@ -146,6 +146,21 @@ async function main() {
       business && cfg.connections
         ? await mongo.openConnectionStore()
         : undefined;
+    // Las desconexiones pedidas desde el panel web (solo la plataforma tiene
+    // panel) se atienden aquí: el worker es el único que descifra el token.
+    const platformConnections =
+      business && cfg.connections && connectionRequests
+        ? createConnectionFlows(
+            cfg.connections,
+            {
+              requests: connectionRequests,
+              connections: connectionRequests,
+              queue: connectionRequests,
+            },
+            business,
+            cfg.mode,
+          )
+        : undefined;
     // Una falla aquí (p. ej. permisos de Atlas) apaga solo el flujo de cita
     // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
     const patientInbox =
@@ -164,18 +179,8 @@ async function main() {
             hasOperator,
             {
               ...(platformAssistant ? { assistant: platformAssistant } : {}),
-              ...(business && cfg.connections && connectionRequests
-                ? {
-                    connections: createConnectionFlows(
-                      cfg.connections,
-                      {
-                        requests: connectionRequests,
-                        connections: connectionRequests,
-                      },
-                      business,
-                      cfg.mode,
-                    ),
-                  }
+              ...(platformConnections
+                ? { connections: platformConnections }
                 : {}),
             },
             clinicOf,
@@ -231,7 +236,13 @@ async function main() {
     const maintain =
       payments &&
       (async () => {
-        // Mensajes de pacientes primero: son conversaciones en vivo.
+        // Desconexiones del panel antes que nada: la operadora ya quitó el
+        // acceso y su token no debe seguir en uso. Una falla aquí no detiene
+        // el resto del ciclo (se reintenta en el siguiente).
+        await platformConnections?.disconnectRequested().catch(() => {
+          console.error("Panel disconnects failed; retrying next tick");
+        });
+        // Luego los mensajes de pacientes: son conversaciones en vivo.
         for (let i = 0; patientInbox && i < 20; i++) {
           const message = await patientInbox.claim(new Date());
           if (!message) break;

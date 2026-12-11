@@ -9,6 +9,7 @@ import { createMcpClient } from "@yacayo/adapter-mcp";
 import {
   type ChatTask,
   type ConnectedSkill,
+  type ConnectionCloseQueue,
   type ConnectionOperation,
   type ConnectionStore,
   type McpCaller,
@@ -18,6 +19,7 @@ import {
   disconnect,
   mcpCalendarWriter,
   mcpSkills,
+  processPanelDisconnects,
   requestConnection,
 } from "@yacayo/application";
 import type { readWorkerConfig } from "@yacayo/config";
@@ -33,10 +35,15 @@ export type ConnectionFlows = ReturnType<typeof createConnectionFlows>;
  *
  * `requests` guarda los enlaces de un uso (plataforma); `connections` es el
  * consultorio de la operadora (ADR 0017): sus tokens no se mezclan.
+ * `queue` (opcional) son las desconexiones pedidas desde el panel web.
  */
 export function createConnectionFlows(
   config: Config,
-  stores: { requests: ConnectionStore; connections: ConnectionStore },
+  stores: {
+    requests: ConnectionStore;
+    connections: ConnectionStore;
+    queue?: ConnectionCloseQueue;
+  },
   business: { businessId: string; origin: string },
   mode: TestMode,
   mcp: McpCaller = createMcpClient(),
@@ -74,10 +81,16 @@ export function createConnectionFlows(
       return null;
     }
   };
+  const queue = stores.queue;
   return {
     sources,
     calendar,
     busy,
+    /** Revoca las conexiones que la operadora quitó desde el panel. */
+    disconnectRequested: async () =>
+      queue
+        ? processPanelDisconnects({ ...base, queue, now: () => new Date() })
+        : 0,
     async handle(
       op: ConnectionOperation,
       task: ChatTask,

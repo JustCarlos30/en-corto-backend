@@ -132,6 +132,7 @@ export { planFromMessage } from "./use-cases/plan-from-message.js";
 export {
   CONNECTION_LINK_MS,
   CONNECTION_PROVIDERS,
+  type ConnectionCloseQueue,
   type ConnectionProvider,
   type ConnectionStatus,
   type ConnectionStore,
@@ -171,6 +172,20 @@ export {
   requestConnection,
   startConnection,
 } from "./use-cases/connections.js";
+export {
+  PANEL_PROVIDERS,
+  type PanelConnection,
+  type PanelConnectionState,
+  type PanelFact,
+  type PanelMemoryStore,
+  connectFromSession,
+  forgetPanelFact,
+  isPanelProvider,
+  listPanelMemory,
+  panelConnections,
+  processPanelDisconnects,
+  requestPanelDisconnect,
+} from "./use-cases/panel-connections.js";
 export {
   PANEL_IMPORT_LIMIT,
   type PanelStore,

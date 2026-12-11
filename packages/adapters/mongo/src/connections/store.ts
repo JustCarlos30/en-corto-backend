@@ -1,4 +1,5 @@
 import type {
+  ConnectionCloseQueue,
   ConnectionProvider,
   ConnectionStore,
   ConnectionSummary,
@@ -26,6 +27,11 @@ type ConnectionDoc = Scope &
     connectedAt: Date;
     closedBy?: string;
     closedAt?: Date;
+    /** Desconexión pedida desde el panel; el worker la atiende. */
+    closeRequestedBy?: string;
+    closeRequestedAt?: Date;
+    /** El proveedor no confirmó la revocación al cerrar. */
+    revokeUnconfirmed?: boolean;
   };
 
 const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
@@ -33,7 +39,7 @@ const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
 export async function openConnectionStore(
   db: Db,
   scope: Scope,
-): Promise<ConnectionStore> {
+): Promise<ConnectionStore & ConnectionCloseQueue> {
   const requests = db.collection<RequestDoc>("oauth_requests");
   const connections = db.collection<ConnectionDoc>("oauth_connections");
   const key = (...parts: string[]) =>
@@ -56,6 +62,8 @@ export async function openConnectionStore(
     status: doc.status,
     connectedBy: doc.connectedBy,
     connectedAt: doc.connectedAt.toISOString(),
+    ...(doc.closeRequestedAt ? { closing: true } : {}),
+    ...(doc.revokeUnconfirmed ? { revokeUnconfirmed: true } : {}),
   });
   return {
     async issue(request, now) {
@@ -134,16 +142,50 @@ export async function openConnectionStore(
         options,
       );
     },
-    async close(provider, status, by, now) {
+    async close(provider, status, by, now, outcome) {
+      const unconfirmed = outcome?.revokeConfirmed === false;
       const result = await connections.updateOne(
         { _id: key(provider), ...scope, status: "active" },
         {
-          $set: { status, closedBy: by, closedAt: now },
-          $unset: { refreshToken: "" },
+          $set: {
+            status,
+            closedBy: by,
+            closedAt: now,
+            ...(unconfirmed ? { revokeUnconfirmed: true } : {}),
+          },
+          $unset: {
+            refreshToken: "",
+            closeRequestedBy: "",
+            closeRequestedAt: "",
+            ...(unconfirmed ? {} : { revokeUnconfirmed: "" }),
+          },
         },
         options,
       );
       return result.modifiedCount === 1;
+    },
+    async requestClose(provider, by, now) {
+      // Solo marca: el token sigue cifrado hasta que el worker lo revoca.
+      const result = await connections.updateOne(
+        { _id: key(provider), ...scope, status: "active" },
+        { $set: { closeRequestedBy: by, closeRequestedAt: now } },
+        options,
+      );
+      return result.matchedCount === 1;
+    },
+    async pendingClose() {
+      const docs = await connections
+        .find(
+          { ...scope, status: "active", closeRequestedAt: { $exists: true } },
+          { projection: { _id: 0, provider: 1, closeRequestedBy: 1 } },
+        )
+        .sort({ closeRequestedAt: 1 })
+        .limit(20)
+        .toArray();
+      return docs.map((d) => ({
+        provider: d.provider,
+        by: d.closeRequestedBy ?? "panel",
+      }));
     },
     async list() {
       const docs = await connections

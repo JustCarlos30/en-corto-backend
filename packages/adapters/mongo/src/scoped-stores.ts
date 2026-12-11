@@ -1,12 +1,14 @@
 import type {
   AssistantStore,
   BusinessAuthStore,
+  ConnectionCloseQueue,
   ConnectionStore,
   OperatorChatStore,
   PaymentStore,
   TestReplyStore,
 } from "@yacayo/application";
 import type { Db } from "mongodb";
+import { openBusinessMemory } from "./assistant/memory.js";
 import { openAssistantStore } from "./assistant/store.js";
 import { openBusinessAuthStore } from "./business-access/store.js";
 import { openConnectionStore } from "./connections/store.js";
@@ -29,7 +31,16 @@ export function scopedStores(db: Db, tenant?: Tenant) {
       if (!tenant) throw new Error("Business required");
       return openAssistantStore(db, tenant);
     },
-    openConnectionStore: (): Promise<ConnectionStore> => {
+    /** Memoria del negocio para el panel: solo business_memory. */
+    openBusinessMemory: (): Promise<
+      Pick<AssistantStore, "recall" | "forget">
+    > => {
+      if (!tenant) throw new Error("Business required");
+      return openBusinessMemory(db, tenant);
+    },
+    openConnectionStore: (): Promise<
+      ConnectionStore & ConnectionCloseQueue
+    > => {
       if (!tenant) throw new Error("Business required");
       return openConnectionStore(db, tenant);
     },

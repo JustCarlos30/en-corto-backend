@@ -34,6 +34,13 @@ export type ConnectionSummary = {
   status: ConnectionStatus;
   connectedBy: string;
   connectedAt: string;
+  /** Desconexión pedida desde el panel; el worker la revoca y la cierra. */
+  closing?: boolean;
+  /**
+   * Cerrada aquí, pero el proveedor no confirmó la revocación: el permiso puede
+   * seguir vivo en la cuenta y la operadora debe quitarlo a mano.
+   */
+  revokeUnconfirmed?: boolean;
 };
 export type StoredConnection = ConnectionSummary & { refreshToken?: Sealed };
 
@@ -68,12 +75,32 @@ export interface ConnectionStore {
   save(connection: StoredConnection): Promise<void>;
   get(provider: ConnectionProvider): Promise<StoredConnection | null>;
   rotate(provider: ConnectionProvider, refreshToken: Sealed): Promise<void>;
-  /** Pasa a revoked/invalid y borra el token cifrado. */
+  /**
+   * Pasa a revoked/invalid y borra el token cifrado. `revokeConfirmed: false`
+   * deja constancia de que el proveedor no confirmó la revocación.
+   */
   close(
     provider: ConnectionProvider,
     status: "revoked" | "invalid",
     by: string,
     now: Date,
+    outcome?: { revokeConfirmed: boolean },
   ): Promise<boolean>;
   list(): Promise<ConnectionSummary[]>;
+}
+
+/**
+ * Cola de desconexiones del panel. Solo el worker descifra el token, así que
+ * el API marca la conexión activa y el worker revoca ante el proveedor y la
+ * cierra (`close` borra la marca). Sin colección nueva ni permisos de borrado.
+ */
+export interface ConnectionCloseQueue {
+  /** Marca la conexión activa para desconectar; false si no hay activa. */
+  requestClose(
+    provider: ConnectionProvider,
+    by: string,
+    now: Date,
+  ): Promise<boolean>;
+  /** Conexiones activas con desconexión pedida (las más antiguas primero). */
+  pendingClose(): Promise<{ provider: ConnectionProvider; by: string }[]>;
 }

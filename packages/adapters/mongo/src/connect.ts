@@ -4,6 +4,7 @@ import type {
   BusinessAuthStore,
   BusinessUsage,
   ClaimChatTemplate,
+  ConnectionCloseQueue,
   ConnectionStore,
   OperatorChatStore,
   PatientInbox,
@@ -37,7 +38,9 @@ export async function connectTemplateStore(
   close: () => Promise<void>;
   openPaymentStore: () => Promise<PaymentStore>;
   openAssistantStore: () => Promise<AssistantStore>;
-  openConnectionStore: () => Promise<ConnectionStore>;
+  openConnectionStore: () => Promise<ConnectionStore & ConnectionCloseQueue>;
+  /** Memoria del negocio para el panel: lee y olvida, nada más. */
+  openBusinessMemory: () => Promise<Pick<AssistantStore, "recall" | "forget">>;
   /** Cuentas por número del bot (ADR 0017). */
   openAccountStore: () => Promise<AccountStore>;
   /**
