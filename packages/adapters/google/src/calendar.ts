@@ -1,11 +1,10 @@
 import type { McpServerSpec } from "@yacayo/application";
+import { GOOGLE_CALENDAR_API } from "./calendar-rest.js";
 import { field, text } from "./http.js";
 
-// Google Calendar por su servidor MCP oficial (ADR 0018). Dos herramientas
-// de lectura para el modelo y create_event solo para citas aprobadas;
-// update/delete_event y respond_to_event no están en la lista.
-
-export const GOOGLE_CALENDAR_MCP = "https://calendarmcp.googleapis.com/mcp/v1";
+// Google Calendar por su API REST (createGoogleCalendarRest), con la lista
+// fija de herramientas de la ADR 0018: dos de lectura para el modelo y
+// create_event solo para citas aprobadas. Nada de editar ni borrar eventos.
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_EVENTS = 50;
@@ -60,7 +59,7 @@ export function busyIntervals(raw: string): { start: string; end: string }[] {
     });
 }
 
-/** Argumentos de list_events para un rango de días (sin desfase: zona de la cuenta). */
+/** Argumentos de list_events para un rango de días (hora de México). */
 export const listEventsRange = (fromDay: string, toDay: string) => ({
   startTime: `${fromDay}T00:00:00`,
   endTime: `${toDay}T23:59:59`,
@@ -68,9 +67,9 @@ export const listEventsRange = (fromDay: string, toDay: string) => ({
   pageSize: 250,
 });
 
-export const googleCalendarMcp: McpServerSpec = {
+export const googleCalendar: McpServerSpec = {
   provider: "google-calendar",
-  url: GOOGLE_CALENDAR_MCP,
+  url: GOOGLE_CALENDAR_API,
   reads: [
     {
       spec: {
@@ -89,7 +88,7 @@ export const googleCalendarMcp: McpServerSpec = {
         const day = typeof input.day === "string" ? input.day : "";
         if (!DAY.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)))
           return "Fecha inválida; usa AAAA-MM-DD.";
-        // Sin desfase: el servidor usa la zona horaria de la cuenta.
+        // Sin desfase: el cliente REST lo completa con la hora de México.
         return {
           startTime: `${day}T00:00:00`,
           endTime: `${day}T23:59:59`,
