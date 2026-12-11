@@ -2,10 +2,10 @@ import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
 import {
   busyIntervals,
   createGoogleCalendarOAuth,
-  createGoogleCalendarRest,
-  googleCalendar,
+  googleCalendarMcp,
   listEventsRange,
 } from "@yacayo/adapter-google";
+import { createMcpClient } from "@yacayo/adapter-mcp";
 import {
   type ChatTask,
   type ConnectedSkill,
@@ -39,7 +39,7 @@ export function createConnectionFlows(
   stores: { requests: ConnectionStore; connections: ConnectionStore },
   business: { businessId: string; origin: string },
   mode: TestMode,
-  mcp: McpCaller = createGoogleCalendarRest(),
+  mcp: McpCaller = createMcpClient(),
 ) {
   const google = createGoogleCalendarOAuth({
     clientId: config.clientId,
@@ -54,15 +54,15 @@ export function createConnectionFlows(
     mode,
   };
   const token = () => accessToken({ ...base, now: () => new Date() });
-  const sources: ConnectedSkill[] = mcpSkills(googleCalendar, mcp, token);
-  const calendar = mcpCalendarWriter(googleCalendar, mcp, token);
+  const sources: ConnectedSkill[] = mcpSkills(googleCalendarMcp, mcp, token);
+  const calendar = mcpCalendarWriter(googleCalendarMcp, mcp, token);
   /** Intervalos ocupados entre dos días; null si no hay calendario conectado. */
   const busy = async (fromDay: string, toDay: string) => {
     const accessToken = await token();
     if (!accessToken) return null;
     try {
       const result = await mcp.callTool(
-        googleCalendar.url,
+        googleCalendarMcp.url,
         "list_events",
         listEventsRange(fromDay, toDay),
         accessToken,

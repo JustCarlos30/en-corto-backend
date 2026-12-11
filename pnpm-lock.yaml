@@ -127,6 +127,9 @@ importers:
       '@yacayo/adapter-llm':
         specifier: workspace:*
         version: link:../../packages/adapters/llm
+      '@yacayo/adapter-mcp':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mcp
       '@yacayo/adapter-mongo':
         specifier: workspace:*
         version: link:../../packages/adapters/mongo
