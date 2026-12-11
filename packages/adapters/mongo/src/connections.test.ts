@@ -127,4 +127,34 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     expect(await store.pendingClose()).toEqual([]);
     expect((await store.list())[0]?.closing).toBeUndefined();
   });
+
+  it("records when the provider did not confirm the revocation; reconnecting clears it", async () => {
+    const store = await openConnectionStore(db, {
+      businessId: "e",
+      mode: "live",
+    });
+    const save = () =>
+      store.save({
+        provider: "google-calendar",
+        account: "agenda@e.example",
+        scopes: ["calendar.readonly"],
+        status: "active",
+        connectedBy: "op",
+        connectedAt: now.toISOString(),
+        refreshToken: { ciphertext: "sealed", key: "k" },
+      });
+    await save();
+    await store.close("google-calendar", "revoked", "op", now, {
+      revokeConfirmed: false,
+    });
+    const [closed] = await store.list();
+    expect(closed?.status).toBe("revoked");
+    expect(closed?.revokeUnconfirmed).toBe(true);
+    await save();
+    expect((await store.list())[0]?.revokeUnconfirmed).toBeUndefined();
+    await store.close("google-calendar", "revoked", "op", now, {
+      revokeConfirmed: true,
+    });
+    expect((await store.list())[0]?.revokeUnconfirmed).toBeUndefined();
+  });
 });

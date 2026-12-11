@@ -163,20 +163,28 @@ async function main() {
           }
         : {}),
       ...(panel
-        ? {
-            panel,
+        ? await (async () => {
             // Conexiones y memoria del consultorio de la plataforma (ADR 0018).
-            memory: await mongo.openBusinessMemory(),
-            ...(connectionsConfig && requests
-              ? {
-                  panelConnections: createPanelConnections(
-                    connectionsConfig,
-                    requests,
-                    business.origin,
-                  ),
-                }
-              : {}),
-          }
+            // La memoria es opcional: sin permisos en Atlas el panel la muestra
+            // como no disponible y el resto de la API sigue arriba.
+            const memory = await mongo.openBusinessMemory().catch(() => {
+              console.error("Business memory unavailable; panel memory off");
+              return undefined;
+            });
+            return {
+              panel,
+              ...(memory ? { memory } : {}),
+              ...(connectionsConfig && requests
+                ? {
+                    panelConnections: createPanelConnections(
+                      connectionsConfig,
+                      requests,
+                      business.origin,
+                    ),
+                  }
+                : {}),
+            };
+          })()
         : {}),
       ...(cfg.token ? { token: cfg.token } : {}),
       ...(receiver

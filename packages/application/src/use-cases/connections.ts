@@ -158,7 +158,14 @@ export async function accessToken(d: {
   now: () => Date;
 }): Promise<string | null> {
   const connection = await d.store.get(d.provider.provider);
-  if (connection?.status !== "active" || !connection.refreshToken) return null;
+  // Con desconexión pedida desde el panel el token ya no se usa, aunque el
+  // worker todavía no lo revoque.
+  if (
+    connection?.status !== "active" ||
+    connection.closing ||
+    !connection.refreshToken
+  )
+    return null;
   const aad = connectionAad(d.businessId, d.mode, d.provider.provider);
   const refreshToken = await d.cipher.open(connection.refreshToken, aad);
   const result = await d.provider.refresh(refreshToken);
@@ -200,7 +207,9 @@ export async function disconnect(d: {
     } catch {
       revoked = false;
     }
-  await d.store.close(d.provider.provider, "revoked", d.operatorId, d.now);
+  await d.store.close(d.provider.provider, "revoked", d.operatorId, d.now, {
+    revokeConfirmed: revoked,
+  });
   return revoked
     ? `${label} desconectado: revocamos el acceso y borramos el token.`
     : `${label} desconectado aquí y borramos el token, pero el proveedor no confirmó la revocación. Quita el acceso de En Corto desde la configuración de seguridad de tu cuenta.`;

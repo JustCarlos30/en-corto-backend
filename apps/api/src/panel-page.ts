@@ -214,6 +214,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 // ---------- Conexiones
 const fmtDay = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : new Intl.DateTimeFormat("es-MX", {timeZone:"America/Mexico_City", dateStyle:"medium"}).format(d); };
 const STATES = {active:["Activa","ok"], closing:["Desconectando…","wait"], invalid:["Vencida","off"], disconnected:["Desconectada","off"]};
+const UNCONFIRMED = "Quita el acceso de En Corto desde la configuración de seguridad de tu cuenta de Google";
 let polling = null;
 let pollUntil = 0;
 let pending = null;
@@ -225,12 +226,13 @@ async function loadConnections() {
   $("conn-off").hidden = available;
   $("conn-list").replaceChildren(...connections.map((c) => {
     const [label, tone] = STATES[c.state] || STATES.disconnected;
-    const detail = c.state === "disconnected" ? "Sin conectar" : (c.account || "") + (c.connectedAt ? " · desde " + fmtDay(c.connectedAt) : "");
+    const detail = c.revokeUnconfirmed ? UNCONFIRMED + (c.account ? " (" + c.account + ")" : "") + "."
+      : c.state === "disconnected" ? "Sin conectar" : (c.account || "") + (c.connectedAt ? " · desde " + fmtDay(c.connectedAt) : "");
     const action = c.state === "active" ? el("button", {className:"ghost small", type:"button", textContent:"Desconectar", onclick:() => askDisconnect(c)})
       : c.state === "closing" ? ""
       : el("button", {className:"primary small", type:"button", textContent:c.state === "invalid" ? "Volver a conectar" : "Conectar " + c.name, onclick:(e) => connect(c, e.target)});
     return el("li", {className:"item"},
-      el("div", {className:"who"}, el("strong", {textContent:c.name}), el("span", {className:"muted", textContent:detail})),
+      el("div", {className:"who"}, el("strong", {textContent:c.name}), el("span", {className:c.revokeUnconfirmed ? "muted wrap" : "muted", textContent:detail})),
       el("span", {className:"badge " + tone, textContent:label}), action);
   }));
   // «Desconectando…» hasta que el worker confirme; se deja de preguntar a los 2 minutos.
@@ -238,7 +240,13 @@ async function loadConnections() {
   if (connections.some((c) => c.state === "closing")) {
     if (Date.now() < pollUntil) polling = setTimeout(() => loadConnections().catch(() => {}), 3000);
     else status("La desconexión sigue en proceso. Vuelve a abrir esta pestaña en un momento.");
-  } else if (pollUntil) { pollUntil = 0; status("Desconectado. Borramos el token de acceso."); }
+  } else if (pollUntil) {
+    pollUntil = 0;
+    // Google puede no confirmar la revocación: entonces el permiso sigue vivo en su cuenta.
+    status(connections.some((c) => c.revokeUnconfirmed)
+      ? "Desconectado aquí y borramos el token, pero Google no confirmó la revocación. " + UNCONFIRMED + "."
+      : "Desconectado. Revocamos el acceso con Google y borramos el token.");
+  }
 }
 async function connect(c, button) {
   button.disabled = true;

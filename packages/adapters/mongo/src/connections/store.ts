@@ -30,6 +30,8 @@ type ConnectionDoc = Scope &
     /** Desconexión pedida desde el panel; el worker la atiende. */
     closeRequestedBy?: string;
     closeRequestedAt?: Date;
+    /** El proveedor no confirmó la revocación al cerrar. */
+    revokeUnconfirmed?: boolean;
   };
 
 const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
@@ -61,6 +63,7 @@ export async function openConnectionStore(
     connectedBy: doc.connectedBy,
     connectedAt: doc.connectedAt.toISOString(),
     ...(doc.closeRequestedAt ? { closing: true } : {}),
+    ...(doc.revokeUnconfirmed ? { revokeUnconfirmed: true } : {}),
   });
   return {
     async issue(request, now) {
@@ -139,15 +142,22 @@ export async function openConnectionStore(
         options,
       );
     },
-    async close(provider, status, by, now) {
+    async close(provider, status, by, now, outcome) {
+      const unconfirmed = outcome?.revokeConfirmed === false;
       const result = await connections.updateOne(
         { _id: key(provider), ...scope, status: "active" },
         {
-          $set: { status, closedBy: by, closedAt: now },
+          $set: {
+            status,
+            closedBy: by,
+            closedAt: now,
+            ...(unconfirmed ? { revokeUnconfirmed: true } : {}),
+          },
           $unset: {
             refreshToken: "",
             closeRequestedBy: "",
             closeRequestedAt: "",
+            ...(unconfirmed ? {} : { revokeUnconfirmed: "" }),
           },
         },
         options,

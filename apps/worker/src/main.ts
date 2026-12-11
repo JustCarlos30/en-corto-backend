@@ -236,7 +236,13 @@ async function main() {
     const maintain =
       payments &&
       (async () => {
-        // Mensajes de pacientes primero: son conversaciones en vivo.
+        // Desconexiones del panel antes que nada: la operadora ya quitó el
+        // acceso y su token no debe seguir en uso. Una falla aquí no detiene
+        // el resto del ciclo (se reintenta en el siguiente).
+        await platformConnections?.disconnectRequested().catch(() => {
+          console.error("Panel disconnects failed; retrying next tick");
+        });
+        // Luego los mensajes de pacientes: son conversaciones en vivo.
         for (let i = 0; patientInbox && i < 20; i++) {
           const message = await patientInbox.claim(new Date());
           if (!message) break;
@@ -250,7 +256,6 @@ async function main() {
             await patientInbox.finish(message.id, new Date());
           }
         }
-        await platformConnections?.disconnectRequested();
         await payments.maintain();
         const ids = new Set(
           (registry?.businesses() ?? []).flatMap(([, e]) =>

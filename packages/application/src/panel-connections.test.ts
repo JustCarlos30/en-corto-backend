@@ -6,6 +6,7 @@ import {
   type PanelMemoryStore,
   type StoredConnection,
   type TokenCipher,
+  accessToken,
   completeConnection,
   connectFromSession,
   forgetPanelFact,
@@ -69,7 +70,7 @@ function fakeStore() {
       return connection;
     },
     async rotate() {},
-    async close(_p, status) {
+    async close(_p, status, _by, _at, outcome) {
       if (connection?.status !== "active") return false;
       const {
         refreshToken: _,
@@ -77,7 +78,13 @@ function fakeStore() {
         closing: ___,
         ...rest
       } = connection;
-      connection = { ...rest, status };
+      connection = {
+        ...rest,
+        status,
+        ...(outcome?.revokeConfirmed === false
+          ? { revokeUnconfirmed: true }
+          : {}),
+      };
       return true;
     },
     async list() {
@@ -270,6 +277,94 @@ describe("panel: conexiones", () => {
     expect(m.connection()?.status).toBe("revoked");
     expect(m.connection()?.refreshToken).toBeUndefined();
     expect(await processPanelDisconnects(deps)).toBe(0);
+    expect(panelConnections(await m.store.list())[0]).toEqual({
+      provider: "google-calendar",
+      name: "Google Calendar",
+      state: "disconnected",
+    });
+  });
+
+  // Regresión: con la desconexión pedida, el token ya no se usa aunque el
+  // worker todavía no la haya procesado.
+  it("una conexión marcada para desconectar no entrega access token", async () => {
+    const m = fakeStore();
+    const google = fakeGoogle();
+    await m.store.save({
+      provider: "google-calendar",
+      account: "a@e.example",
+      scopes: ["calendar.events"],
+      status: "active",
+      connectedBy: "op",
+      connectedAt: now.toISOString(),
+      refreshToken: await cipher.seal(
+        "refresh-secret",
+        JSON.stringify(["encorto.oauth.v1", "b", "live", "google-calendar"]),
+      ),
+    });
+    const deps = {
+      store: m.store,
+      provider: google,
+      cipher,
+      businessId: "b",
+      mode: "live",
+      now: () => now,
+    };
+    expect(await accessToken(deps)).toBe("fresh");
+    await requestPanelDisconnect({
+      queue: m.store,
+      provider: "google-calendar",
+      operatorId: "op",
+      now,
+    });
+    vi.mocked(google.refresh).mockClear();
+    expect(await accessToken(deps)).toBeNull();
+    expect(google.refresh).not.toHaveBeenCalled();
+  });
+
+  // Regresión: si Google no confirma la revocación, el panel lo dice y pide
+  // quitar el acceso a mano.
+  it("si Google no confirma la revocación, el panel lo avisa", async () => {
+    const m = fakeStore();
+    const google = fakeGoogle();
+    vi.mocked(google.revoke).mockResolvedValue(false);
+    await m.store.save({
+      provider: "google-calendar",
+      account: "a@e.example",
+      scopes: ["calendar.events"],
+      status: "active",
+      connectedBy: "op",
+      connectedAt: now.toISOString(),
+      refreshToken: await cipher.seal(
+        "refresh-secret",
+        JSON.stringify(["encorto.oauth.v1", "b", "live", "google-calendar"]),
+      ),
+    });
+    await requestPanelDisconnect({
+      queue: m.store,
+      provider: "google-calendar",
+      operatorId: "op",
+      now,
+    });
+    expect(
+      await processPanelDisconnects({
+        queue: m.store,
+        store: m.store,
+        provider: google,
+        cipher,
+        businessId: "b",
+        mode: "live",
+        now: () => now,
+      }),
+    ).toBe(1);
+    expect(m.connection()?.status).toBe("revoked");
+    expect(m.connection()?.refreshToken).toBeUndefined();
+    expect(panelConnections(await m.store.list())[0]).toEqual({
+      provider: "google-calendar",
+      name: "Google Calendar",
+      state: "disconnected",
+      account: "a@e.example",
+      revokeUnconfirmed: true,
+    });
   });
 });
 

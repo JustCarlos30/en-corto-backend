@@ -468,6 +468,41 @@ describe("panel web", () => {
     ).toBe(404);
   });
 
+  it("si Google no confirmó la revocación, la lista y el script lo avisan", async () => {
+    const api = await panelFixture();
+    const cookie = await api.login();
+    api.setConnection({
+      state: "disconnected",
+      account: "agenda@e.example",
+      revokeUnconfirmed: true,
+    });
+    const list = (await (
+      await api.request("/panel/api/conexiones", { headers: { cookie } })
+    ).json()) as { connections: PanelConnection[] };
+    expect(list.connections[0]).toMatchObject({
+      state: "disconnected",
+      revokeUnconfirmed: true,
+    });
+    expect(panelScript).toContain("revokeUnconfirmed");
+    expect(panelScript).toContain("Google no confirmó la revocación");
+    expect(panelScript).toContain("Quita el acceso de En Corto");
+  });
+
+  it("sin memoria disponible el panel sigue y la pestaña la marca no disponible", async () => {
+    const api = await panelFixture([], { memory: false });
+    const cookie = await api.login();
+    const memory = await api.request("/panel/api/memoria", {
+      headers: { cookie },
+    });
+    expect(await memory.json()).toEqual({ available: false, facts: [] });
+    const list = await api.request("/panel/api/conexiones", {
+      headers: { cookie },
+    });
+    expect(((await list.json()) as { available: boolean }).available).toBe(
+      true,
+    );
+  });
+
   it("el script del panel no usa innerHTML ni eval", () => {
     expect(panelScript).not.toMatch(
       /innerHTML|outerHTML|insertAdjacentHTML|eval\(|new Function/,

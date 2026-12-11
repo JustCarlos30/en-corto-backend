@@ -30,6 +30,11 @@ export type PanelConnection = {
   /** Cuenta conectada; solo si la conexión sigue vigente o vencida. */
   account?: string;
   connectedAt?: string;
+  /**
+   * Desconectada aquí, pero Google no confirmó que quitó el acceso: la
+   * operadora debe quitarlo desde su cuenta.
+   */
+  revokeUnconfirmed?: boolean;
 };
 
 export const isPanelProvider = (value: unknown): value is ConnectionProvider =>
@@ -41,8 +46,17 @@ export function panelConnections(list: ConnectionSummary[]): PanelConnection[] {
     (provider) => {
       const c = list.find((x) => x.provider === provider);
       const name = PANEL_PROVIDERS[provider];
-      if (!c || c.status === "revoked")
-        return { provider, name, state: "disconnected" };
+      if (!c) return { provider, name, state: "disconnected" };
+      if (c.status === "revoked")
+        return c.revokeUnconfirmed
+          ? {
+              provider,
+              name,
+              state: "disconnected",
+              account: c.account,
+              revokeUnconfirmed: true,
+            }
+          : { provider, name, state: "disconnected" };
       return {
         provider,
         name,
