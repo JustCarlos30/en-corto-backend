@@ -1,11 +1,8 @@
 export {
-  GOOGLE_CALENDAR_API,
-  createGoogleCalendarRest,
-} from "./calendar-rest.js";
-export {
+  GOOGLE_CALENDAR_MCP,
   busyIntervals,
-  googleCalendar,
+  googleCalendarMcp,
   listEventsRange,
   shapeEvents,
-} from "./calendar.js";
+} from "./mcp.js";
 export { CALENDAR_SCOPES, createGoogleCalendarOAuth } from "./oauth.js";
