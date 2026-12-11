@@ -43,5 +43,23 @@ export function createApiWebLogin(
         hasOperator,
         now,
       }),
+    owner: (sub) => store.activeOperator(sub),
   };
+}
+
+/**
+ * Abre el almacén de Entrar con Google sin tumbar el arranque: si faltan
+ * permisos en Atlas (createIndex Unauthorized), el login con Google queda
+ * apagado y el resto de la API sigue arriba.
+ */
+export async function openOptionalWebLogin(
+  open: () => Promise<WebLoginStore>,
+  log: (message: string) => void = console.error,
+): Promise<WebLoginStore | undefined> {
+  try {
+    return await open();
+  } catch {
+    log("Web login unavailable; Google login off");
+    return undefined;
+  }
 }

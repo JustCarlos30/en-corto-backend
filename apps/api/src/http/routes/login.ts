@@ -157,11 +157,30 @@ export function loginRoute(
           ? await login.complete(state, bound[0] ?? "", code, at)
           : { kind: query.has("error") ? "failed" : "rejected" };
       if (result.kind !== "session") {
-        redirect(res, `/panel#login=${OUTCOME[result.kind]}`, [clear]);
+        // El código de la vinculación pendiente se muestra en su pantalla y
+        // se repite en la confirmación de WhatsApp.
+        const code =
+          result.kind === "pending" && /^\d{4}$/.test(result.code)
+            ? `&codigo=${result.code}`
+            : "";
+        redirect(res, `/panel#login=${OUTCOME[result.kind]}${code}`, [clear]);
         return true;
       }
       // La operadora se revalida al abrir la sesión (fija o cuenta activa).
-      const session = await sessions.open(result.operatorId, clock.date());
+      // El state, el PKCE y el código ya se consumieron: si abrir la sesión
+      // falla, vuelve al panel con un error en vez de un 500.
+      let session: string | null;
+      try {
+        session = await sessions.open(
+          result.operatorId,
+          clock.date(),
+          result.identity,
+        );
+      } catch {
+        signal("web_login_unavailable", at);
+        redirect(res, "/panel#login=error", [clear]);
+        return true;
+      }
       redirect(
         res,
         session ? "/panel" : "/panel#login=sin-vincular",

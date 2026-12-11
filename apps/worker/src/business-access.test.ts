@@ -5,7 +5,10 @@ import {
 } from "@yacayo/adapter-kapso";
 import { GOOGLE_LINK_ANSWER } from "@yacayo/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createOperatorReply } from "./business-access.js";
+import {
+  createOperatorReply,
+  openOptionalWebLogin,
+} from "./business-access.js";
 
 const fs = vi.hoisted(() => ({
   mkdir: vi.fn(),
@@ -176,6 +179,19 @@ describe("operator replies", () => {
     expect(fallback).toMatchObject({ type: "text", text: { body: text } });
   });
 
+  it("ties the confirmation buttons to that prompt's id", async () => {
+    const reply = createOperatorReply({ ...config, mode: "live" });
+    const id = "0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c";
+    const text = `¿Vinculo tu Google *a***@gmail.com*?${GOOGLE_LINK_ANSWER}`;
+    await reply(operatorId, `google-${id}`, text);
+    const sent = JSON.parse(transport.mock.calls[0]?.[1].body);
+    expect(
+      sent.interactive.action.buttons.map(
+        (b: { reply: { id: string } }) => b.reply.id,
+      ),
+    ).toEqual([`google_si:${id}`, `google_no:${id}`]);
+  });
+
   it("rejects symlink directories and multiply-linked files before writing", async () => {
     const reply = createOperatorReply(config);
     fs.lstat.mockResolvedValueOnce({
@@ -196,5 +212,19 @@ describe("operator replies", () => {
     );
     expect(fs.file.truncate).not.toHaveBeenCalled();
     expect(fs.file.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("arranque del worker sin permisos de Atlas para Entrar con Google", () => {
+  it("si createIndex falla, apaga solo el login con Google y no detiene el worker", async () => {
+    const log = vi.fn();
+    const unauthorized = Object.assign(new Error("not authorized"), {
+      code: 13,
+      codeName: "Unauthorized",
+    });
+    await expect(
+      openOptionalWebLogin(() => Promise.reject(unauthorized), log),
+    ).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("Web login unavailable; Google login off");
   });
 });

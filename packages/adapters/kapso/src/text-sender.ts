@@ -14,6 +14,13 @@ export const GOOGLE_BUTTONS = {
   google_no: "No vincular",
 } as const;
 
+/**
+ * Botón atado a una confirmación concreta: `google_si:<id>` / `google_no:<id>`.
+ * Tocar el botón de una confirmación ya reemplazada no activa la nueva.
+ */
+export const GOOGLE_PROMPT_BUTTON =
+  /^google_(si|no):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
 /** Mensaje con dos botones (WhatsApp: cuerpo de hasta 1024 caracteres). */
 async function sendKapsoButtons(
   apiKey: string,
@@ -48,17 +55,26 @@ export const sendKapsoPlan = (
     { id: "plan_no", title: "No" },
   ]);
 
-/** Confirmación de «Vincular Google» con botones Sí vincular / No. */
+/**
+ * Confirmación de «Vincular Google» con botones Sí vincular / No. Con
+ * `promptId`, los botones llevan el id de esta confirmación.
+ */
 export const sendKapsoGoogleLink = (
   apiKey: string,
   phoneNumberId: string,
   phone: string,
   text: string,
-) =>
-  sendKapsoButtons(apiKey, phoneNumberId, phone, text, [
-    { id: "google_si", title: "Sí, vincular" },
-    { id: "google_no", title: "No" },
+  promptId?: string,
+) => {
+  const suffix =
+    promptId && GOOGLE_PROMPT_BUTTON.test(`google_si:${promptId}`)
+      ? `:${promptId}`
+      : "";
+  return sendKapsoButtons(apiKey, phoneNumberId, phone, text, [
+    { id: `google_si${suffix}`, title: "Sí, vincular" },
+    { id: `google_no${suffix}`, title: "No" },
   ]);
+};
 
 /** Marca el mensaje como leído y muestra «escribiendo…» (hasta 25 s o la respuesta). */
 export async function sendKapsoTyping(

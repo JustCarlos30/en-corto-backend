@@ -105,7 +105,12 @@ async function panelFixture(
         url: "https://accounts.google.com/o/oauth2/v2/auth?state=s",
         binding: loginBinding,
       }),
-      complete: async () => ({ kind: "session", operatorId: "operator-1" }),
+      complete: async () => ({
+        kind: "session",
+        operatorId: "operator-1",
+        identity: "sub-1",
+      }),
+      owner: async () => "operator-1",
     },
     ...(options.connections === false ? {} : { panelConnections: connections }),
     ...(options.memory === false ? {} : { memory }),

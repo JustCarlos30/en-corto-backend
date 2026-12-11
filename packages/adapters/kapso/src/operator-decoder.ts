@@ -6,7 +6,11 @@ import {
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";
-import { GOOGLE_BUTTONS, PLAN_BUTTONS } from "./text-sender.js";
+import {
+  GOOGLE_BUTTONS,
+  GOOGLE_PROMPT_BUTTON,
+  PLAN_BUTTONS,
+} from "./text-sender.js";
 
 // Mensajes de operadores autorizados: comandos, operaciones y medios.
 
@@ -138,6 +142,26 @@ export function createOperatorDecoder(options: {
           },
         };
       }
+      // Botón de una confirmación de Google concreta: la respuesta va atada a
+      // ese mensaje, no a la última pendiente (ADR 0020).
+      const bound =
+        payload.message.type === "interactive"
+          ? GOOGLE_PROMPT_BUTTON.exec(result.reply.answer)
+          : null;
+      if (bound)
+        return {
+          operatorId,
+          ...who,
+          messageKey: result.reply.messageKey,
+          ...waId(payload),
+          sentAt: result.reply.sentAt,
+          command: "operacion",
+          operation: {
+            kind: "googleAnswer",
+            accept: bound[1] === "si",
+            prompt: bound[2] ?? "",
+          },
+        };
       // Un botón vale exactamente lo mismo que escribir su texto: «Sí» o «No»
       // del plan, o «Sí vincular» / «No vincular» de Google (ADR 0020).
       const answer =

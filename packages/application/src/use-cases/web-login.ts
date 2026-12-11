@@ -1,6 +1,6 @@
 // Entrar a la web con Google (ADR 0020): OpenID Connect con PKCE, state y
 // nonce, e identidades ligadas a la operadora solo con su Sí por WhatsApp.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { WebLoginOperation } from "../operations/operation.js";
 import {
   type GoogleLoginProvider,
@@ -138,10 +138,16 @@ export async function startGoogleLogin(d: {
 }
 
 export type GoogleLoginResult =
-  /** Identidad vinculada y activa: abre la sesión web. */
-  | { kind: "session"; operatorId: string }
-  /** Vinculación pendiente de su Sí por WhatsApp. */
-  | { kind: "pending" }
+  /**
+   * Identidad vinculada y activa: abre la sesión web, atada a esa identidad
+   * (`sub`) para que «Desvincular Google» la cierre.
+   */
+  | { kind: "session"; operatorId: string; identity: string }
+  /**
+   * Vinculación pendiente de su Sí por WhatsApp. `code` se muestra en su
+   * pantalla y se repite en la confirmación: si no coincide, no es suya.
+   */
+  | { kind: "pending"; code: string }
   /** Esa cuenta de Google no está vinculada. */
   | { kind: "unlinked" }
   /** Esa cuenta de Google ya es de otra operadora. */
@@ -191,22 +197,28 @@ export async function completeGoogleLogin(d: {
   if (identity === "unverified") return { kind: "unverified" };
   if (!identity) return { kind: "failed" };
   if (pending.operatorId) {
+    const code = String(randomInt(0, 10_000)).padStart(4, "0");
     const proposed = await d.store.propose(
       {
         operatorId: pending.operatorId,
         sub: identity.sub,
         email: identity.email,
+        code,
         expiresAt: new Date(d.now.getTime() + WEB_LINK_MS),
       },
       d.now,
     );
     if (proposed === "taken") return { kind: "taken" };
-    if (proposed === "pending") return { kind: "pending" };
-    return { kind: "session", operatorId: pending.operatorId };
+    if (proposed === "pending") return { kind: "pending", code };
+    return {
+      kind: "session",
+      operatorId: pending.operatorId,
+      identity: identity.sub,
+    };
   }
   const operatorId = await d.store.activeOperator(identity.sub);
   return operatorId && d.hasOperator(operatorId)
-    ? { kind: "session", operatorId }
+    ? { kind: "session", operatorId, identity: identity.sub }
     : { kind: "unlinked" };
 }
 
@@ -224,7 +236,11 @@ export async function sendNextGoogleLinkPrompt(d: {
   await d.send(
     prompt.operatorId,
     `google-${prompt.id}`,
-    `¿Vinculo tu Google *${prompt.email}* a En Corto? Con esa cuenta entrarás a tu panel web. Si no la reconoces, responde No: nadie entra sin tu Sí.${GOOGLE_LINK_ANSWER}`,
+    `¿Vinculo tu Google *${prompt.email}* a En Corto?${
+      prompt.code
+        ? ` Código: *${prompt.code}*. Debe ser el mismo que ves en tu pantalla.`
+        : ""
+    } Con esa cuenta entrarás a tu panel web. Si no la reconoces o el código no coincide, responde No: nadie entra sin tu Sí.${GOOGLE_LINK_ANSWER}`,
   );
   return true;
 }
@@ -242,10 +258,17 @@ export async function handleWebLogin(d: {
   if (d.operation.kind === "googleUnlink") {
     const email = await d.store.unlink(d.operatorId, d.now);
     return email
-      ? `Listo: desvinculé ${email}. Ya no podrás entrar a la web con esa cuenta. Si tienes la web abierta, escribe Salir para cerrarla.`
+      ? `Listo: desvinculé ${email}. Ya no podrás entrar a la web con esa cuenta, y si la tenías abierta con ella, se cerró.`
       : "No tienes una cuenta de Google vinculada. Para vincular una escribe Vincular Google.";
   }
-  const result = await d.store.answer(d.operatorId, d.operation.accept, d.now);
+  const result = await d.store.answer(
+    d.operatorId,
+    d.operation.accept,
+    d.now,
+    d.operation.prompt,
+  );
+  if (result === "stale")
+    return "Por seguridad no vinculé nada: te llegó más de una confirmación de Google. Si fuiste tú, escribe Vincular Google otra vez y responde solo a la nueva.";
   if (result === "none")
     return "No hay ninguna vinculación pendiente o ya venció. Para vincular tu cuenta de Google escribe Vincular Google.";
   if (result === "taken")

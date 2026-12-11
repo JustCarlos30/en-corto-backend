@@ -42,7 +42,8 @@ export type Operation =
   /** Entrar a la web con Google (ADR 0020): vincular, desvincular y confirmar. */
   | { kind: "googleLink" }
   | { kind: "googleUnlink" }
-  | { kind: "googleAnswer"; accept: boolean }
+  /** `prompt`: id de la confirmación cuyo botón se tocó (ADR 0020). */
+  | { kind: "googleAnswer"; accept: boolean; prompt?: string }
   | { kind: "help" };
 
 /** Operaciones del asistente: planes aprobables y memoria de la operadora (ADR 0014). */

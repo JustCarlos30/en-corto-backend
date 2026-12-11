@@ -14,7 +14,7 @@ import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
-import { createApiWebLogin } from "./web-login.js";
+import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
 async function main() {
   const cfg = readApiConfig(process.env);
@@ -181,11 +181,17 @@ async function main() {
                   )
                 : undefined;
             // Entrar con Google (ADR 0020): mismo cliente OAuth que Calendar.
+            // Sin permisos en Atlas para sus colecciones, Entrar con Google
+            // queda apagado; el resto de la API sigue arriba.
+            const webLoginStore = connectionsConfig
+              ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
+              : undefined;
             const webLogin =
               connectionsConfig &&
+              webLoginStore &&
               createApiWebLogin(
                 connectionsConfig,
-                await mongo.openWebLoginStore(),
+                webLoginStore,
                 business.origin,
                 (id) => registry?.has(id) ?? false,
               );

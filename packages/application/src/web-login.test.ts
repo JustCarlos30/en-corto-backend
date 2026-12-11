@@ -24,7 +24,11 @@ const CLIENT = "id.apps.googleusercontent.com";
 
 /** Almacén en memoria con las mismas reglas que el de Mongo. */
 function memoryStore() {
-  const links = new Map<string, { operatorId: string; expiresAt: Date }>();
+  const links = new Map<
+    string,
+    { operatorId: string; expiresAt: Date; seq: number }
+  >();
+  let seq = 0;
   const requests = new Map<
     string,
     {
@@ -41,6 +45,7 @@ function memoryStore() {
     sub: string;
     email: string;
     status: string;
+    code?: string;
     expiresAt?: Date;
     prompted?: boolean;
   };
@@ -53,13 +58,20 @@ function memoryStore() {
     );
   const store = {
     issueLink: vi.fn<WebLoginStore["issueLink"]>(async (link) => {
-      links.set(link.tokenHash, link);
+      links.set(link.tokenHash, { ...link, seq: seq++ });
     }),
     startLogin: vi.fn<WebLoginStore["startLogin"]>(async (request, at) => {
       const { tokenHash, stateHash, ...rest } = request;
       if (tokenHash) {
         const link = links.get(tokenHash);
         if (!link || link.expiresAt <= at) return null;
+        // Solo el último enlace emitido a la operadora sirve.
+        if (
+          [...links.values()].some(
+            (l) => l.operatorId === link.operatorId && l.seq > link.seq,
+          )
+        )
+          return null;
         links.delete(tokenHash);
         requests.set(stateHash, { ...rest, operatorId: link.operatorId });
         return { operatorId: link.operatorId };
@@ -110,32 +122,55 @@ function memoryStore() {
       );
       if (!next) return null;
       next.prompted = true;
-      return { id: next.id, operatorId: next.operatorId, email: next.email };
+      return {
+        id: next.id,
+        operatorId: next.operatorId,
+        email: next.email,
+        ...(next.code ? { code: next.code } : {}),
+      };
     }),
-    answer: vi.fn<WebLoginStore["answer"]>(async (operatorId, accept, at) => {
-      const pending = identities.find(
-        (i) =>
-          i.operatorId === operatorId &&
-          i.status === "pending" &&
-          i.prompted &&
-          (i.expiresAt?.getTime() ?? 0) > at.getTime(),
-      );
-      if (!pending) return "none";
-      if (!accept) {
-        pending.status = "rejected";
-        return { status: "rejected", email: pending.email };
-      }
-      const owner = active({ sub: pending.sub });
-      if (owner && owner.operatorId !== operatorId) {
-        pending.status = "rejected";
-        return "taken";
-      }
-      for (const i of identities)
-        if (i.operatorId === operatorId && i.status === "active")
-          i.status = "revoked";
-      pending.status = "active";
-      return { status: "active", email: pending.email };
-    }),
+    answer: vi.fn<WebLoginStore["answer"]>(
+      async (operatorId, accept, at, promptId) => {
+        const pending = identities.find(
+          (i) =>
+            i.operatorId === operatorId &&
+            i.status === "pending" &&
+            i.prompted &&
+            (i.expiresAt?.getTime() ?? 0) > at.getTime(),
+        );
+        if (!pending) return "none";
+        const stale =
+          promptId !== undefined
+            ? promptId !== pending.id
+            : accept &&
+              identities.some(
+                (i) =>
+                  i !== pending &&
+                  i.operatorId === operatorId &&
+                  i.prompted &&
+                  (i.expiresAt?.getTime() ?? 0) > at.getTime() &&
+                  (i.status === "pending" || i.status === "superseded"),
+              );
+        if (stale) {
+          pending.status = "rejected";
+          return "stale";
+        }
+        if (!accept) {
+          pending.status = "rejected";
+          return { status: "rejected", email: pending.email };
+        }
+        const owner = active({ sub: pending.sub });
+        if (owner && owner.operatorId !== operatorId) {
+          pending.status = "rejected";
+          return "taken";
+        }
+        for (const i of identities)
+          if (i.operatorId === operatorId && i.status === "active")
+            i.status = "revoked";
+        pending.status = "active";
+        return { status: "active", email: pending.email };
+      },
+    ),
     unlink: vi.fn<WebLoginStore["unlink"]>(async (operatorId) => {
       const found = active({ operatorId });
       if (!found) return null;
@@ -271,6 +306,7 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(await roundTrip(s, google())).toEqual({
       kind: "session",
       operatorId: "op-1",
+      identity: "1234567890",
     });
     expect(await roundTrip(s, google({ sub: "999" }))).toEqual({
       kind: "unlinked",
@@ -362,14 +398,18 @@ describe("entrar con Google (ADR 0020)", () => {
       expiresAt: new Date(now.getTime() + 600_000),
     });
     // Login con Google desde el enlace → pendiente, sin sesión.
-    expect(await roundTrip(s, google(), { token })).toEqual({
+    const linked = await roundTrip(s, google(), { token });
+    expect(linked).toEqual({
       kind: "pending",
+      code: expect.stringMatching(/^\d{4}$/),
     });
+    const code = linked?.kind === "pending" ? linked.code : "";
     expect(s.store.propose).toHaveBeenCalledWith(
       {
         operatorId: "op-1",
         sub: "1234567890",
         email: "a***@gmail.com",
+        code,
         expiresAt: new Date(now.getTime() + 600_000),
       },
       now,
@@ -392,6 +432,8 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(operatorId).toBe("op-1");
     expect(id).toMatch(/^google-/);
     expect(prompt).toContain("a***@gmail.com");
+    // El mismo código que vio en su pantalla al volver de Google.
+    expect(prompt).toContain(`Código: *${code}*`);
     expect(isGoogleLinkPrompt(prompt)).toBe(true);
     expect(prompt.endsWith(GOOGLE_LINK_ANSWER)).toBe(true);
     expect(await sendNextGoogleLinkPrompt({ store: s.store, send, now })).toBe(
@@ -411,6 +453,7 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(await roundTrip(s, google())).toEqual({
       kind: "session",
       operatorId: "op-1",
+      identity: "1234567890",
     });
   });
 
@@ -424,9 +467,7 @@ describe("entrar con Google (ADR 0020)", () => {
     });
     const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
     const attacker = google({ sub: "666", email: "intruso@evil.example" });
-    expect(await roundTrip(s, attacker, { token })).toEqual({
-      kind: "pending",
-    });
+    expect((await roundTrip(s, attacker, { token }))?.kind).toBe("pending");
     const send = vi.fn(async () => {});
     await sendNextGoogleLinkPrompt({ store: s.store, send, now });
     expect(JSON.stringify(send.mock.calls)).toContain("i***@evil.example");
@@ -440,6 +481,96 @@ describe("entrar con Google (ADR 0020)", () => {
       }),
     ).toContain("No vinculé i***@evil.example");
     expect(await roundTrip(s, attacker)).toEqual({ kind: "unlinked" });
+  });
+
+  it("solo el último enlace de Vincular Google sirve; uno anterior ya no arranca", async () => {
+    const s = memoryStore();
+    const link = async () => {
+      const text = await requestGoogleLink({
+        store: s.store,
+        operatorId: "op-1",
+        origin: "https://encorto.test",
+        now,
+      });
+      return /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
+    };
+    const first = await link();
+    const second = await link();
+    expect(await roundTrip(s, google(), { token: first })).toBeNull();
+    expect((await roundTrip(s, google(), { token: second }))?.kind).toBe(
+      "pending",
+    );
+  });
+
+  it("el Sí de una confirmación ya reemplazada no activa la nueva (enlace interceptado)", async () => {
+    const s = memoryStore();
+    const send = vi.fn(async () => {});
+    const link = async () => {
+      const text = await requestGoogleLink({
+        store: s.store,
+        operatorId: "op-1",
+        origin: "https://encorto.test",
+        now,
+      });
+      return /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
+    };
+    // Ella completa su enlace y recibe su confirmación.
+    expect((await roundTrip(s, google(), { token: await link() }))?.kind).toBe(
+      "pending",
+    );
+    await sendNextGoogleLinkPrompt({ store: s.store, send, now });
+    // Otro enlace (p. ej. del asistente) lo intercepta alguien y se cuela.
+    const attacker = google({ sub: "666", email: "a.x@gmail.com" });
+    expect((await roundTrip(s, attacker, { token: await link() }))?.kind).toBe(
+      "pending",
+    );
+    await sendNextGoogleLinkPrompt({ store: s.store, send, now });
+    const ids = send.mock.calls.map((c) =>
+      String((c as unknown[])[1]).replace(/^google-/, ""),
+    );
+    expect(ids).toHaveLength(2);
+    const answer = (prompt?: string) =>
+      handleWebLogin({
+        store: s.store,
+        operation: {
+          kind: "googleAnswer",
+          accept: true,
+          ...(prompt ? { prompt } : {}),
+        },
+        operatorId: "op-1",
+        origin: "https://encorto.test",
+        now,
+      });
+    // Toca «Sí, vincular» en el PRIMER mensaje: no se activa la del intruso.
+    expect(await answer(ids[0])).toContain("Por seguridad no vinculé nada");
+    expect(await roundTrip(s, attacker)).toEqual({ kind: "unlinked" });
+    expect(await answer(ids[1])).toContain("No hay ninguna vinculación");
+  });
+
+  it("un «Sí vincular» escrito, con dos confirmaciones en la ventana, no activa nada", async () => {
+    const s = memoryStore();
+    const send = vi.fn(async () => {});
+    for (const sub of ["1234567890", "666"]) {
+      const text = await requestGoogleLink({
+        store: s.store,
+        operatorId: "op-1",
+        origin: "https://encorto.test",
+        now,
+      });
+      const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
+      await roundTrip(s, google({ sub }), { token });
+      await sendNextGoogleLinkPrompt({ store: s.store, send, now });
+    }
+    const reply = await handleWebLogin({
+      store: s.store,
+      operation: { kind: "googleAnswer", accept: true },
+      operatorId: "op-1",
+      origin: "https://encorto.test",
+      now,
+    });
+    expect(reply).toContain("Por seguridad no vinculé nada");
+    expect(await s.store.activeOperator("666")).toBeNull();
+    expect(await s.store.activeOperator("1234567890")).toBeNull();
   });
 
   it("una identidad de otra operadora no se puede vincular; la propia abre sesión", async () => {

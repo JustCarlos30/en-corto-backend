@@ -550,4 +550,50 @@ describe.skipIf(!uri)("business auth against shared Mongo", () => {
       ]),
     );
   });
+
+  it("opens several sessions for the same operator in the same minute (Entrar, Google, two browsers)", async () => {
+    const store = await openBusinessAuthStore(db, "a", "live");
+    const expires = later(BUSINESS_SESSION_MS);
+    // «Entrar» (con redelivery de Kapso: mismo sentAt) y luego Google.
+    expect(
+      await store.openSignupSession("op1", digest("s1"), now, expires),
+    ).toBe(true);
+    expect(
+      await store.openSignupSession("op1", digest("s2"), now, expires),
+    ).toBe(true);
+    expect(
+      await store.openSignupSession(
+        "op1",
+        digest("s3"),
+        later(35_000),
+        later(35_000 + BUSINESS_SESSION_MS),
+        "google-sub-1",
+      ),
+    ).toBe(true);
+    expect(await store.session(digest("s3"), later(36_000))).toEqual({
+      operatorId: "op1",
+      identity: "google-sub-1",
+    });
+    expect(await store.session(digest("s1"), later(36_000))).toEqual({
+      operatorId: "op1",
+    });
+    // Salir y volver a entrar en el mismo minuto.
+    await store.revoke(digest("s3"));
+    expect(
+      await store.openSignupSession(
+        "op1",
+        digest("s4"),
+        later(40_000),
+        later(40_000 + BUSINESS_SESSION_MS),
+        "google-sub-1",
+      ),
+    ).toBe(true);
+    // La reserva por minuto de las solicitudes de enlace sigue intacta.
+    expect(await store.queueLogin("op1", "m-1", now)).toBe("queued");
+    expect(await store.queueLogin("op1", "m-2", later(1_000))).toBe("ignored");
+    // Un identity vacío no abre nada.
+    expect(
+      await store.openSignupSession("op1", digest("s5"), now, expires, ""),
+    ).toBe(false);
+  });
 });

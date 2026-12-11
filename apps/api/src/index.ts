@@ -58,7 +58,13 @@ export function createApi(deps: ApiDependencies) {
   const clock = createClock(deps);
   const routes: Route[] = [peyWebhookRoute(deps, clock)];
   if (deps.business) {
-    const sessions = businessSessions(deps.business, deps.mode);
+    // Sin login con Google no hay forma de validar una sesión abierta con
+    // Google: businessSessions la rechaza (ADR 0020).
+    const sessions = businessSessions(
+      deps.business,
+      deps.mode,
+      deps.webLogin?.owner,
+    );
     routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
     if (deps.business.accounts)
       routes.push(signupPageRoute(), signupRoute(deps.business, clock));

@@ -152,7 +152,12 @@ describe("panel por consultorio (aislamiento, ADR 0020)", () => {
       }),
       webLogin: {
         start: async () => ({ url: "https://accounts.google.com/x", binding }),
-        complete: async () => ({ kind: "session", operatorId: who }),
+        complete: async () => ({
+          kind: "session",
+          operatorId: who,
+          identity: `sub-${who}`,
+        }),
+        owner: async (sub) => sub.replace(/^sub-/, ""),
       },
       business: {
         businessId: "b",

@@ -91,6 +91,8 @@ export interface ApiDependencies {
       code: string,
       now: Date,
     ): Promise<GoogleLoginResult>;
+    /** Operadora que hoy tiene vinculada esa identidad de Google, o null. */
+    owner(sub: string): Promise<string | null>;
   };
   payments?: {
     receive(

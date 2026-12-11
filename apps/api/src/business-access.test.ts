@@ -40,7 +40,12 @@ async function fixture(
   withBusiness = true,
 ) {
   let member = true;
-  const sessions = new Map<string, { operatorId: string; expiresAt: Date }>();
+  const sessions = new Map<
+    string,
+    { operatorId: string; expiresAt: Date; identity?: string }
+  >();
+  /** Vinculaciones activas: sub de Google → operadora. */
+  const identities = new Map<string, string>([["sub-1", "operator-1"]]);
   const auth = {
     reserveExchange: vi.fn(
       async (
@@ -56,12 +61,25 @@ async function fixture(
     session: vi.fn(async (hash: string, now: Date) => {
       const session = sessions.get(hash);
       return session && session.expiresAt > now
-        ? { operatorId: session.operatorId }
+        ? {
+            operatorId: session.operatorId,
+            ...(session.identity ? { identity: session.identity } : {}),
+          }
         : null;
     }),
     openSignupSession: vi.fn(
-      async (operatorId: string, hash: string, _now: Date, expiresAt: Date) => {
-        sessions.set(hash, { operatorId, expiresAt });
+      async (
+        operatorId: string,
+        hash: string,
+        _now: Date,
+        expiresAt: Date,
+        identity?: string,
+      ) => {
+        sessions.set(hash, {
+          operatorId,
+          expiresAt,
+          ...(identity ? { identity } : {}),
+        });
         return true;
       },
     ),
@@ -116,7 +134,11 @@ async function fixture(
       async (): Promise<GoogleLoginResult> => ({
         kind: "session",
         operatorId: "operator-1",
+        identity: "sub-1",
       }),
+    ),
+    owner: vi.fn<NonNullable<ApiDependencies["webLogin"]>["owner"]>(
+      async (sub) => identities.get(sub) ?? null,
     ),
   };
   const deps: ApiDependencies = {
@@ -170,6 +192,7 @@ async function fixture(
     webLogin,
     jobs,
     sessions,
+    identities,
     removeMember: () => {
       member = false;
     },
@@ -361,6 +384,7 @@ describe("entrar con Google (ADR 0020)", () => {
       hashToken(raw),
       new Date(at),
       new Date("2026-12-07T20:00:00.000Z"),
+      "sub-1",
     );
     const cookie = session?.split(";")[0] ?? "";
     expect(
@@ -385,7 +409,9 @@ describe("entrar con Google (ADR 0020)", () => {
     "callback without a session (%s) explains it and sets no session",
     async (kind, outcome) => {
       const api = await fixture();
-      api.webLogin.complete.mockResolvedValueOnce({ kind });
+      api.webLogin.complete.mockResolvedValueOnce(
+        kind === "pending" ? { kind, code: "nope" } : { kind },
+      );
       const response = await api.callback(`state=${state}&code=abc`);
       expect(response.headers.get("location")).toBe(`/panel#login=${outcome}`);
       expect(
@@ -396,6 +422,102 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     },
   );
+
+  it("a pending link shows its short code on the panel, the same one WhatsApp repeats", async () => {
+    const api = await fixture();
+    api.webLogin.complete.mockResolvedValueOnce({
+      kind: "pending",
+      code: "0427",
+    });
+    const response = await api.callback(`state=${state}&code=abc`);
+    expect(response.headers.get("location")).toBe(
+      "/panel#login=revisa-whatsapp&codigo=0427",
+    );
+    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+  });
+
+  it("if opening the session fails after Google (e.g. E11000), the callback redirects with an error, not a 500", async () => {
+    const api = await fixture();
+    api.auth.openSignupSession.mockRejectedValueOnce(
+      Object.assign(new Error("E11000 duplicate key"), { code: 11000 }),
+    );
+    const error = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await api.callback(`state=${state}&code=abc`);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("/panel#login=error");
+      const cookies = response.headers.getSetCookie();
+      expect(cookies.some((c) => c.includes("yacayo-business"))).toBe(false);
+      expect(cookies.join()).toContain("Max-Age=0");
+    } finally {
+      error.mockRestore();
+    }
+    // El siguiente intento sí entra.
+    expect(await api.login()).toMatch(/yacayo-business=/);
+  });
+
+  it("«Entrar» by WhatsApp and Entrar con Google in the same minute both open their session", async () => {
+    const api = await fixture();
+    vi.mocked(api.business.decodeOperator).mockReturnValue({
+      operatorId: "operator-1",
+      messageKey: "m-entrar",
+      sentAt: at,
+      command: "entrar",
+    });
+    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
+    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
+    const cookie = await api.login();
+    expect(
+      (await api.request("/auth/me", { headers: { cookie } })).status,
+    ).toBe(200);
+    expect(api.auth.openSignupSession).toHaveBeenCalledTimes(3);
+  });
+
+  it("Desvincular Google or a new link closes the web sessions opened with the old identity", async () => {
+    const api = await fixture();
+    const cookie = await api.login();
+    const me = () => api.request("/auth/me", { headers: { cookie } });
+    const patients = () =>
+      api.request("/panel/api/pacientes", { headers: { cookie } });
+    expect((await me()).status).toBe(200);
+    // Desvincular: la identidad ya no está activa.
+    api.identities.delete("sub-1");
+    expect((await me()).status).toBe(401);
+    expect((await patients()).status).toBe(401);
+    // Volver a vincularla reabre solo si es de la misma operadora.
+    api.identities.set("sub-1", "operator-2");
+    expect((await me()).status).toBe(401);
+    api.identities.set("sub-1", "operator-1");
+    expect((await me()).status).toBe(200);
+    // Una vinculación nueva (otro sub) reemplaza la anterior.
+    api.identities.delete("sub-1");
+    api.identities.set("sub-2", "operator-1");
+    expect((await me()).status).toBe(401);
+    expect(api.webLogin.owner).toHaveBeenCalledWith("sub-1");
+  });
+
+  it("without Google login configured, a session opened with Google is not valid", async () => {
+    const auth = (await fixture()).auth;
+    const sessions = businessSessions(
+      {
+        businessId: "configured-business",
+        origin,
+        store: auth,
+        reserveExchange: async () => 0,
+        hasOperator: () => true,
+        decodeOperator: () => null,
+        chat: {} as BusinessApiAccess["chat"],
+      },
+      "preview",
+    );
+    const opened = await sessions.open("operator-1", new Date(at), "sub-1");
+    const token = opened?.split(";")[0]?.split("=")[1] ?? "";
+    const req = {
+      headers: { cookie: `__Host-yacayo-business=${token}` },
+    } as never;
+    expect(await sessions.operator(req, new Date(at))).toBeNull();
+    expect(await sessions.open("operator-1", new Date(at), "")).toBeNull();
+  });
 
   it("callback requires exactly one binding cookie, state and code; Google errors are failures", async () => {
     const api = await fixture();
@@ -641,7 +763,7 @@ describe("business portal", () => {
       createApi({
         store: {} as TemplateStore,
         mode: "preview",
-        webLogin: { start: vi.fn(), complete: vi.fn() },
+        webLogin: { start: vi.fn(), complete: vi.fn(), owner: vi.fn() },
       }),
     ).toThrow();
   });

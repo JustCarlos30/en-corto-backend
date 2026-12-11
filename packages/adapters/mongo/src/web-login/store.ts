@@ -37,6 +37,8 @@ type IdentityDoc = Scope & {
   sub: string;
   /** Enmascarado (a***@gmail.com). */
   email: string;
+  /** Código corto que la operadora ve en su pantalla al vincular. */
+  code?: string;
   operatorId: string;
   status: WebIdentityStatus;
   createdAt: Date;
@@ -131,6 +133,23 @@ export async function openWebLoginStore(
       const { tokenHash, expiresAt, ...pending } = request;
       const purgeAt = new Date(expiresAt.getTime() + REQUEST_RETENTION_MS);
       if (tokenHash) {
+        // Solo el último enlace emitido a la operadora sirve: uno anterior
+        // (quizá interceptado) ya no arranca aunque no haya vencido.
+        const link = await requests.findOne(
+          { ...scope, _id: key("link", tokenHash), kind: "link" },
+          { projection: { _id: 0, operatorId: 1, createdAt: 1 }, timeoutMS },
+        );
+        if (!link?.operatorId) return null;
+        const newer = await requests.findOne(
+          {
+            ...scope,
+            kind: "link",
+            operatorId: link.operatorId,
+            createdAt: { $gt: link.createdAt },
+          },
+          { projection: { _id: 1 }, timeoutMS },
+        );
+        if (newer) return null;
         // El enlace se consume aquí: una sola vez y antes de vencer.
         const doc = await requests.findOneAndUpdate(
           {
@@ -230,6 +249,7 @@ export async function openWebLoginStore(
           _id: randomUUID(),
           sub: identity.sub,
           email: identity.email,
+          ...(identity.code ? { code: identity.code } : {}),
           operatorId: identity.operatorId,
           status: "pending",
           createdAt: now,
@@ -258,10 +278,15 @@ export async function openWebLoginStore(
         },
       );
       return doc
-        ? { id: doc._id, operatorId: doc.operatorId, email: doc.email }
+        ? {
+            id: doc._id,
+            operatorId: doc.operatorId,
+            email: doc.email,
+            ...(doc.code ? { code: doc.code } : {}),
+          }
         : null;
     },
-    async answer(operatorId, accept, now) {
+    async answer(operatorId, accept, now, promptId) {
       // Solo cuenta la respuesta a una confirmación que sí se le mostró.
       const pending = await identities.findOne(
         {
@@ -275,6 +300,29 @@ export async function openWebLoginStore(
       );
       if (!pending) return "none";
       const still = { ...scope, _id: pending._id, status: "pending" as const };
+      // ¿Responde a otra confirmación (ya reemplazada) o, sin botón, hay otra
+      // confirmación enviada y aún vigente a la que podría estar respondiendo?
+      // Entonces no se activa nada y la pendiente se rechaza: quizá es de
+      // quien interceptó un enlace y se coló después de la suya.
+      const stale =
+        promptId !== undefined
+          ? promptId !== pending._id
+          : accept &&
+            (await identities.findOne(
+              {
+                ...scope,
+                operatorId,
+                _id: { $ne: pending._id },
+                status: { $in: ["pending", "superseded"] },
+                promptClaimedAt: { $type: "date" },
+                expiresAt: { $gt: now },
+              },
+              { projection: { _id: 1 }, timeoutMS },
+            )) !== null;
+      if (stale) {
+        await identities.updateOne(still, ended("rejected", now), options);
+        return "stale";
+      }
       if (!accept) {
         const result = await identities.updateOne(
           still,

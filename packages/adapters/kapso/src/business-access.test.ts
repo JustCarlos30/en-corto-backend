@@ -235,6 +235,40 @@ describe("business login decoder", () => {
   });
 
   it.each([
+    ["google_si:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", true],
+    ["google_no:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", false],
+    ["google_si:no-es-un-id", null],
+    ["google_si:0B9E3C1A-2F4D-4E5A-8B6C-7D8E9F0A1B2C", null],
+    ["plan_si:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", null],
+  ])(
+    "a Google button %j carries the id of its own confirmation",
+    (id, accept) => {
+      const payload = fixture();
+      const raw = Buffer.from(
+        JSON.stringify({
+          ...payload,
+          message: {
+            ...payload.message,
+            type: "interactive",
+            interactive: { type: "button_reply", button_reply: { id } },
+          },
+        }),
+      );
+      const message = createOperatorDecoder(options)(raw, signed(raw), now);
+      if (accept === null) expect(message).toBeNull();
+      else
+        expect(message).toMatchObject({
+          command: "operacion",
+          operation: {
+            kind: "googleAnswer",
+            accept,
+            prompt: "0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c",
+          },
+        });
+    },
+  );
+
+  it.each([
     ["Vincular Google", { kind: "googleLink" }],
     ["desvincular google", { kind: "googleUnlink" }],
     ["Sí vincular", { kind: "googleAnswer", accept: true }],

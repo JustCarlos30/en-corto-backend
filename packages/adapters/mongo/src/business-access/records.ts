@@ -18,6 +18,8 @@ export type LoginRequest = {
   sessionExpiresAt?: Date;
   authenticatedAt?: Date;
   grantId?: string;
+  /** `sub` de Google que abrió esta sesión web (ADR 0020). */
+  webIdentity?: string;
   purgeAt: Date;
 };
 

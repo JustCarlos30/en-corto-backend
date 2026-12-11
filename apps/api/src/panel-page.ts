@@ -231,13 +231,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     expired("Sesión cerrada. Entra con Google cuando quieras volver.");
   });
   $("google").addEventListener("click", () => google().catch(() => {}));
-  const outcome = /^#login=([a-z-]+)$/.exec(location.hash);
+  const outcome = /^#login=([a-z-]+)(?:&codigo=(\\d{4}))?$/.exec(location.hash);
+  // Código de la vinculación pendiente: la confirmación de WhatsApp debe traer el mismo.
+  const code = outcome && outcome[1] === "revisa-whatsapp" && outcome[2] ? outcome[2] : "";
+  const message = (key) => code ? "Te escribimos por WhatsApp. Responde Sí vincular solo si el código del mensaje es " + code + "; después entra aquí con Google." : OUTCOMES[key];
   const tab = location.hash === "#conexiones" ? "conexiones" : "pacientes";
   history.replaceState(null, "", location.pathname);
   try {
     const me = await api("/auth/me");
-    if (!me.ok) { expired(outcome && Object.hasOwn(OUTCOMES, outcome[1]) ? OUTCOMES[outcome[1]] : "Entra con la cuenta de Google que vinculaste."); return; }
-    status("");
+    if (!me.ok) { expired(outcome && Object.hasOwn(OUTCOMES, outcome[1]) ? message(outcome[1]) : "Entra con la cuenta de Google que vinculaste."); return; }
+    status(code ? message("revisa-whatsapp") : "");
     $("login").hidden = true;
     $("tabs").hidden = false; $("logout").hidden = false;
     show(tab);

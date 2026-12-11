@@ -21,7 +21,10 @@ import {
   sendNextGoogleLinkPrompt,
 } from "@yacayo/application";
 import { readWorkerConfig } from "@yacayo/config";
-import { createOperatorReply } from "./business-access.js";
+import {
+  createOperatorReply,
+  openOptionalWebLogin,
+} from "./business-access.js";
 import { type ConnectionFlows, createConnectionFlows } from "./connections.js";
 import { runWorker } from "./index.js";
 import { createPaymentFlows } from "./payments/flows.js";
@@ -165,9 +168,11 @@ async function main() {
           )
         : undefined;
     // Entrar con Google (ADR 0020): solo con panel (cobros) y cliente OAuth.
+    // Sin permisos en Atlas para sus colecciones queda apagado: «Vincular
+    // Google» contesta que no está activado y lo demás sigue.
     const webLogin =
       business && cfg.connections && cfg.payments
-        ? await mongo.openWebLoginStore()
+        ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
         : undefined;
     const linkGoogle =
       webLogin && business

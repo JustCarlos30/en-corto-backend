@@ -7,6 +7,7 @@ import {
 import {
   GOOGLE_LINK_ANSWER,
   TYPE_ANSWER,
+  type WebLoginStore,
   isGoogleLinkPrompt,
   isPlanPrompt,
 } from "@yacayo/application";
@@ -48,12 +49,14 @@ export function createOperatorReply(options: {
           JSON.stringify({ id: commandId, text }),
         );
       } else if (isGoogleLinkPrompt(text)) {
-        // Confirmación de «Vincular Google»: botones Sí vincular / No.
+        // Confirmación de «Vincular Google»: botones Sí vincular / No atados
+        // a esta confirmación (su id viaja en el commandId «google-<id>»).
         await sendKapsoGoogleLink(
           apiKey ?? "",
           phoneNumberId,
           phone,
           text.replace(GOOGLE_LINK_ANSWER, ""),
+          /^google-(.+)$/.exec(commandId)?.[1],
         ).catch(() => sendKapsoText(apiKey ?? "", phoneNumberId, phone, text));
       } else if (isPlanPrompt(text)) {
         // Botones Sí/No; si WhatsApp los rechaza, el mismo texto sin botones.
@@ -71,4 +74,21 @@ export function createOperatorReply(options: {
       throw new Error("Business reply delivery failed");
     }
   };
+}
+
+/**
+ * Abre el almacén de Entrar con Google sin detener el worker: si faltan
+ * permisos en Atlas (createIndex Unauthorized), «Vincular Google» contesta que
+ * no está activado y los cobros y el chat siguen.
+ */
+export async function openOptionalWebLogin(
+  open: () => Promise<WebLoginStore>,
+  log: (message: string) => void = console.error,
+): Promise<WebLoginStore | undefined> {
+  try {
+    return await open();
+  } catch {
+    log("Web login unavailable; Google login off");
+    return undefined;
+  }
 }

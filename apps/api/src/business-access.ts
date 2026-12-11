@@ -70,7 +70,17 @@ export function createExchangeGate(
   };
 }
 
-export function businessSessions(business: BusinessApiAccess, mode: string) {
+/**
+ * `identityOwner` (ADR 0020): operadora que hoy tiene vinculada esa identidad
+ * de Google, o null. Una sesión abierta con Google solo vale mientras su
+ * identidad siga vinculada a la misma operadora: «Desvincular Google» o una
+ * vinculación nueva la cierran en el siguiente uso.
+ */
+export function businessSessions(
+  business: BusinessApiAccess,
+  mode: string,
+  identityOwner?: (sub: string) => Promise<string | null>,
+) {
   if (typeof business.reserveExchange !== "function") {
     throw new Error("Business exchange gate required");
   }
@@ -109,22 +119,29 @@ export function businessSessions(business: BusinessApiAccess, mode: string) {
       const token = tokenFrom(req);
       if (!token) return null;
       const session = await business.store.session(hashToken(token), now);
-      return session && business.hasOperator(session.operatorId)
-        ? session.operatorId
-        : null;
+      if (!session || !business.hasOperator(session.operatorId)) return null;
+      if (
+        session.identity !== undefined &&
+        (!identityOwner ||
+          (await identityOwner(session.identity)) !== session.operatorId)
+      )
+        return null;
+      return session.operatorId;
     },
     /**
      * Abre la sesión web de una operadora que ya probó quién es (Entrar con
-     * Google, ADR 0020). Misma cookie y misma revocación que el resto.
+     * Google, ADR 0020). Misma cookie y misma revocación que el resto; queda
+     * atada a la identidad (`sub`) con la que entró.
      */
-    async open(operatorId: string, now: Date) {
-      if (!business.hasOperator(operatorId)) return null;
+    async open(operatorId: string, now: Date, identity: string) {
+      if (!business.hasOperator(operatorId) || !identity) return null;
       const raw = randomBytes(32).toString("base64url");
       const opened = await business.store.openSignupSession(
         operatorId,
         hashToken(raw),
         now,
         new Date(now.getTime() + BUSINESS_SESSION_MS),
+        identity,
       );
       return opened
         ? cookie(raw, Math.floor(BUSINESS_SESSION_MS / 1000))
