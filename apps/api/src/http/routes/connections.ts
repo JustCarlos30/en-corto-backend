@@ -35,6 +35,18 @@ function page(
   res.end(html);
 }
 
+/**
+ * Cookie que ata la ida y vuelta con el proveedor a este navegador. La usan
+ * /oauth/start (enlace de WhatsApp) y el botón Conectar del panel.
+ */
+export function oauthBinding(origin: string) {
+  const secure = origin.startsWith("https:");
+  const bindingName = secure ? "__Host-encorto-oauth" : "encorto-oauth-preview";
+  const bindingCookie = (value: string, maxAge: number) =>
+    `${bindingName}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  return { bindingName, bindingCookie };
+}
+
 // Conexiones OAuth de solo lectura (ADR 0015):
 // GET /conectar(.js), POST /oauth/start y GET /oauth/callback.
 // El enlace solo sirve con la sesión de la operadora; el regreso exige
@@ -44,11 +56,9 @@ export function connectionsRoute(
   connections: Connections,
   sessions: Sessions,
   clock: Clock,
+  panel = false,
 ): Route {
-  const secure = business.origin.startsWith("https:");
-  const bindingName = secure ? "__Host-encorto-oauth" : "encorto-oauth-preview";
-  const bindingCookie = (value: string, maxAge: number) =>
-    `${bindingName}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  const { bindingName, bindingCookie } = oauthBinding(business.origin);
   return async (req, res, path) => {
     if (req.method === "GET" && path === "/conectar") {
       page(res, 200, connectPage);
@@ -103,7 +113,7 @@ export function connectionsRoute(
       page(
         res,
         result === "connected" ? 200 : 400,
-        connectResult(result),
+        connectResult(result, panel),
         bindingCookie("", 0),
       );
       return true;

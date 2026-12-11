@@ -55,3 +55,19 @@ it("the patient inbox is writable by the API and claimable by the worker", () =>
   // La API nunca escribe cobros: un webhook comprometido no puede acreditar.
   expect(granted("api", "UPDATE").has("payment_charges")).toBe(false);
 });
+
+it("the panel reads and forgets memory and starts OAuth, nothing more", () => {
+  // Memoria: ver y olvidar (forget es un update que borra el contenido).
+  expect(granted("api", "FIND").has("business_memory")).toBe(true);
+  expect(granted("api", "UPDATE").has("business_memory")).toBe(true);
+  expect(granted("api", "CREATE_INDEX").has("business_memory")).toBe(true);
+  expect(granted("api", "INSERT").has("business_memory")).toBe(false);
+  // Conectar desde la sesión web emite la solicitud de un uso.
+  expect(granted("api", "INSERT").has("oauth_requests")).toBe(true);
+  // Desconectar solo marca; el worker atiende la marca y revoca.
+  expect(granted("api", "UPDATE").has("oauth_connections")).toBe(true);
+  expect(granted("worker", "UPDATE").has("oauth_connections")).toBe(true);
+  // El API no ve planes ni conversaciones del asistente.
+  expect(granted("api", "FIND").has("assistant_plans")).toBe(false);
+  expect(users).not.toMatch(/REMOVE/);
+});
