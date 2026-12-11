@@ -216,6 +216,42 @@ describe("memoria sin envenenamiento", () => {
     ).toBe(false);
   });
 
+  it("conectar el calendario manda el enlace a la operadora sin pasar por el plan", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const connect = vi.fn(
+      async () => "Para conectar Google Calendar, abre este enlace…",
+    );
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "Te mando tu enlace; ábrelo donde ya entraste.",
+        steps: ["Conectar calendario", "Conectar calendario"],
+      }),
+      text: "me gustaría conectar mi calendario de Google",
+      origin: "media",
+      connect,
+    });
+    // Una sola vez, aunque el modelo lo repita, y aunque venga de una nota de voz.
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledWith("google-calendar");
+    expect(out).toContain("abre este enlace");
+    expect(out).not.toContain("Descarté");
+    expect(a.store.savePlan).not.toHaveBeenCalled();
+  });
+
+  it("sin conexiones configuradas, Conectar calendario se descarta", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({ reply: "Listo", steps: ["Conectar calendario"] }),
+      text: "conecta mi calendario",
+      origin: "text",
+    });
+    expect(out).toContain("Descarté 1");
+  });
+
   it("nada que llegue en medios se vuelve memoria, aunque el modelo lo proponga", async () => {
     const a = memoryAssistant();
     const p = payments();
