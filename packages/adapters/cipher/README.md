@@ -2,7 +2,7 @@
 
 > Cifrado de refresh tokens OAuth con *sealed box*: X25519 + HKDF-SHA256 + AES-256-GCM, con AAD por empresa. Sin llamadas a AWS.
 
-**Capa:** adaptador · **Depende de:** `@yacayo/application` (puerto `TokenCipher`) · **Decisión:** [0015](../../../docs/decisiones/0015-conexiones-oauth.md)
+**Capa:** adaptador · **Depende de:** `@yacayo/application` (puerto `TokenCipher`) · **Decisión:** [0015](../../../docs/tecnico/asistente/0015-conexiones-oauth.md)
 
 | Export | Qué hace |
 | --- | --- |
