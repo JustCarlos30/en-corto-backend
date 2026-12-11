@@ -280,7 +280,7 @@ describe("panel sin sesión: Entrar con Google", () => {
     expect(page).toContain('id="google"');
     expect(page).toContain("Entrar con Google");
     expect(page).toContain("Vincular Google");
-    expect(page).not.toMatch(/<script>|\son[a-z]+=|style=/);
+    expect(page).not.toMatch(/<script>|\son[a-z]+=|style=/i);
     expect(panelScript).not.toMatch(/innerHTML|outerHTML|eval\(|new Function/);
   });
 

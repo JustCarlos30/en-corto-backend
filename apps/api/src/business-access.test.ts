@@ -577,7 +577,7 @@ describe("entrar con Google (ADR 0020)", () => {
       "script-src 'self'",
     );
     expect(await page.text()).toBe(linkPage);
-    expect(linkPage).not.toMatch(/<script>|\son[a-z]+=/);
+    expect(linkPage).not.toMatch(/<script>|\son[a-z]+=/i);
     expect((await api.request("/portal.css")).status).toBe(200);
     expect(linkScript.indexOf("history.replaceState")).toBeLessThan(
       linkScript.indexOf("DOMContentLoaded"),
