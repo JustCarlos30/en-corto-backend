@@ -16,6 +16,7 @@ type AccountDoc = Omit<Account, "operatorId" | "createdAt"> & {
   updatedAt: Date;
   /** Mensajes del prospecto en `usage.day` (AAAA-MM-DD, UTC). */
   usage?: { day: string; count: number };
+  /** Enlace del alta web anterior; ya no se escribe, solo se borra al activar. */
   signup?: { tokenHash: string; expiresAt: Date };
 };
 type DailyDoc = { _id: string; count: number; purgeAt: Date };
@@ -29,6 +30,7 @@ const toAccount = (doc: AccountDoc): Account => ({
   status: doc.status,
   ...(doc.businessId ? { businessId: doc.businessId } : {}),
   ...(doc.lead ? { lead: doc.lead } : {}),
+  ...(doc.draft ? { draft: doc.draft } : {}),
   ...(doc.profile ? { profile: doc.profile } : {}),
   ...(doc.channel ? { channel: doc.channel } : {}),
   ...(doc.bank ? { bank: doc.bank } : {}),
@@ -42,13 +44,6 @@ export async function openAccountStore(
   const accounts = db.collection<AccountDoc>("accounts");
   const daily = db.collection<DailyDoc>("accounts_daily");
   await Promise.all([
-    accounts.createIndex(
-      { "signup.tokenHash": 1 },
-      {
-        unique: true,
-        partialFilterExpression: { "signup.tokenHash": { $type: "string" } },
-      },
-    ),
     accounts.createIndex({ mode: 1, status: 1 }),
     daily.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
@@ -116,22 +111,16 @@ export async function openAccountStore(
       if (Object.keys(set).length)
         await accounts.updateOne(id(operatorId), { $set: set }, options);
     },
-    async startSignup(operatorId, tokenHash, expiresAt) {
+    async saveDraft(operatorId, draft) {
       await accounts.updateOne(
         { ...id(operatorId), status: "prospecto" },
-        { $set: { signup: { tokenHash, expiresAt } } },
+        draft ? { $set: { draft } } : { $unset: { draft: "" } },
         options,
       );
     },
-    async completeSignup(via, profile, businessId, now) {
-      const filter =
-        typeof via === "string"
-          ? { mode, status: "prospecto" as const, "signup.tokenHash": via }
-          : { ...id(via.operatorId), status: "prospecto" as const };
+    async completeSignup(operatorId, profile, businessId, now) {
       const doc = await accounts.findOneAndUpdate(
-        typeof via === "string"
-          ? { ...filter, "signup.expiresAt": { $gt: now } }
-          : filter,
+        { ...id(operatorId), status: "prospecto" as const },
         {
           $set: {
             status: "activa",
@@ -141,12 +130,11 @@ export async function openAccountStore(
             bank: { status: "por-registrar" },
             updatedAt: now,
           },
-          // El enlace es de un solo uso.
-          $unset: { signup: "", usage: "" },
+          $unset: { draft: "", signup: "", usage: "" },
         },
         { returnDocument: "after", ...options },
       );
-      return doc ? toAccount(doc) : "expired";
+      return doc ? toAccount(doc) : null;
     },
     async setChannel(operatorId, channel) {
       await accounts.updateOne(
