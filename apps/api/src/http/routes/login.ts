@@ -1,0 +1,174 @@
+import type { ServerResponse } from "node:http";
+import type { GoogleLoginResult } from "@yacayo/application";
+import type {
+  BusinessApiAccess,
+  businessSessions,
+} from "../../business-access.js";
+import { linkPage, linkScript } from "../../login-page.js";
+import { readRawBody } from "../body.js";
+import { HttpError, reply } from "../respond.js";
+import { throttledSignal } from "../throttle.js";
+import type { ApiDependencies, Clock, Route } from "../types.js";
+
+type Sessions = ReturnType<typeof businessSessions>;
+type WebLogin = NonNullable<ApiDependencies["webLogin"]>;
+type Signal = "web_login_limited" | "web_login_unavailable";
+
+const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+/** `{}` o `{ "token": "…43…" }`: nada más grande llega a parsearse. */
+const START_BODY_LIMIT = 256;
+
+/** Lo que el panel muestra al volver de Google (`/panel#login=…`). */
+const OUTCOME: Record<Exclude<GoogleLoginResult["kind"], "session">, string> = {
+  pending: "revisa-whatsapp",
+  unlinked: "sin-vincular",
+  taken: "ya-vinculada",
+  unverified: "sin-verificar",
+  rejected: "vencido",
+  failed: "error",
+};
+
+/**
+ * Cookie que ata la ida y vuelta con Google a este navegador. SameSite=Lax:
+ * el regreso desde Google es una navegación de otro sitio y debe llevarla.
+ */
+export function loginBinding(origin: string) {
+  const secure = origin.startsWith("https:");
+  const name = secure ? "__Host-encorto-login" : "encorto-login-preview";
+  const cookie = (value: string, maxAge: number) =>
+    `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  return { name, cookie };
+}
+
+function redirect(
+  res: ServerResponse,
+  location: string,
+  cookies: readonly string[],
+) {
+  res.writeHead(303, {
+    location,
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": CSP,
+    "set-cookie": [...cookies],
+  });
+  res.end();
+}
+
+/** Cuerpo exacto `{}` o `{ token }`; cualquier otra forma es 400. */
+async function startToken(
+  raw: Buffer,
+): Promise<{ token?: string } | undefined> {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return;
+  const keys = Object.keys(body);
+  if (keys.length === 0) return {};
+  const token = (body as Record<string, unknown>).token;
+  return keys.length === 1 &&
+    typeof token === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(token)
+    ? { token }
+    : undefined;
+}
+
+// Entrar con Google (ADR 0020): GET /vincular(.js), POST /login/start y
+// GET /login/callback. El regreso exige state + cookie de vínculo + PKCE +
+// nonce; la sesión solo se abre si la identidad está vinculada y activa.
+export function loginRoute(
+  business: BusinessApiAccess,
+  login: WebLogin,
+  sessions: Sessions,
+  clock: Clock,
+): Route {
+  const signal = throttledSignal<Signal>();
+  const binding = loginBinding(business.origin);
+  /** Tope por minuto; devuelve los segundos de espera o 0. */
+  const limited = async (peer: string | undefined, at: Date) => {
+    try {
+      const retry = await business.reserveExchange(peer, at);
+      if (!Number.isSafeInteger(retry) || retry < 0) throw new Error();
+      if (retry > 0) signal("web_login_limited", at);
+      return retry;
+    } catch {
+      signal("web_login_unavailable", at);
+      throw new HttpError(503);
+    }
+  };
+  return async (req, res, path) => {
+    if (
+      req.method === "GET" &&
+      (path === "/vincular" || path === "/vincular.js")
+    ) {
+      const html = path === "/vincular";
+      res.writeHead(200, {
+        "content-type": html
+          ? "text/html; charset=utf-8"
+          : "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": CSP,
+      });
+      res.end(html ? linkPage : linkScript);
+      return true;
+    }
+    if (req.method === "POST" && path === "/login/start") {
+      // El origen se comprueba antes de leer cualquier cuerpo.
+      if (!sessions.sameOrigin(req)) throw new HttpError(403);
+      const body = await startToken(await readRawBody(req, START_BODY_LIMIT));
+      if (!body) throw new HttpError(400);
+      const at = clock.date();
+      const retry = await limited(req.socket.remoteAddress, at);
+      if (retry > 0) {
+        res.setHeader("retry-after", String(retry));
+        reply(res, 429, { error: "Request rejected" });
+        return true;
+      }
+      const started = await login.start(body.token, at);
+      if (!started) throw new HttpError(410);
+      res.setHeader("set-cookie", binding.cookie(started.binding, 600));
+      reply(res, 200, { url: started.url });
+      return true;
+    }
+    if (req.method === "GET" && path === "/login/callback") {
+      const clear = binding.cookie("", 0);
+      const at = clock.date();
+      if ((await limited(req.socket.remoteAddress, at)) > 0) {
+        redirect(res, "/panel#login=limite", [clear]);
+        return true;
+      }
+      const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+      const bound = (req.headers.cookie ?? "")
+        .split(";")
+        .map((part) => part.trim())
+        .filter((part) => part.startsWith(`${binding.name}=`))
+        .map((part) => part.slice(binding.name.length + 1));
+      const state = query.get("state") ?? "";
+      const code = query.get("code") ?? "";
+      const result: GoogleLoginResult =
+        bound.length === 1 && code && state && !query.has("error")
+          ? await login.complete(state, bound[0] ?? "", code, at)
+          : { kind: query.has("error") ? "failed" : "rejected" };
+      if (result.kind !== "session") {
+        redirect(res, `/panel#login=${OUTCOME[result.kind]}`, [clear]);
+        return true;
+      }
+      // La operadora se revalida al abrir la sesión (fija o cuenta activa).
+      const session = await sessions.open(result.operatorId, clock.date());
+      redirect(
+        res,
+        session ? "/panel" : "/panel#login=sin-vincular",
+        session ? [session, clear] : [clear],
+      );
+      return true;
+    }
+    return false;
+  };
+}

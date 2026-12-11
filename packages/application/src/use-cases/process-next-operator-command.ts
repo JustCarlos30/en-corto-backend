@@ -1,4 +1,5 @@
 import type { TestMode } from "@yacayo/domain";
+import { isWebLoginOperation } from "../operations/operation.js";
 import type { BusinessUsage } from "../ports/business-auth-store.js";
 import type {
   ChatTask,
@@ -13,6 +14,7 @@ import {
   describeTemplate,
   help,
   promptLogin,
+  webHelp,
 } from "./operator-chat-replies.js";
 import { templateOutcome } from "./template-outcome.js";
 
@@ -36,6 +38,15 @@ interface ChatDependencies {
   typing?: (task: ChatTask) => Promise<void>;
   /** Número sin cuenta (ADR 0017): contesta el agente prospecto, sin sesión. */
   prospect?: (task: ChatTask) => Promise<string>;
+  /**
+   * Entrar a la web con Google (ADR 0020): vincular, desvincular y confirmar.
+   * Exige la sesión del chat, como cualquier operación.
+   */
+  webLogin?: {
+    /** Dirección del panel, para la Ayuda: «Entrar con Google en …/panel». */
+    panel: string;
+    handle: (task: ChatTask) => Promise<string>;
+  };
 }
 
 export async function processNextOperatorCommand(
@@ -69,11 +80,13 @@ export async function processNextOperatorCommand(
     switch (task.command) {
       case "operacion":
         text =
-          d.operation && task.operation
-            ? await d.operation(task, allowed)
-            : task.operation?.kind === "proposal"
-              ? "El asistente todavía no está activado. Escribe Ayuda para ver los comandos."
-              : "Pagos no configurados. Consulta Ayuda.";
+          d.webLogin && isWebLoginOperation(task.operation)
+            ? await d.webLogin.handle(task)
+            : d.operation && task.operation
+              ? await d.operation(task, allowed)
+              : task.operation?.kind === "proposal"
+                ? "El asistente todavía no está activado. Escribe Ayuda para ver los comandos."
+                : "Pagos no configurados. Consulta Ayuda.";
         break;
       case "salir":
         await d.chat.signOut(task, d.now());
@@ -84,9 +97,11 @@ export async function processNextOperatorCommand(
         await d.chat.finish(task.id, "done", d.now());
         return true;
       case "ayuda":
-        text = d.operation
-          ? `${help} Para pagos: Paciente, Cobrar, Aprobar, Cancelar, Estado, Agenda, Historial, Recordar, Asistencia y Proponer. Escribe Cobrar para ver el formato.`
-          : help;
+        text = `${
+          d.operation
+            ? `${help} Para pagos: Paciente, Cobrar, Aprobar, Cancelar, Estado, Agenda, Historial, Recordar, Asistencia y Proponer. Escribe Cobrar para ver el formato.`
+            : help
+        }${d.webLogin ? webHelp(d.webLogin.panel) : ""}`;
         break;
       case "uso": {
         const data = await d.usage();

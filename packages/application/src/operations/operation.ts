@@ -39,6 +39,10 @@ export type Operation =
   /** Cita en el calendario conectado (ADR 0018); start/end ISO con zona. */
   | { kind: "event"; title: string; start: string; end: string }
   | { kind: "connections" }
+  /** Entrar a la web con Google (ADR 0020): vincular, desvincular y confirmar. */
+  | { kind: "googleLink" }
+  | { kind: "googleUnlink" }
+  | { kind: "googleAnswer"; accept: boolean }
   | { kind: "help" };
 
 /** Operaciones del asistente: planes aprobables y memoria de la operadora (ADR 0014). */
@@ -52,6 +56,19 @@ export type ConnectionOperation = Extract<
   Operation,
   { kind: "connect" | "disconnect" | "connections" | "event" }
 >;
+
+/** Vinculación de Google para entrar a la web (ADR 0020). */
+export type WebLoginOperation = Extract<
+  Operation,
+  { kind: "googleLink" | "googleUnlink" | "googleAnswer" }
+>;
+
+export const isWebLoginOperation = (
+  op: Operation | undefined,
+): op is WebLoginOperation =>
+  op?.kind === "googleLink" ||
+  op?.kind === "googleUnlink" ||
+  op?.kind === "googleAnswer";
 
 /** Duración máxima de una cita que agenda el asistente. */
 export const MAX_EVENT_MS = 12 * 3_600_000;

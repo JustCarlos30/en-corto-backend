@@ -15,13 +15,14 @@ import {
   type PaymentStore,
   answerProspect,
   createOperatorRegistry,
+  handleWebLogin,
+  isWebLoginOperation,
+  requestGoogleLink,
+  sendNextGoogleLinkPrompt,
 } from "@yacayo/application";
 import { readWorkerConfig } from "@yacayo/config";
-import {
-  createOperatorReply,
-  processNextBusinessLogin,
-} from "./business-access.js";
-import { createConnectionFlows } from "./connections.js";
+import { createOperatorReply } from "./business-access.js";
+import { type ConnectionFlows, createConnectionFlows } from "./connections.js";
 import { runWorker } from "./index.js";
 import { createPaymentFlows } from "./payments/flows.js";
 import type { PaymentPorts } from "./payments/ports.js";
@@ -36,7 +37,7 @@ function paymentFlows(
   store: PaymentStore,
   notify: (operatorId: string, id: string, text: string) => Promise<void>,
   hasOperator: (id: string) => boolean,
-  extras: Pick<PaymentPorts, "assistant" | "connections">,
+  extras: Pick<PaymentPorts, "assistant" | "connections" | "linkGoogle">,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
 ) {
@@ -110,7 +111,9 @@ async function main() {
       cfg.mode === "live" && cfg.kapso
         ? createKapsoTemplateSender(cfg.kapso)
         : null;
-    const authStore = business && (await mongo.openBusinessAuthStore());
+    // La sesión del chat y la web comparten business_auth_requests: el
+    // almacén abre sus índices aunque el worker ya no emite enlaces.
+    business && (await mongo.openBusinessAuthStore());
     // Prospectos y cuentas propias (ADR 0017).
     const accounts = business?.signup
       ? await mongo.openAccountStore()
@@ -161,6 +164,21 @@ async function main() {
             cfg.mode,
           )
         : undefined;
+    // Entrar con Google (ADR 0020): solo con panel (cobros) y cliente OAuth.
+    const webLogin =
+      business && cfg.connections && cfg.payments
+        ? await mongo.openWebLoginStore()
+        : undefined;
+    const linkGoogle =
+      webLogin && business
+        ? (task: ChatTask) =>
+            requestGoogleLink({
+              store: webLogin,
+              operatorId: task.operatorId,
+              origin: business.origin,
+              now: new Date(),
+            })
+        : undefined;
     // Una falla aquí (p. ej. permisos de Atlas) apaga solo el flujo de cita
     // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
     const patientInbox =
@@ -182,43 +200,59 @@ async function main() {
               ...(platformConnections
                 ? { connections: platformConnections }
                 : {}),
+              ...(linkGoogle ? { linkGoogle } : {}),
             },
             clinicOf,
             Boolean(patientInbox),
           )
         : undefined;
-    // Cada cuenta activa opera su propio consultorio (ADR 0017).
+    // Cada cuenta activa opera su propio consultorio (ADR 0017), también sus
+    // conexiones: las desconexiones que pide desde su panel se atienden aquí
+    // (ADR 0020). Las solicitudes de un uso siguen en la plataforma.
+    const tenantConnections = new Map<
+      string,
+      Promise<ConnectionFlows | undefined>
+    >();
+    const connectionsOf = (businessId: string) => {
+      let flows = tenantConnections.get(businessId);
+      if (!flows) {
+        flows = (async () => {
+          if (!business || !cfg.connections || !connectionRequests) return;
+          const own = await mongo.forBusiness(businessId).openConnectionStore();
+          return createConnectionFlows(
+            cfg.connections,
+            { requests: connectionRequests, connections: own, queue: own },
+            { businessId, origin: business.origin },
+            cfg.mode,
+          );
+        })();
+        flows.catch(() => tenantConnections.delete(businessId));
+        tenantConnections.set(businessId, flows);
+      }
+      return flows;
+    };
     type Flows = NonNullable<typeof payments>;
     const tenants = new Map<string, Promise<Flows>>();
     const tenantFlows = (businessId: string) => {
       let flows = tenants.get(businessId);
       if (!flows && reply) {
         const stores = mongo.forBusiness(businessId);
-        flows = (async () =>
-          paymentFlows(
+        flows = (async () => {
+          const connections = await connectionsOf(businessId);
+          return paymentFlows(
             cfg,
             await stores.openPaymentStore(),
             reply,
             hasOperator,
             {
               assistant: await stores.openAssistantStore(),
-              ...(business && cfg.connections && connectionRequests
-                ? {
-                    connections: createConnectionFlows(
-                      cfg.connections,
-                      {
-                        requests: connectionRequests,
-                        connections: await stores.openConnectionStore(),
-                      },
-                      { businessId, origin: business.origin },
-                      cfg.mode,
-                    ),
-                  }
-                : {}),
+              ...(connections ? { connections } : {}),
+              ...(linkGoogle ? { linkGoogle } : {}),
             },
             clinicOf,
             Boolean(patientInbox),
-          ))();
+          );
+        })();
         flows.catch(() => tenants.delete(businessId));
         tenants.set(businessId, flows);
       }
@@ -262,7 +296,12 @@ async function main() {
             e.businessId ? [e.businessId] : [],
           ),
         );
-        for (const id of ids) await (await tenantFlows(id)).maintain();
+        for (const id of ids) {
+          await (await connectionsOf(id))?.disconnectRequested().catch(() => {
+            console.error("Panel disconnects failed; retrying next tick");
+          });
+          await (await tenantFlows(id)).maintain();
+        }
       });
     const prospectPlanner = cfg.payments?.llm
       ? createProposalInterpreter(cfg.payments.llm).plan
@@ -305,6 +344,23 @@ async function main() {
                 ? { patientReplies: { store: replies, scope: patientScope } }
                 : {}),
               reply,
+              ...(webLogin
+                ? {
+                    webLogin: {
+                      panel: `${business.origin}/panel`,
+                      handle: async (task: ChatTask) =>
+                        isWebLoginOperation(task.operation)
+                          ? handleWebLogin({
+                              store: webLogin,
+                              operation: task.operation,
+                              operatorId: task.operatorId,
+                              origin: business.origin,
+                              now: new Date(),
+                            })
+                          : "Solicitud inválida.",
+                    },
+                  }
+                : {}),
               ...(cfg.mode === "live" && "apiKey" in business && business.apiKey
                 ? {
                     typing: async (task) => {
@@ -320,8 +376,15 @@ async function main() {
             }),
           }
         : {}),
-      ...(business && authStore
-        ? { processLogin: () => processNextBusinessLogin(authStore, business) }
+      ...(webLogin && reply
+        ? {
+            processWebLogin: () =>
+              sendNextGoogleLinkPrompt({
+                store: webLogin,
+                send: reply,
+                now: new Date(),
+              }),
+          }
         : {}),
       ...(maintain ? { processPayments: maintain } : {}),
       pollMs: cfg.pollMs,

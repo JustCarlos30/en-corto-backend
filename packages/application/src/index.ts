@@ -89,6 +89,8 @@ export { memoryProblem } from "./operations/memory.js";
 export {
   type AssistantOperation,
   type ConnectionOperation,
+  type WebLoginOperation,
+  isWebLoginOperation,
   MAX_DRAFTS,
   MAX_PLAN_STEPS,
   type Operation,
@@ -227,3 +229,25 @@ export {
   PROSPECT_SESSION,
   PROSPECT_SKILLS,
 } from "./use-cases/prospect.js";
+
+// Entrar a la web con Google (ADR 0020).
+export {
+  type ActiveWebIdentity,
+  type GoogleLoginProvider,
+  WEB_LINK_MS,
+  type WebIdentityStatus,
+  type WebLoginStore,
+} from "./ports/web-login.js";
+export {
+  GOOGLE_ISSUERS,
+  GOOGLE_LINK_ANSWER,
+  type GoogleLoginResult,
+  completeGoogleLogin,
+  googleIdentity,
+  handleWebLogin,
+  isGoogleLinkPrompt,
+  maskEmail,
+  requestGoogleLink,
+  sendNextGoogleLinkPrompt,
+  startGoogleLogin,
+} from "./use-cases/web-login.js";

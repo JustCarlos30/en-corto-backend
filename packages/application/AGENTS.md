@@ -164,6 +164,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Alta de paciente | `Paciente Nombre \| teléfono de 10 dígitos \| si o no` |
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le manda a ella su enlace de un uso y la autorización la da ella en Google |
+| Entrar a la web con Google | `Vincular Google` (solo si la operadora pide entrar a la web o al panel con su cuenta de Google). No entra al plan: el servidor le manda a ella su enlace de un uso; la vinculación solo queda activa cuando ella responde `Sí vincular` en este chat ([ADR 0020](../../docs/tecnico/asistente/0020-login-google.md)) |
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 

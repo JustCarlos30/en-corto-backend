@@ -252,6 +252,56 @@ describe("memoria sin envenenamiento", () => {
     expect(out).toContain("Descarté 1");
   });
 
+  it("vincular Google manda su enlace a la operadora sin pasar por el plan (ADR 0020)", async () => {
+    const a = memoryAssistant();
+    const p = payments();
+    const linkGoogle = vi.fn(
+      async () => "Para entrar a tu panel web con Google…",
+    );
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "Te mando tu enlace; luego confirma con Sí vincular.",
+        steps: ["Vincular Google", "Vincular Google"],
+      }),
+      text: "quiero entrar al panel con mi Gmail",
+      origin: "text",
+      linkGoogle,
+    });
+    expect(linkGoogle).toHaveBeenCalledTimes(1);
+    expect(out).toContain("Para entrar a tu panel web con Google");
+    expect(out).not.toContain("Descarté");
+    expect(a.store.savePlan).not.toHaveBeenCalled();
+    // Sin login con Google configurado, el paso se descarta.
+    const off = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({ reply: "Listo", steps: ["Vincular Google"] }),
+      text: "vincula mi google",
+      origin: "text",
+    });
+    expect(off).toContain("Descarté 1");
+  });
+
+  it("la persona enruta Vincular Google y nunca lo confunde con el Sí del plan", () => {
+    expect(ASSISTANT_PERSONA).toContain("- Vincular Google (");
+    expect(parseOperation("Vincular Google")).toEqual({ kind: "googleLink" });
+    expect(parseOperation("Desvincular Google")).toEqual({
+      kind: "googleUnlink",
+    });
+    expect(parseOperation("Sí vincular")).toEqual({
+      kind: "googleAnswer",
+      accept: true,
+    });
+    expect(parseOperation("no vincular.")).toEqual({
+      kind: "googleAnswer",
+      accept: false,
+    });
+    expect(parseOperation("Sí")).toMatchObject({ kind: "approvePlan" });
+    expect(parseOperation("vincular")).toBeNull();
+    expect(parseOperation("constructor")).toBeNull();
+    expect(parseOperation("__proto__")).toBeNull();
+  });
+
   it("nada que llegue en medios se vuelve memoria, aunque el modelo lo proponga", async () => {
     const a = memoryAssistant();
     const p = payments();

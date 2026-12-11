@@ -40,6 +40,15 @@ const DECLINE = new Set([
   "no mandes nada",
 ]);
 
+const WEB_LOGIN: Readonly<Record<string, Operation>> = {
+  "vincular google": { kind: "googleLink" },
+  "vincular mi google": { kind: "googleLink" },
+  "desvincular google": { kind: "googleUnlink" },
+  "desvincular mi google": { kind: "googleUnlink" },
+  "si vincular": { kind: "googleAnswer", accept: true },
+  "no vincular": { kind: "googleAnswer", accept: false },
+};
+
 /** null si no es un comando de pagos; help si lo es pero está mal formado. */
 export function parseOperation(text: string): Operation | null {
   if (text.length > 4096) return { kind: "help" };
@@ -47,6 +56,9 @@ export function parseOperation(text: string): Operation | null {
     .replace(/[¿?¡!.,]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  // Vincular Google (ADR 0020). La respuesta a la confirmación es explícita
+  // («Sí vincular»): un «Sí» suelto sigue siendo del plan del asistente.
+  if (Object.hasOwn(WEB_LOGIN, whole)) return WEB_LOGIN[whole] ?? null;
   if (CONFIRM.has(whole))
     return { kind: "approvePlan", items: "all", text: text.trim() };
   if (DECLINE.has(whole)) return { kind: "discardPlan", text: text.trim() };

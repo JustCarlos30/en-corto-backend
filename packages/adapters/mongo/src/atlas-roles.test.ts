@@ -71,3 +71,24 @@ it("the panel reads and forgets memory and starts OAuth, nothing more", () => {
   expect(granted("api", "FIND").has("assistant_plans")).toBe(false);
   expect(users).not.toMatch(/REMOVE/);
 });
+
+it("Google login: the API starts and proposes, the worker confirms, nobody deletes", () => {
+  for (const action of ["FIND", "INSERT", "UPDATE"])
+    for (const collection of ["web_login_requests", "web_identities"])
+      expect(granted("api", action).has(collection), `${action} api`).toBe(
+        true,
+      );
+  // El worker emite el enlace sin leerlo ni canjearlo.
+  expect(granted("worker", "INSERT").has("web_login_requests")).toBe(true);
+  expect(granted("worker", "FIND").has("web_login_requests")).toBe(false);
+  expect(granted("worker", "UPDATE").has("web_login_requests")).toBe(false);
+  // Confirma, rechaza o desvincula; nunca crea identidades.
+  expect(granted("worker", "FIND").has("web_identities")).toBe(true);
+  expect(granted("worker", "UPDATE").has("web_identities")).toBe(true);
+  expect(granted("worker", "INSERT").has("web_identities")).toBe(false);
+  for (const service of ["api", "worker"] as const)
+    for (const action of ["CREATE_INDEX", "CREATE_COLLECTION"])
+      for (const collection of ["web_login_requests", "web_identities"])
+        expect(granted(service, action).has(collection)).toBe(true);
+  expect(users).not.toMatch(/REMOVE/);
+});

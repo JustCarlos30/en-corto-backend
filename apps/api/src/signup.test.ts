@@ -76,7 +76,6 @@ async function fixture(message: OperatorMessage | null = null) {
     store: auth,
     reserveExchange: vi.fn(async () => 0),
     hasOperator: (id) => registry.has(id),
-    hasWebOperator: (id) => id === "fija",
     decodeOperator: vi.fn(() => message),
     validDelivery: () => true,
     chat,

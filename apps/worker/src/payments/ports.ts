@@ -4,6 +4,7 @@ import type { createProposalInterpreter } from "@yacayo/adapter-llm";
 import type {
   AssistantStore,
   Charge,
+  ChatTask,
   Operation,
   PatientSender,
   PaymentGateway,
@@ -41,6 +42,8 @@ export interface PaymentPorts {
   assistant?: AssistantStore;
   // Conexiones OAuth de solo lectura (ADR 0015).
   connections?: ConnectionFlows;
+  // «Vincular Google» pedido en lenguaje natural (ADR 0020).
+  linkGoogle?: (task: ChatTask) => Promise<string>;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

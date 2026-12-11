@@ -1,6 +1,5 @@
 import type { IncomingMessage } from "node:http";
 import {
-  type PanelStore,
   forgetPanelFact,
   isPanelProvider,
   listPanelMemory,
@@ -12,7 +11,7 @@ import type { businessSessions } from "../../business-access.js";
 import { panelPage, panelScript, panelStyle } from "../../panel-page.js";
 import { readRawBody } from "../body.js";
 import { HttpError, reply } from "../respond.js";
-import type { ApiDependencies, Clock, Route } from "../types.js";
+import type { Clock, PanelTenant, Route } from "../types.js";
 import { oauthBinding } from "./connections.js";
 
 type Sessions = ReturnType<typeof businessSessions>;
@@ -53,23 +52,18 @@ async function single(req: IncomingMessage, field: string): Promise<unknown> {
   return (body as Record<string, unknown>)[field];
 }
 
-export type PanelExtras = {
-  origin: string;
-  connections?: ApiDependencies["panelConnections"];
-  memory?: ApiDependencies["memory"];
-};
-
 // GET /panel(.js|.css), GET y POST /panel/api/pacientes, GET /panel/api/agenda,
 // GET /panel/api/conexiones (+ POST conectar y desconectar) y
 // GET /panel/api/memoria (+ POST olvidar).
 // Todo lo de /panel/api exige la sesión de la operadora; los POST, mismo origen.
+// Cada sesión ve solo los datos de su consultorio (`tenantOf`, ADR 0020).
 export function panelRoute(
-  store: PanelStore,
+  tenantOf: (operatorId: string) => Promise<PanelTenant | null>,
   sessions: Sessions,
   clock: Clock,
-  extras: PanelExtras = { origin: "" },
+  origin: string,
 ): Route {
-  const { bindingCookie } = oauthBinding(extras.origin);
+  const { bindingCookie } = oauthBinding(origin);
   return async (req, res, path) => {
     const asset = ASSETS[path];
     if (asset && req.method === "GET") {
@@ -89,6 +83,9 @@ export function panelRoute(
       throw new HttpError(403);
     const operatorId = await sessions.operator(req, clock.date());
     if (!operatorId) throw new HttpError(401);
+    const tenant = await tenantOf(operatorId);
+    if (!tenant) throw new HttpError(401);
+    const { store } = tenant;
     if (path === "/panel/api/pacientes" && req.method === "GET") {
       reply(res, 200, { patients: await listPanelPatients(store) });
       return true;
@@ -118,15 +115,15 @@ export function panelRoute(
     }
     if (path === "/panel/api/conexiones" && req.method === "GET") {
       reply(res, 200, {
-        available: Boolean(extras.connections),
-        connections: extras.connections ? await extras.connections.list() : [],
+        available: Boolean(tenant.connections),
+        connections: tenant.connections ? await tenant.connections.list() : [],
       });
       return true;
     }
     if (path === "/panel/api/memoria" && req.method === "GET") {
       reply(res, 200, {
-        available: Boolean(extras.memory),
-        facts: extras.memory ? await listPanelMemory(extras.memory) : [],
+        available: Boolean(tenant.memory),
+        facts: tenant.memory ? await listPanelMemory(tenant.memory) : [],
       });
       return true;
     }
@@ -145,9 +142,9 @@ export function panelRoute(
     if ((await sessions.operator(req, at)) !== operatorId)
       throw new HttpError(401);
     if (path === "/panel/api/memoria/olvidar") {
-      if (!extras.memory) throw new HttpError(404);
+      if (!tenant.memory) throw new HttpError(404);
       const result = await forgetPanelFact(
-        extras.memory,
+        tenant.memory,
         value,
         operatorId,
         at,
@@ -156,14 +153,14 @@ export function panelRoute(
       reply(res, result === "forgotten" ? 200 : 404, { result });
       return true;
     }
-    if (!extras.connections) throw new HttpError(404);
+    if (!tenant.connections) throw new HttpError(404);
     if (!isPanelProvider(value)) throw new HttpError(400);
     if (path === "/panel/api/conexiones/desconectar") {
-      const state = await extras.connections.disconnect(value, operatorId, at);
+      const state = await tenant.connections.disconnect(value, operatorId, at);
       reply(res, state === "closing" ? 202 : 409, { state });
       return true;
     }
-    const started = await extras.connections.connect(value, operatorId, at);
+    const started = await tenant.connections.connect(value, operatorId, at);
     if (started === "connected") {
       reply(res, 409, { state: "active" });
       return true;

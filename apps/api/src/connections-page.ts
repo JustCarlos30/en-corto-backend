@@ -1,11 +1,11 @@
 import { brandMark, portalHead } from "./portal-theme.js";
 
-// Página de conexión (ADR 0015). Igual que /acceso: el secreto viaja en el
+// Página de conexión (ADR 0015). Igual que /vincular: el secreto viaja en el
 // fragmento, se borra de la barra antes de cualquier petición y solo se
 // envía por POST del mismo origen, con la sesión de la operadora.
 const shell = (title: string, body: string, script = false) => `<!doctype html>
 <html lang="es-MX"><head>${portalHead(title)}
-${script ? '<script src="/conectar.js"></script>' : ""}<link rel="stylesheet" href="/acceso.css"></head>
+${script ? '<script src="/conectar.js"></script>' : ""}<link rel="stylesheet" href="/portal.css"></head>
 <body><main>${brandMark}<section class="card"><h1>${title}</h1>${body}</section></main></body></html>`;
 
 export const connectPage = shell(
@@ -31,7 +31,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const result = await fetch("/oauth/start", {method:"POST", credentials:"same-origin", cache:"no-store", headers:{"content-type":"application/json"}, body:JSON.stringify({token})});
       token = "";
-      if (result.status === 401) { go.hidden = true; status.textContent = "Primero escribe Entrar en WhatsApp y abre ese enlace en este navegador. Luego pide de nuevo Conectar calendario."; return; }
+      if (result.status === 401) { go.hidden = true; status.textContent = "Primero entra a tu panel con Google en este navegador (" + location.origin + "/panel). Luego pide de nuevo Conectar calendario."; return; }
       if (!result.ok) { go.hidden = true; status.textContent = "El enlace ya no es válido. Escribe Conectar calendario en WhatsApp para pedir otro."; return; }
       const { url } = await result.json();
       if (typeof url !== "string" || !url.startsWith("https://accounts.google.com/")) throw new Error();

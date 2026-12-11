@@ -76,7 +76,13 @@ export function panelConnections(list: ConnectionSummary[]): PanelConnection[] {
  * se conservan `state`, PKCE y la cookie de vínculo del flujo normal.
  */
 export async function connectFromSession(d: {
+  /** Conexiones del consultorio de la operadora (ADR 0017). */
   store: ConnectionStore;
+  /**
+   * Dónde viven las solicitudes de un uso: las de la plataforma, que es donde
+   * las completa `/oauth/callback`. Sin esto, en `store`.
+   */
+  requests?: ConnectionStore;
   providers: ReadonlyMap<ConnectionProvider, OAuthProvider>;
   provider: ConnectionProvider;
   operatorId: string;
@@ -85,8 +91,9 @@ export async function connectFromSession(d: {
   if (!d.providers.has(d.provider)) return null;
   // Una conexión vigente no se reemplaza: primero se desconecta (y se revoca).
   if ((await d.store.get(d.provider))?.status === "active") return "connected";
+  const requests = d.requests ?? d.store;
   const token = randomBytes(32).toString("base64url");
-  await d.store.issue(
+  await requests.issue(
     {
       tokenHash: hashSecret(token),
       operatorId: d.operatorId,
@@ -96,7 +103,7 @@ export async function connectFromSession(d: {
     d.now,
   );
   return startConnection({
-    store: d.store,
+    store: requests,
     providers: d.providers,
     token,
     operatorId: d.operatorId,

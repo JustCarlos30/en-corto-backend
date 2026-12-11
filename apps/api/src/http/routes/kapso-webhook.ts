@@ -79,16 +79,11 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       deps.business &&
       deps.business.hasOperator(message.operatorId)
     ) {
-      const { command } = message;
       const business = deps.business;
-      // Cuenta nueva: su chat no usa el enlace web; el «Entrar» firmado por su
-      // WhatsApp abre la sesión del chat y le contesta la ayuda (ADR 0017).
-      if (
-        command === "entrar" &&
-        business.accounts &&
-        business.hasWebOperator &&
-        !business.hasWebOperator(message.operatorId)
-      ) {
+      // «Entrar» firmado por su WhatsApp abre la sesión del chat y contesta la
+      // Ayuda. Ya no hay enlace web de un uso: la web se abre con Google
+      // (ADR 0020), y la Ayuda dice dónde.
+      if (message.command === "entrar") {
         const sentAt = new Date(message.sentAt);
         await business.store.openSignupSession(
           message.operatorId,
@@ -104,20 +99,11 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         reply(res, 200, { status });
         return true;
       }
-      if (command === "entrar") {
-        await deps.business.store.queueLogin(
-          message.operatorId,
-          message.messageKey,
-          receivedAt,
-        );
-        reply(res, 200, { status: "login_requested" });
-      } else {
-        const status = await deps.business.chat.enqueue(
-          { ...message, command },
-          receivedAt,
-        );
-        reply(res, 200, { status });
-      }
+      const status = await business.chat.enqueue(
+        { ...message, command: message.command },
+        receivedAt,
+      );
+      reply(res, 200, { status });
       return true;
     }
     if (!deps.receiver || !deps.replyStore) {

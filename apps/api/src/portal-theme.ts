@@ -1,4 +1,4 @@
-// Tema común del portal (/alta, /acceso, /conectar, /panel): los mismos tokens
+// Tema común del portal (/alta, /vincular, /conectar, /panel): los mismos tokens
 // que la landing (oscura, un solo acento lima), sin fuentes ni recursos externos
 // para respetar la CSP estricta (nada de @import ni url()).
 
@@ -46,3 +46,9 @@ input[type=date]{color-scheme:dark}
 [role=status]:empty{display:none}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
+
+/** /portal.css: páginas de una tarjeta (/vincular, /conectar). */
+export const portalCardStyle = `${portalBase}
+.card h1{margin-bottom:.75rem}
+.card p{margin:.75rem 0}
+#go{width:100%;margin-top:1rem}`;

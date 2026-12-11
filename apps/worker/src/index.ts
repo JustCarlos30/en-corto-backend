@@ -10,7 +10,8 @@ export interface WorkerDependencies {
   store: TemplateStore;
   mode: TestMode;
   sender: TemplateSender | null;
-  processLogin?: () => Promise<boolean>;
+  /** Confirmaciones de «Vincular Google» por enviar (ADR 0020). */
+  processWebLogin?: () => Promise<boolean>;
   processChat?: () => Promise<boolean>;
   processPayments?: () => Promise<void>;
   templatesEnabled?: boolean;
@@ -27,7 +28,7 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
   }
   while (!deps.signal.aborted) {
     const work = [];
-    if (deps.processLogin) work.push(deps.processLogin());
+    if (deps.processWebLogin) work.push(deps.processWebLogin());
     if (deps.processChat) work.push(deps.processChat());
     if (deps.processPayments) work.push(deps.processPayments());
     if (deps.templatesEnabled !== false) work.push(processTemplates(deps));

@@ -5,20 +5,30 @@ import {
 } from "node:http";
 import { businessSessions } from "./business-access.js";
 import { HttpError, replyFailure } from "./http/respond.js";
-import { accessPageRoute } from "./http/routes/access-page.js";
 import { authRoute } from "./http/routes/auth.js";
 import { connectionsRoute } from "./http/routes/connections.js";
 import { healthRoute } from "./http/routes/health.js";
 import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
+import { loginRoute } from "./http/routes/login.js";
 import { panelRoute } from "./http/routes/panel.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
+import { portalAssetsRoute } from "./http/routes/portal-assets.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
 import { signupPageRoute } from "./http/routes/signup-page.js";
 import { signupRoute } from "./http/routes/signup.js";
-import { type ApiDependencies, type Route, createClock } from "./http/types.js";
+import {
+  type ApiDependencies,
+  type PanelTenant,
+  type Route,
+  createClock,
+} from "./http/types.js";
 
 export type { BusinessApiAccess } from "./business-access.js";
-export type { ApiDependencies, TestReplyReceiver } from "./http/types.js";
+export type {
+  ApiDependencies,
+  PanelTenant,
+  TestReplyReceiver,
+} from "./http/types.js";
 
 // Crea el servidor HTTP y monta las rutas en orden; la primera que responde gana.
 export function createApi(deps: ApiDependencies) {
@@ -28,8 +38,14 @@ export function createApi(deps: ApiDependencies) {
   if (deps.panel && !deps.business) {
     throw new Error("Panel requires business configuration");
   }
-  if ((deps.panelConnections || deps.memory) && !deps.panel) {
-    throw new Error("Panel connections require the panel");
+  if (
+    (deps.panelConnections ||
+      deps.memory ||
+      deps.panelTenant ||
+      deps.webLogin) &&
+    !deps.panel
+  ) {
+    throw new Error("Panel connections and Google login require the panel");
   }
   if (deps.connections && !deps.business) {
     throw new Error("Connections require business configuration");
@@ -43,22 +59,28 @@ export function createApi(deps: ApiDependencies) {
   const routes: Route[] = [peyWebhookRoute(deps, clock)];
   if (deps.business) {
     const sessions = businessSessions(deps.business, deps.mode);
-    routes.push(
-      accessPageRoute(deps.business, Boolean(deps.panel)),
-      authRoute(deps.business, sessions, clock),
-    );
+    routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
     if (deps.business.accounts)
       routes.push(signupPageRoute(), signupRoute(deps.business, clock));
-    if (deps.panel)
+    if (deps.panel) {
+      const platform: PanelTenant = {
+        store: deps.panel,
+        ...(deps.panelConnections
+          ? { connections: deps.panelConnections }
+          : {}),
+        ...(deps.memory ? { memory: deps.memory } : {}),
+      };
       routes.push(
-        panelRoute(deps.panel, sessions, clock, {
-          origin: deps.business.origin,
-          ...(deps.panelConnections
-            ? { connections: deps.panelConnections }
-            : {}),
-          ...(deps.memory ? { memory: deps.memory } : {}),
-        }),
+        panelRoute(
+          deps.panelTenant ?? (async () => platform),
+          sessions,
+          clock,
+          deps.business.origin,
+        ),
       );
+      if (deps.webLogin)
+        routes.push(loginRoute(deps.business, deps.webLogin, sessions, clock));
+    }
     if (deps.connections)
       routes.push(
         connectionsRoute(

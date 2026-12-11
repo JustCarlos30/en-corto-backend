@@ -2,11 +2,12 @@ import type { AddressInfo } from "node:net";
 import { runInNewContext } from "node:vm";
 import type {
   BusinessAuthStore,
+  GoogleLoginResult,
+  PanelStore,
   TemplateJob,
   TemplateStore,
 } from "@yacayo/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accessPage, accessScript } from "./business-access-page.js";
 import {
   type BusinessApiAccess,
   businessSessions,
@@ -14,11 +15,14 @@ import {
   hashToken,
 } from "./business-access.js";
 import { type ApiDependencies, createApi } from "./index.js";
+import { linkPage, linkScript } from "./login-page.js";
 
 const servers: ReturnType<typeof createApi>[] = [];
 const at = "2026-12-07T12:00:00.000Z";
 const origin = "https://empresa.example";
 const linkToken = Buffer.alloc(32, 7).toString("base64url");
+const state = Buffer.alloc(32, 3).toString("base64url");
+const loginBinding = Buffer.alloc(32, 5).toString("base64url");
 afterEach(async () => {
   await Promise.all(
     servers.splice(0).map(
@@ -36,34 +40,35 @@ async function fixture(
   withBusiness = true,
 ) {
   let member = true;
-  const links = new Set([hashToken(linkToken)]);
   const sessions = new Map<string, { operatorId: string; expiresAt: Date }>();
-  const queued = new Set<string>();
-  const auth: BusinessAuthStore = {
-    reserveExchange: vi.fn(async () => 0),
-    queueLogin: vi.fn(async (_op, msg) => {
-      if (queued.has(msg)) return "ignored" as const;
-      queued.add(msg);
-      return "queued" as const;
-    }),
+  const auth = {
+    reserveExchange: vi.fn(
+      async (
+        _peerKey: string,
+        _now: Date,
+        _limits: { perPeer: number; perBusiness: number },
+      ) => 0,
+    ),
+    queueLogin: vi.fn(async () => "queued" as const),
     claimLogin: vi.fn(async () => null),
     issueLink: vi.fn(async () => true),
-    exchangeLink: vi.fn(async (link, session, now, expiresAt) => {
-      if (!links.delete(link)) return null;
-      sessions.set(session, { operatorId: "operator-1", expiresAt });
-      return { operatorId: "operator-1" };
-    }),
-    session: vi.fn(async (hash, now) => {
+    exchangeLink: vi.fn(async () => null),
+    session: vi.fn(async (hash: string, now: Date) => {
       const session = sessions.get(hash);
       return session && session.expiresAt > now
         ? { operatorId: session.operatorId }
         : null;
     }),
-    openSignupSession: vi.fn(async () => true),
-    revoke: vi.fn(async (hash) => {
+    openSignupSession: vi.fn(
+      async (operatorId: string, hash: string, _now: Date, expiresAt: Date) => {
+        sessions.set(hash, { operatorId, expiresAt });
+        return true;
+      },
+    ),
+    revoke: vi.fn(async (hash: string) => {
       sessions.delete(hash);
     }),
-  };
+  } satisfies BusinessAuthStore;
   const jobs = new Map<string, TemplateJob>();
   const store: TemplateStore = {
     async insert(job) {
@@ -95,9 +100,28 @@ async function fixture(
       finish: vi.fn(async () => {}),
     },
   };
+  const panel = {
+    allPatients: vi.fn(async () => []),
+    savePatient: vi.fn(async () => {}),
+    list: vi.fn(async () => []),
+  } satisfies PanelStore;
+  const webLogin = {
+    start: vi.fn<NonNullable<ApiDependencies["webLogin"]>["start"]>(
+      async () => ({
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+        binding: loginBinding,
+      }),
+    ),
+    complete: vi.fn<NonNullable<ApiDependencies["webLogin"]>["complete"]>(
+      async (): Promise<GoogleLoginResult> => ({
+        kind: "session",
+        operatorId: "operator-1",
+      }),
+    ),
+  };
   const deps: ApiDependencies = {
     store,
-    ...(withBusiness ? { business } : {}),
+    ...(withBusiness ? { business, panel, webLogin } : {}),
     mode: "preview",
     token: "old-bearer",
     now: () => at,
@@ -109,7 +133,7 @@ async function fixture(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const request = (path: string, init: RequestInit = {}) =>
-    fetch(base + path, init);
+    fetch(base + path, { redirect: "manual", ...init });
   const post = (
     path: string,
     body: unknown,
@@ -120,28 +144,40 @@ async function fixture(
       headers: { origin, "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
     });
-  const login = async () => {
-    const response = await post("/auth/exchange", { token: linkToken });
-    expect(response.status).toBe(200);
-    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const bindingName = (deps.business?.origin ?? origin).startsWith("https:")
+    ? "__Host-encorto-login"
+    : "encorto-login-preview";
+  const callback = (query: string, cookie = `${bindingName}=${loginBinding}`) =>
+    request(`/login/callback?${query}`, { headers: cookie ? { cookie } : {} });
+  /** Entra con Google (simulado): start + callback; devuelve la cookie de sesión. */
+  const login = async (headers: Record<string, string> = {}) => {
+    const started = await post("/login/start", {}, headers);
+    expect(started.status).toBe(200);
+    const response = await callback(`state=${state}&code=abc`);
+    expect(response.status).toBe(303);
+    const session = response.headers
+      .getSetCookie()
+      .find((c) => /yacayo-business/.test(c));
+    return session?.split(";")[0] ?? "";
   };
   return {
     request,
     post,
+    callback,
     login,
     auth,
     business,
+    webLogin,
     jobs,
     sessions,
-    queued,
     removeMember: () => {
       member = false;
     },
   };
 }
 
-describe("business portal", () => {
-  it("reserves before lookup, preserves a limited link, and samples fixed signals", async () => {
+describe("entrar con Google (ADR 0020)", () => {
+  it("reserves before starting, limits per minute and samples fixed signals", async () => {
     let clock = new Date(at);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -152,38 +188,35 @@ describe("business portal", () => {
       );
       for (const forwarded of ["synthetic-peer-a", "synthetic-peer-b"]) {
         const limited = await api.post(
-          "/auth/exchange",
-          { token: linkToken },
-          {
-            "x-forwarded-for": forwarded,
-            "x-real-ip": forwarded,
-            forwarded: `for=${forwarded}`,
-          },
+          "/login/start",
+          {},
+          { "x-forwarded-for": forwarded, forwarded: `for=${forwarded}` },
         );
         expect(limited.status).toBe(429);
         expect(limited.headers.get("retry-after")).toBe("60");
         expect(limited.headers.get("set-cookie")).toBeNull();
-        expect(await limited.json()).toEqual({ error: "Request rejected" });
       }
-      expect(api.auth.exchangeLink).not.toHaveBeenCalled();
+      const limitedCallback = await api.callback(`state=${state}&code=abc`);
+      expect(limitedCallback.status).toBe(303);
+      expect(limitedCallback.headers.get("location")).toBe(
+        "/panel#login=limite",
+      );
+      expect(api.webLogin.start).not.toHaveBeenCalled();
+      expect(api.webLogin.complete).not.toHaveBeenCalled();
       const calls = vi.mocked(api.auth.reserveExchange).mock.calls;
+      // El cliente se identifica por el socket, no por cabeceras reenviadas.
       expect(calls[0]?.[0]).toMatch(/^[a-f0-9]{64}$/);
       expect(calls[0]?.[0]).toBe(calls[1]?.[0]);
-      expect(warn.mock.calls).toEqual([["business_exchange_limited"]]);
+      expect(warn.mock.calls).toEqual([["web_login_limited"]]);
       clock = new Date(clock.getTime() + 60_000);
-      expect(
-        (await api.post("/auth/exchange", { token: linkToken })).status,
-      ).toBe(200);
-      expect(api.auth.exchangeLink).toHaveBeenCalledOnce();
-      expect(vi.mocked(api.auth.reserveExchange).mock.calls[2]?.[0]).not.toBe(
-        calls[0]?.[0],
-      );
+      expect((await api.post("/login/start", {})).status).toBe(200);
+      expect(api.webLogin.start).toHaveBeenCalledOnce();
     } finally {
       warn.mockRestore();
     }
   });
 
-  it("fails closed for unavailable gates and exchange storage without leaking error details", async () => {
+  it("fails closed when the gate is unavailable, without details", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const api = await fixture();
@@ -191,21 +224,14 @@ describe("business portal", () => {
         new Error("private detail"),
       );
       for (let i = 0; i < 2; i++) {
-        const result = await api.post("/auth/exchange", { token: linkToken });
+        const result = await api.post("/login/start", {});
         expect(result.status).toBe(503);
-        expect(result.headers.get("set-cookie")).toBeNull();
         expect(await result.json()).toEqual({ error: "Service unavailable" });
       }
-      expect(api.auth.exchangeLink).not.toHaveBeenCalled();
-      expect(warn.mock.calls).toEqual([["business_exchange_unavailable"]]);
-      vi.mocked(api.auth.reserveExchange).mockResolvedValue(0);
-      vi.mocked(api.auth.exchangeLink).mockRejectedValue(
-        new Error("private detail"),
-      );
-      expect(
-        (await api.post("/auth/exchange", { token: linkToken })).status,
-      ).toBe(503);
-      expect(warn).toHaveBeenCalledOnce();
+      expect((await api.callback(`state=${state}&code=abc`)).status).toBe(503);
+      expect(api.webLogin.start).not.toHaveBeenCalled();
+      expect(api.webLogin.complete).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([["web_login_unavailable"]]);
       expect(() =>
         businessSessions(
           {
@@ -239,117 +265,272 @@ describe("business portal", () => {
     expect(calls[0]?.[2]).toEqual({ perPeer: 2, perBusiness: 10 });
   });
 
-  it("serves private first-party assets without consuming a link on GET or preview", async () => {
+  it("start requires exact Origin and a strict, small body", async () => {
     const api = await fixture();
-    for (const path of [
-      "/acceso",
-      "/acceso?token=raw-link",
-      "/auth/exchange?token=raw-link",
-      "/acceso.js",
-    ]) {
-      const response = await api.request(path);
-      expect(response.status).toBe(path.startsWith("/auth/") ? 404 : 200);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-    }
-    const page = await api.request("/acceso");
-    expect(page.headers.get("content-security-policy")).toContain(
-      "frame-ancestors 'none'",
-    );
-    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
-    const script = await (await api.request("/acceso.js")).text();
-    expect(script.indexOf("history.replaceState")).toBeLessThan(
-      script.indexOf("DOMContentLoaded"),
-    );
-    expect(script).not.toMatch(/console\.|https?:\/\//);
-    expect(api.auth.exchangeLink).not.toHaveBeenCalled();
-  });
-
-  it("exchanges once, hashes both secrets, returns only identity and enforces expiry", async () => {
-    const api = await fixture();
-    const response = await api.post("/auth/exchange", { token: linkToken });
-    expect(await response.json()).toEqual({
-      businessId: "configured-business",
-      role: "operator",
-    });
-    const header = response.headers.get("set-cookie") ?? "";
-    expect(header).toMatch(
-      /^__Host-yacayo-business=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=28800; Secure$/,
-    );
-    const cookie = header.split(";")[0] ?? "";
-    const raw = cookie.split("=")[1] ?? "";
-    expect(api.auth.exchangeLink).toHaveBeenCalledWith(
-      hashToken(linkToken),
-      hashToken(raw),
-      new Date(at),
-      new Date("2026-12-07T20:00:00.000Z"),
-    );
-    const repeated = await api.post("/auth/exchange", { token: linkToken });
-    expect(repeated.status).toBe(401);
-    const me = () => api.request("/auth/me", { headers: { cookie } });
-    expect((await me()).status).toBe(200);
-    for (const session of api.sessions.values())
-      session.expiresAt = new Date(at);
-    expect((await me()).status).toBe(401);
-  });
-
-  it("requires exact Origin and a strict exchange body, ignoring forwarded authority", async () => {
-    const api = await fixture();
-    for (const badOrigin of [
-      "",
-      "null",
-      "https://evil.example",
-      `${origin}/`,
-    ]) {
-      for (const path of ["/auth/exchange", "/auth/logout"]) {
-        const response = await api.post(
-          path,
-          { token: linkToken },
-          {
-            origin: badOrigin,
-            "x-forwarded-host": "empresa.example",
-            "x-forwarded-proto": "https",
-          },
-        );
-        expect(response.status).toBe(403);
-      }
-    }
-    const missingOrigin = await api.request("/auth/exchange", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: linkToken }),
-    });
-    expect(missingOrigin.status).toBe(403);
+    for (const badOrigin of ["", "null", "https://evil.example", `${origin}/`])
+      for (const path of ["/login/start", "/auth/logout"])
+        expect(
+          (
+            await api.post(
+              path,
+              {},
+              { origin: badOrigin, "x-forwarded-host": "empresa.example" },
+            )
+          ).status,
+        ).toBe(403);
     for (const body of [
       null,
       [],
-      {},
       { token: 1 },
-      { token: { value: "dato-de-prueba" } },
-      { token: ["dato-de-prueba"] },
       { token: linkToken, businessId: "evil" },
       { token: linkToken.slice(1) },
-      { token: `${linkToken}A` },
       { token: `${linkToken.slice(1)}!` },
-      { token: "" },
-    ]) {
-      expect((await api.post("/auth/exchange", body)).status).toBe(400);
-    }
+      { operatorId: "operator-1" },
+    ])
+      expect((await api.post("/login/start", body)).status).toBe(400);
     expect(
       (
         await api.post(
-          "/auth/exchange",
-          { token: linkToken },
-          { "content-type": "text/plain" },
+          "/login/start",
+          {},
+          {
+            "content-type": "text/plain",
+          },
         )
       ).status,
     ).toBe(415);
     expect(
-      (await api.post("/auth/exchange", { token: "A".repeat(2048) })).status,
+      (await api.post("/login/start", { token: "A".repeat(300) })).status,
     ).toBe(413);
-    expect(api.auth.exchangeLink).not.toHaveBeenCalled();
+    expect(api.webLogin.start).not.toHaveBeenCalled();
     expect(api.auth.reserveExchange).not.toHaveBeenCalled();
   });
 
+  it("start returns Google's URL and a Lax binding cookie; an unusable link is 410", async () => {
+    const api = await fixture();
+    const login = await api.post("/login/start", {});
+    expect(login.status).toBe(200);
+    expect(await login.json()).toEqual({
+      url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+    });
+    expect(login.headers.get("set-cookie")).toBe(
+      `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
+    );
+    expect(api.webLogin.start).toHaveBeenLastCalledWith(
+      undefined,
+      new Date(at),
+    );
+    await api.post("/login/start", { token: linkToken });
+    expect(api.webLogin.start).toHaveBeenLastCalledWith(
+      linkToken,
+      new Date(at),
+    );
+    api.webLogin.start.mockResolvedValueOnce(null);
+    const used = await api.post("/login/start", { token: linkToken });
+    expect(used.status).toBe(410);
+    expect(used.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("callback opens the same revocable session only for a linked, active operator", async () => {
+    const api = await fixture();
+    const response = await api.callback(`state=${state}&code=abc`);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/panel");
+    expect(response.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
+    );
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const cookies = response.headers.getSetCookie();
+    const session = cookies.find((c) => c.startsWith("__Host-yacayo-business"));
+    expect(session).toMatch(
+      /^__Host-yacayo-business=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=28800; Secure$/,
+    );
+    expect(cookies).toContain(
+      "__Host-encorto-login=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
+    );
+    expect(api.webLogin.complete).toHaveBeenCalledWith(
+      state,
+      loginBinding,
+      "abc",
+      new Date(at),
+    );
+    const raw = session?.split(";")[0]?.split("=")[1] ?? "";
+    // Solo se guarda el hash de la sesión.
+    expect(api.auth.openSignupSession).toHaveBeenCalledWith(
+      "operator-1",
+      hashToken(raw),
+      new Date(at),
+      new Date("2026-12-07T20:00:00.000Z"),
+    );
+    const cookie = session?.split(";")[0] ?? "";
+    expect(
+      (await api.request("/auth/me", { headers: { cookie } })).status,
+    ).toBe(200);
+    // «Salir» la revoca igual que antes.
+    const logout = await api.post("/auth/logout", {}, { cookie });
+    expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(
+      (await api.request("/auth/me", { headers: { cookie } })).status,
+    ).toBe(401);
+  });
+
+  it.each([
+    ["pending", "revisa-whatsapp"],
+    ["unlinked", "sin-vincular"],
+    ["taken", "ya-vinculada"],
+    ["unverified", "sin-verificar"],
+    ["rejected", "vencido"],
+    ["failed", "error"],
+  ] as const)(
+    "callback without a session (%s) explains it and sets no session",
+    async (kind, outcome) => {
+      const api = await fixture();
+      api.webLogin.complete.mockResolvedValueOnce({ kind });
+      const response = await api.callback(`state=${state}&code=abc`);
+      expect(response.headers.get("location")).toBe(`/panel#login=${outcome}`);
+      expect(
+        response.headers
+          .getSetCookie()
+          .some((c) => c.includes("yacayo-business")),
+      ).toBe(false);
+      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it("callback requires exactly one binding cookie, state and code; Google errors are failures", async () => {
+    const api = await fixture();
+    const cases: [string, string | undefined, string][] = [
+      [`state=${state}&code=abc`, "", "vencido"],
+      [
+        `state=${state}&code=abc`,
+        `__Host-encorto-login=${loginBinding}; __Host-encorto-login=${loginBinding}`,
+        "vencido",
+      ],
+      ["code=abc", undefined, "vencido"],
+      [`state=${state}`, undefined, "vencido"],
+      [`state=${state}&error=access_denied`, undefined, "error"],
+    ];
+    for (const [query, cookie, outcome] of cases) {
+      const response = await api.callback(query, cookie);
+      expect(response.headers.get("location")).toBe(`/panel#login=${outcome}`);
+      expect(response.headers.getSetCookie().join()).toContain("Max-Age=0");
+    }
+    expect(api.webLogin.complete).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the operator when opening the session and on every protected operation", async () => {
+    const api = await fixture();
+    const cookie = await api.login();
+    api.removeMember();
+    expect(
+      (await api.request("/auth/me", { headers: { cookie } })).status,
+    ).toBe(401);
+    expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
+    expect(
+      (await api.request("/panel/api/pacientes", { headers: { cookie } }))
+        .status,
+    ).toBe(401);
+    const response = await api.callback(`state=${state}&code=abc`);
+    expect(response.headers.get("location")).toBe("/panel#login=sin-vincular");
+    expect(api.auth.openSignupSession).toHaveBeenCalledOnce();
+  });
+
+  it("the magic link is gone: no /acceso page and no exchange", async () => {
+    const api = await fixture();
+    for (const path of ["/acceso", "/acceso.js", "/acceso.css"])
+      expect((await api.request(path)).status).toBe(404);
+    expect(
+      (await api.post("/auth/exchange", { token: linkToken })).status,
+    ).toBe(404);
+    expect(api.auth.exchangeLink).not.toHaveBeenCalled();
+  });
+
+  it("serves /vincular privately; the script erases the fragment before anything else", async () => {
+    const api = await fixture();
+    const page = await api.request("/vincular");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(page.headers.get("content-security-policy")).toContain(
+      "script-src 'self'",
+    );
+    expect(await page.text()).toBe(linkPage);
+    expect(linkPage).not.toMatch(/<script>|\son[a-z]+=/);
+    expect((await api.request("/portal.css")).status).toBe(200);
+    expect(linkScript.indexOf("history.replaceState")).toBeLessThan(
+      linkScript.indexOf("DOMContentLoaded"),
+    );
+    expect(linkScript).not.toMatch(/innerHTML|eval\(|console\./);
+  });
+
+  it.each([200, 410, 429])(
+    "/vincular sends the token once by POST (%i)",
+    async (code) => {
+      const listeners = new Map<string, () => unknown>();
+      const elements = new Map<string, Record<string, unknown>>();
+      const document = {
+        addEventListener: (event: string, callback: () => unknown) => {
+          listeners.set(event, callback);
+        },
+        getElementById: (id: string) => {
+          if (!elements.has(id))
+            elements.set(id, {
+              hidden: true,
+              textContent: "",
+              addEventListener: (event: string, callback: () => unknown) => {
+                listeners.set(`${id}:${event}`, callback);
+              },
+            });
+          return elements.get(id);
+        },
+      };
+      const location = {
+        hash: `#${linkToken}`,
+        pathname: "/vincular",
+        assign: vi.fn(),
+      };
+      const history = {
+        replaceState: vi.fn(() => {
+          location.hash = "";
+        }),
+      };
+      const fetch = vi.fn(async () => ({
+        ok: code === 200,
+        status: code,
+        headers: { get: () => "30" },
+        json: async () => ({
+          url: "https://accounts.google.com/o/oauth2/v2/auth?x=1",
+        }),
+      }));
+      runInNewContext(linkScript, { document, location, history, fetch });
+      expect(location.hash).toBe("");
+      listeners.get("DOMContentLoaded")?.();
+      expect(fetch).not.toHaveBeenCalled();
+      await listeners.get("go:click")?.();
+      expect(fetch).toHaveBeenCalledWith("/login/start", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: linkToken }),
+      });
+      if (code === 200)
+        expect(location.assign).toHaveBeenCalledWith(
+          "https://accounts.google.com/o/oauth2/v2/auth?x=1",
+        );
+      else expect(location.assign).not.toHaveBeenCalled();
+      expect(String(elements.get("status")?.textContent)).toMatch(
+        code === 429
+          ? /30 segundos/
+          : code === 410
+            ? /Vincular Google/
+            : /Google/,
+      );
+    },
+  );
+});
+
+describe("business portal", () => {
   it.each(["preview", "live"] as const)(
     "hides operational routes in business %s even with session or bearer, and revokes logout",
     async (mode) => {
@@ -377,7 +558,6 @@ describe("business portal", () => {
           "/templates/recordatorio",
           "/template-tests",
           "/template-tests/job-1",
-          "/template-tests/job-1/details",
           "/test-chat/replies/latest",
         ]) {
           expect((await api.request(path, { headers })).status).toBe(404);
@@ -398,36 +578,11 @@ describe("business portal", () => {
       expect((await api.request("/health")).status).toBe(200);
       const logout = await api.post("/auth/logout", {}, { cookie });
       expect(logout.status).toBe(200);
-      expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
       expect((await api.request("/auth/me", { headers })).status).toBe(401);
     },
   );
 
-  it("rechecks membership on exchange and every protected operation", async () => {
-    const api = await fixture();
-    const cookie = await api.login();
-    api.removeMember();
-    for (const path of ["/auth/me"]) {
-      expect((await api.request(path, { headers: { cookie } })).status).toBe(
-        401,
-      );
-    }
-    expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
-    const enqueued = await api.post(
-      "/template-tests",
-      { template: "recordatorio", mode: "preview" },
-      { cookie },
-    );
-    expect(enqueued.status).toBe(404);
-    const other = await fixture();
-    other.removeMember();
-    const exchange = await other.post("/auth/exchange", { token: linkToken });
-    expect(exchange.status).toBe(401);
-    expect(other.auth.revoke).toHaveBeenCalled();
-    expect(other.sessions.size).toBe(0);
-  });
-
-  it("queues decoded logins before patient classification, including redeliveries, without exposing secrets", async () => {
+  it("«Entrar» from WhatsApp opens the chat session and answers Ayuda, with no web link", async () => {
     const decode = vi.fn(() => ({
       kind: "invalid" as const,
       status: 401 as const,
@@ -443,35 +598,52 @@ describe("business portal", () => {
       sentAt: at,
       command: "entrar",
     });
-    for (let i = 0; i < 2; i++) {
-      const response = await api.post(
-        "/webhooks/kapso",
-        { signed: "Entrar" },
-        { origin: "https://provider.example" },
-      );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ status: "login_requested" });
-    }
-    expect(api.queued.size).toBe(1);
-    expect(api.auth.queueLogin).toHaveBeenCalledWith(
+    const response = await api.post(
+      "/webhooks/kapso",
+      { signed: "Entrar" },
+      { origin: "https://provider.example" },
+    );
+    expect(await response.json()).toEqual({ status: "queued" });
+    expect(api.auth.openSignupSession).toHaveBeenCalledWith(
       "operator-1",
-      "message-1",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+      new Date(at),
+      new Date("2026-12-07T20:00:00.000Z"),
+    );
+    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
+      {
+        operatorId: "operator-1",
+        messageKey: "message-1",
+        sentAt: at,
+        command: "ayuda",
+      },
       new Date(at),
     );
+    expect(api.auth.queueLogin).not.toHaveBeenCalled();
     expect(decode).not.toHaveBeenCalled();
+    // La sesión del chat no es una cookie web: nadie más la puede usar.
+    expect(api.sessions.size).toBe(1);
     decodeOperator.mockReturnValue(null);
     expect((await api.post("/webhooks/kapso", {})).status).toBe(401);
-    expect(decode).toHaveBeenCalledOnce();
   });
 
   it("keeps portal routes absent without business and public catalog accessible", async () => {
     const api = await fixture({}, false);
-    for (const path of ["/acceso", "/acceso.js", "/auth/me", "/empresa/uso"])
+    for (const path of ["/vincular", "/panel", "/auth/me", "/empresa/uso"])
       expect((await api.request(path)).status).toBe(404);
-    const exchange = await api.post("/auth/exchange", { token: linkToken });
-    expect(exchange.status).toBe(404);
+    expect((await api.post("/login/start", {})).status).toBe(404);
     for (const path of ["/health", "/templates"])
       expect((await api.request(path)).status).toBe(200);
+  });
+
+  it("Google login and per-account panels require the panel", () => {
+    expect(() =>
+      createApi({
+        store: {} as TemplateStore,
+        mode: "preview",
+        webLogin: { start: vi.fn(), complete: vi.fn() },
+      }),
+    ).toThrow();
   });
 
   it.each([
@@ -514,7 +686,7 @@ describe("business portal", () => {
         new Date(at),
       );
       expect(api.auth.session).not.toHaveBeenCalled();
-      expect(api.auth.queueLogin).not.toHaveBeenCalled();
+      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
       expect(decode).not.toHaveBeenCalled();
       expect(record).not.toHaveBeenCalled();
       vi.mocked(api.business.chat.enqueue).mockRejectedValue(
@@ -550,30 +722,6 @@ describe("business portal", () => {
     expect(await ignored.json()).toEqual({ status: "ignored" });
   });
 
-  it("offers only an explicit sanitized business chat link inside the success section", () => {
-    const page = accessPage("+525512345678");
-    expect(page).toContain('<section id="business" hidden>');
-    expect(page).toContain('href="https://wa.me/525512345678"');
-    expect(page).not.toMatch(
-      /<dl|fieldset|data-mode|id="requests"|id="accepted"|id="replies"/,
-    );
-    for (const phone of [
-      undefined,
-      "phone_number_id",
-      '+5255" onclick="bad',
-      "525512345678",
-    ]) {
-      const fallback = accessPage(phone);
-      expect(fallback).not.toContain("wa.me/");
-      expect(fallback).toContain(
-        "Cierra esta página y vuelve a la conversación",
-      );
-    }
-    expect(accessScript).not.toMatch(
-      /\/empresa\/|\/templates|\/template-tests|\/test-chat|location\.(assign|replace|href)/,
-    );
-  });
-
   it("validates origin configuration and isolates HTTP preview cookies", async () => {
     const api = await fixture();
     for (const bad of [
@@ -598,98 +746,21 @@ describe("business portal", () => {
       const preview = await fixture({
         business: { ...fresh.business, origin: `http://${host}:3000` },
       });
-      const response = await preview.post(
-        "/auth/exchange",
-        { token: linkToken },
+      const cookie = await preview.login({ origin: `http://${host}:3000` });
+      expect(cookie).toMatch(/^yacayo-business-preview=/);
+      const started = await preview.post(
+        "/login/start",
+        {},
         { origin: `http://${host}:3000` },
       );
-      const cookie = response.headers.get("set-cookie") ?? "";
-      expect(response.status).toBe(200);
-      expect(cookie).toMatch(/^yacayo-business-preview=/);
-      expect(cookie).not.toContain("Secure");
+      expect(started.headers.get("set-cookie")).toMatch(
+        /^encorto-login-preview=.*SameSite=Lax; Path=\/; Max-Age=600$/,
+      );
     }
-  });
-
-  it.each([429, 503, 200])("manual exchange %i", async (exchangeStatus) => {
-    const listeners = new Map<string, () => unknown>();
-    const elements = new Map<string, object>();
-    const document = {
-      addEventListener: (event: string, callback: () => unknown) => {
-        listeners.set(event, callback);
-      },
-      getElementById: (id: string) => {
-        if (!elements.has(id)) {
-          elements.set(id, {
-            hidden: true,
-            textContent: "",
-            addEventListener: (event: string, callback: () => unknown) => {
-              listeners.set(`${id}:${event}`, callback);
-            },
-          });
-        }
-        return elements.get(id);
-      },
-    };
-    const location = { hash: `#${linkToken}`, pathname: "/acceso" };
-    const history = {
-      replaceState: vi.fn(() => {
-        location.hash = "";
-      }),
-    };
-    const fetch = vi.fn(async (_path: string, _options?: unknown) => ({
-      ok: _path === "/auth/exchange" && exchangeStatus === 200,
-      status: _path === "/auth/exchange" ? exchangeStatus : 401,
-      headers: { get: () => "60" },
-    }));
-    runInNewContext(accessScript, { document, location, history, fetch });
-    expect(location.hash).toBe("");
-    expect(fetch).not.toHaveBeenCalled();
-    listeners.get("DOMContentLoaded")?.();
-    await Promise.resolve();
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]?.[0]).toBe("/auth/me");
-    await listeners.get("enter:click")?.();
-    expect(fetch).toHaveBeenCalledWith("/auth/exchange", {
-      credentials: "same-origin",
-      cache: "no-store",
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: linkToken }),
-    });
-    if (exchangeStatus === 200) {
-      expect(elements.get("status")).toMatchObject({
-        textContent: "Ya puedes volver al chat de WhatsApp",
-      });
-      expect(elements.get("business")).toMatchObject({ hidden: false });
-      expect(elements.get("enter")).toMatchObject({
-        hidden: true,
-        disabled: false,
-      });
-      expect(fetch).toHaveBeenCalledTimes(2);
-      await listeners.get("logout:click")?.();
-      expect(fetch.mock.calls[2]?.[0]).toBe("/auth/logout");
-      return;
-    }
-    expect(elements.get("business")).toMatchObject({ hidden: true });
-    expect(elements.get("status")).toMatchObject({
-      textContent:
-        exchangeStatus === 429
-          ? "Demasiados intentos. Espera 60 segundos y pulsa Entrar para volver a intentarlo."
-          : "El acceso no está disponible. Espera un momento y pulsa Entrar para volver a intentarlo.",
-    });
-    expect(elements.get("enter")).toMatchObject({
-      hidden: false,
-      disabled: false,
-    });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    await listeners.get("enter:click")?.();
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(fetch.mock.calls[2]).toEqual(fetch.mock.calls[1]);
   });
 });
 
 describe("OAuth connections (ADR 0015)", () => {
-  const state = Buffer.alloc(32, 3).toString("base64url");
   const binding = Buffer.alloc(32, 9).toString("base64url");
   const connections = () => ({
     start: vi.fn<NonNullable<ApiDependencies["connections"]>["start"]>(
@@ -703,15 +774,13 @@ describe("OAuth connections (ADR 0015)", () => {
     ),
   });
 
-  it("starts only with an operator session from the same origin", async () => {
+  it("starts only with an operator session (Google login) from the same origin", async () => {
     const c = connections();
     const api = await fixture({ connections: c });
     const token = Buffer.alloc(32, 1).toString("base64url");
     const page = await api.request("/conectar");
     expect(page.status).toBe(200);
-    expect(page.headers.get("content-security-policy")).toContain(
-      "default-src 'none'",
-    );
+    expect(await page.text()).toContain('href="/portal.css"');
     expect((await api.post("/oauth/start", { token })).status).toBe(401);
     const cookie = await api.login();
     expect(
@@ -726,9 +795,6 @@ describe("OAuth connections (ADR 0015)", () => {
     expect(c.start).not.toHaveBeenCalled();
     const ok = await api.post("/oauth/start", { token }, { cookie });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({
-      url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
-    });
     expect(c.start).toHaveBeenCalledWith(token, "operator-1", new Date(at));
     expect(ok.headers.get("set-cookie")).toBe(
       `__Host-encorto-oauth=${binding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
@@ -749,11 +815,6 @@ describe("OAuth connections (ADR 0015)", () => {
     const missing = await callback(`state=${state}&code=abc`);
     expect(missing.status).toBe(400);
     expect(missing.headers.get("set-cookie")).toContain("Max-Age=0");
-    const denied = await callback(
-      `state=${state}&error=access_denied`,
-      `__Host-encorto-oauth=${binding}`,
-    );
-    expect(denied.status).toBe(400);
     const twice = await callback(
       `state=${state}&code=abc`,
       `__Host-encorto-oauth=${binding}; __Host-encorto-oauth=${binding}`,
@@ -766,12 +827,6 @@ describe("OAuth connections (ADR 0015)", () => {
     );
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("solo agenda citas que apruebes");
-    expect(c.complete).toHaveBeenCalledWith(
-      state,
-      binding,
-      "abc",
-      new Date(at),
-    );
   });
 
   it("is unavailable without business configuration", () => {

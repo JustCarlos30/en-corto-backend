@@ -7,8 +7,9 @@ export { validKapsoSignature } from "./signature.js";
 export { createKapsoTemplateSender } from "./template-sender.js";
 export type { KapsoTemplateSenderOptions } from "./template-sender.js";
 export {
+  GOOGLE_BUTTONS,
   PLAN_BUTTONS,
-  sendKapsoLoginLink,
+  sendKapsoGoogleLink,
   sendKapsoPlan,
   sendKapsoTyping,
   sendKapsoText,
