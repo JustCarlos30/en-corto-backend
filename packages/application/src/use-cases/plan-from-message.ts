@@ -79,9 +79,14 @@ export async function planFromMessage(
   const entries: Extract<Operation, { kind: "drafts" }>["entries"] = [];
   const others: Exclude<PlanStep, { kind: "charge" }>[] = [];
   let discarded = 0;
+  // Conectar solo manda a la operadora su propio enlace de un uso; la
+  // autorización real la da ella en el proveedor, así que no pasa por el plan.
+  let link = "";
   for (const raw of result.steps.slice(0, MAX_PLAN_STEPS)) {
     const op = parseOperation(raw);
-    if (op?.kind === "drafts") entries.push(...op.entries);
+    if (op?.kind === "connect" && d.connect) {
+      if (!link) link = await d.connect(op.provider);
+    } else if (op?.kind === "drafts") entries.push(...op.entries);
     else if (op?.kind === "remind" && Date.parse(op.at) > d.now().getTime())
       others.push({
         n: 0,
@@ -162,8 +167,11 @@ export async function planFromMessage(
       ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
       : ""
   }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}${others.some((o) => o.kind === "patient") ? " Aprueba primero el paciente y luego pídeme el cobro." : ""}` : ""}`;
+  const linkText = link ? `\n\n${link}` : "";
   if (steps.length === 0)
-    return `${prefix}${reply || "No hay acciones que proponer."}${note}`;
+    return link
+      ? `${prefix}${reply ? `${reply}\n\n` : ""}${link}${note}`
+      : `${prefix}${reply || "No hay acciones que proponer."}${note}`;
   if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
   const now = d.now();
   await d.assistant.savePlan({
@@ -181,5 +189,5 @@ export async function planFromMessage(
     : "";
   return `${prefix}${reply ? `${reply}\n\n` : ""}${steps
     .map((s) => `${stepNumber(s.n)} ${s.summary}`)
-    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}`;
+    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}${linkText}`;
 }

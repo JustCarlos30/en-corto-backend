@@ -1,5 +1,6 @@
 import {
   type ChatTask,
+  type ConnectionProvider,
   executeOperation,
   planFromMessage,
 } from "@yacayo/application";
@@ -38,6 +39,7 @@ export function createInterpreter(ports: PaymentPorts) {
       }
       if (!llm) return MISSING_INTERPRETER;
       // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
+      const { connections } = ports;
       if (ports.assistant)
         return await planFromMessage({
           planner: llm.plan,
@@ -48,6 +50,16 @@ export function createInterpreter(ports: PaymentPorts) {
           ...(ports.connections ? { sources: ports.connections.sources } : {}),
           ...(ports.connections?.calendar
             ? { calendar: ports.connections.calendar }
+            : {}),
+          ...(connections
+            ? {
+                connect: (provider: ConnectionProvider) =>
+                  connections.handle(
+                    { kind: "connect", provider },
+                    task,
+                    allowed,
+                  ),
+              }
             : {}),
           task,
           store,
