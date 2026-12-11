@@ -41,13 +41,16 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 })();`;
 
-export const connectResult = (result: "connected" | "rejected" | "failed") =>
+export const connectResult = (
+  result: "connected" | "rejected" | "failed",
+  panel = false,
+) =>
   result === "connected"
     ? shell(
         "Conexión lista",
-        "<p>Conectamos tu calendario. En Corto lo lee y solo agenda citas que apruebes con Sí. Vuelve a WhatsApp; escribe <strong>Conexiones</strong> para verla o <strong>Desconectar calendario</strong> para quitarla.</p>",
+        `<p>Conectamos tu calendario. En Corto lo lee y solo agenda citas que apruebes con Sí. Puedes verla o quitarla desde ${panel ? "tu panel o " : ""}WhatsApp (<strong>Conexiones</strong>, <strong>Desconectar calendario</strong>).</p>${panel ? '<a class="btn" href="/panel#conexiones">Volver al panel</a>' : ""}`,
       )
     : shell(
         "No se conectó",
-        `<p>${result === "failed" ? "Google no completó la autorización." : "El enlace venció, ya se usó o se abrió en otro navegador."} Escribe <strong>Conectar calendario</strong> en WhatsApp para intentarlo de nuevo.</p>`,
+        `<p>${result === "failed" ? "Google no completó la autorización." : "El enlace venció, ya se usó o se abrió en otro navegador."} ${panel ? "Vuelve a intentarlo desde tu panel o escribe" : "Escribe"} <strong>Conectar calendario</strong> en WhatsApp.</p>${panel ? '<a class="btn" href="/panel#conexiones">Volver al panel</a>' : ""}`,
       );

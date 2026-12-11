@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
+  ConnectionProvider,
   IncomingTestReply,
+  PanelConnection,
+  PanelMemoryStore,
   PanelStore,
   PatientInput,
   TemplateStore,
@@ -48,6 +51,26 @@ export interface ApiDependencies {
   };
   /** Panel web de pacientes y agenda. Requiere business y sesión. */
   panel?: PanelStore;
+  /**
+   * Pestaña Conexiones del panel (ADR 0018, sección Panel). Conecta con la
+   * sesión web, sin enlace de WhatsApp; desconectar solo encola: el worker
+   * revoca porque es el único que descifra el token. Requiere panel.
+   */
+  panelConnections?: {
+    list(): Promise<PanelConnection[]>;
+    connect(
+      provider: ConnectionProvider,
+      operatorId: string,
+      now: Date,
+    ): Promise<{ url: string; binding: string } | "connected" | null>;
+    disconnect(
+      provider: ConnectionProvider,
+      operatorId: string,
+      now: Date,
+    ): Promise<"closing" | "none">;
+  };
+  /** Memoria del negocio en el panel: ver y olvidar. Requiere panel. */
+  memory?: PanelMemoryStore;
   payments?: {
     receive(
       raw: Buffer,

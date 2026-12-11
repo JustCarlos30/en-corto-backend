@@ -11,7 +11,7 @@ import { createPeyReceiver } from "@yacayo/adapter-pey";
 import { createOperatorRegistry } from "@yacayo/application";
 import { readApiConfig } from "@yacayo/config";
 import { createExchangeGate } from "./business-access.js";
-import { createApiConnections } from "./connections.js";
+import { createApiConnections, createPanelConnections } from "./connections.js";
 import { createApi } from "./index.js";
 
 async function main() {
@@ -44,6 +44,12 @@ async function main() {
     await registry?.refresh();
     registry?.start(new AbortController().signal);
     const connectionsConfig = cfg.connections;
+    const requests =
+      business && operators && connectionsConfig
+        ? await mongo.openConnectionStore()
+        : undefined;
+    // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
+    const panel = business && operators && authStore && payments;
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
@@ -133,35 +139,44 @@ async function main() {
             },
           }
         : {}),
-      ...(business && operators && connectionsConfig
-        ? await (async () => {
-            const requests = await mongo.openConnectionStore();
-            return {
-              connections: createApiConnections(
-                connectionsConfig,
-                requests,
-                business,
-                cfg.mode,
-                (id) => registry?.has(id) ?? operators.has(id),
-                // Cuenta propia → su consultorio; operadora fija → plataforma.
-                async (operatorId) => {
-                  const owner = registry?.get(operatorId)?.businessId;
-                  return owner && owner !== business.businessId
-                    ? {
-                        store: await mongo
-                          .forBusiness(owner)
-                          .openConnectionStore(),
-                        businessId: owner,
-                      }
-                    : { store: requests, businessId: business.businessId };
-                },
-              ),
-            };
-          })()
+      ...(business && operators && connectionsConfig && requests
+        ? {
+            connections: createApiConnections(
+              connectionsConfig,
+              requests,
+              business,
+              cfg.mode,
+              (id) => registry?.has(id) ?? operators.has(id),
+              // Cuenta propia → su consultorio; operadora fija → plataforma.
+              async (operatorId) => {
+                const owner = registry?.get(operatorId)?.businessId;
+                return owner && owner !== business.businessId
+                  ? {
+                      store: await mongo
+                        .forBusiness(owner)
+                        .openConnectionStore(),
+                      businessId: owner,
+                    }
+                  : { store: requests, businessId: business.businessId };
+              },
+            ),
+          }
         : {}),
-      // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
-      ...(business && operators && authStore && payments
-        ? { panel: payments }
+      ...(panel
+        ? {
+            panel,
+            // Conexiones y memoria del consultorio de la plataforma (ADR 0018).
+            memory: await mongo.openBusinessMemory(),
+            ...(connectionsConfig && requests
+              ? {
+                  panelConnections: createPanelConnections(
+                    connectionsConfig,
+                    requests,
+                    business.origin,
+                  ),
+                }
+              : {}),
+          }
         : {}),
       ...(cfg.token ? { token: cfg.token } : {}),
       ...(receiver

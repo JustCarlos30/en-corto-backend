@@ -28,6 +28,9 @@ export function createApi(deps: ApiDependencies) {
   if (deps.panel && !deps.business) {
     throw new Error("Panel requires business configuration");
   }
+  if ((deps.panelConnections || deps.memory) && !deps.panel) {
+    throw new Error("Panel connections require the panel");
+  }
   if (deps.connections && !deps.business) {
     throw new Error("Connections require business configuration");
   }
@@ -46,10 +49,25 @@ export function createApi(deps: ApiDependencies) {
     );
     if (deps.business.accounts)
       routes.push(signupPageRoute(), signupRoute(deps.business, clock));
-    if (deps.panel) routes.push(panelRoute(deps.panel, sessions, clock));
+    if (deps.panel)
+      routes.push(
+        panelRoute(deps.panel, sessions, clock, {
+          origin: deps.business.origin,
+          ...(deps.panelConnections
+            ? { connections: deps.panelConnections }
+            : {}),
+          ...(deps.memory ? { memory: deps.memory } : {}),
+        }),
+      );
     if (deps.connections)
       routes.push(
-        connectionsRoute(deps.business, deps.connections, sessions, clock),
+        connectionsRoute(
+          deps.business,
+          deps.connections,
+          sessions,
+          clock,
+          Boolean(deps.panel),
+        ),
       );
   }
   routes.push(

@@ -1,6 +1,7 @@
 import { brandMark, portalBase, portalHead } from "./portal-theme.js";
 
-// Panel web de la operadora detrás del enlace de acceso: pacientes y agenda.
+// Panel web de la operadora detrás del enlace de acceso: pacientes, agenda,
+// conexiones (MCP) y memoria del negocio.
 // Sin dependencias ni HTML dinámico: todo el texto entra con textContent.
 
 export const panelPage = () => `<!doctype html>
@@ -8,7 +9,7 @@ export const panelPage = () => `<!doctype html>
 <script src="/panel.js"></script><link rel="stylesheet" href="/panel.css"></head>
 <body>
 <header><div class="bar">${brandMark}
-<nav id="tabs" hidden><button data-tab="pacientes" aria-current="page">Pacientes</button><button data-tab="agenda">Agenda</button></nav>
+<nav id="tabs" hidden><button data-tab="pacientes" aria-current="page">Pacientes</button><button data-tab="agenda">Agenda</button><button data-tab="conexiones">Conexiones</button></nav>
 <button id="logout" class="ghost" hidden>Salir</button></div></header>
 <main>
 <p id="status" role="status" aria-live="polite">Cargando…</p>
@@ -51,6 +52,23 @@ export const panelPage = () => `<!doctype html>
   <ul id="charges" class="list"></ul>
   <p id="no-charges" class="hint" hidden>Sin citas ni cobros este día.</p>
 </section>
+
+<section id="conexiones" hidden>
+  <div class="head"><h1>Conexiones</h1></div>
+  <p class="hint">Herramientas que En Corto puede consultar. Solo lee tu calendario y agenda una cita cuando la apruebas con Sí.</p>
+  <ul id="conn-list" class="list"></ul>
+  <p id="conn-off" class="hint" hidden>Las conexiones no están activadas en este consultorio.</p>
+  <div id="confirm" class="card confirm" hidden role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title">¿Desconectar?</h2>
+    <p id="confirm-text"></p>
+    <div class="row"><button id="confirm-yes" class="danger" type="button">Sí, desconectar</button><button id="confirm-no" class="ghost" type="button">Cancelar</button></div>
+  </div>
+
+  <div class="head sub"><h2>Memoria del negocio</h2></div>
+  <p class="hint">Lo que aprobaste que el asistente recuerde, como montos habituales o preferencias. Olvidar borra el hecho; queda registro de quién lo olvidó y cuándo.</p>
+  <ul id="facts" class="list"></ul>
+  <p id="no-facts" class="hint" hidden>Aún no hay nada guardado. Se agrega desde WhatsApp cuando apruebas un «Recuerda».</p>
+</section>
 </main></body></html>`;
 
 export const panelScript = `"use strict";
@@ -67,14 +85,16 @@ let patients = [];
 let editing = null;
 
 function status(text) { $("status").textContent = text; $("status").hidden = !text; }
-function expired() { for (const id of ["pacientes","agenda","tabs","logout"]) $(id).hidden = true; status("Tu sesión terminó. Escribe Entrar en WhatsApp para recibir un enlace nuevo."); }
+function expired() { stopPolling(); for (const id of ["pacientes","agenda","conexiones","tabs","logout"]) $(id).hidden = true; status("Tu sesión terminó. Escribe Entrar en WhatsApp para recibir un enlace nuevo."); }
 async function guard(response) { if (response.status === 401) { expired(); throw new Error("401"); } return response; }
 
+const TABS = ["pacientes","agenda","conexiones"];
 function show(tab) {
   for (const b of document.querySelectorAll("#tabs button")) b.toggleAttribute("aria-current", b.dataset.tab === tab);
-  $("pacientes").hidden = tab !== "pacientes";
-  $("agenda").hidden = tab !== "agenda";
+  for (const id of TABS) $(id).hidden = tab !== id;
+  if (tab !== "conexiones") stopPolling();
   if (tab === "agenda") loadAgenda().catch(() => {});
+  if (tab === "conexiones") { loadConnections().catch(() => {}); loadFacts().catch(() => {}); }
 }
 
 // ---------- Pacientes
@@ -171,6 +191,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       draft = []; $("paste").value = ""; $("importer").hidden = true; renderPreview();
     } finally { $("save-all").disabled = draft.length === 0; }
   });
+  $("confirm-no").addEventListener("click", closeConfirm);
+  $("confirm-yes").addEventListener("click", () => confirmed().catch(() => {}));
   $("day").value = today();
   $("day").addEventListener("change", () => loadAgenda().catch(() => {}));
   $("logout").addEventListener("click", async () => {
@@ -183,10 +205,99 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!me.ok) { expired(); return; }
     status("");
     $("tabs").hidden = false; $("logout").hidden = false;
-    show("pacientes");
+    show(location.hash === "#conexiones" ? "conexiones" : "pacientes");
+    history.replaceState(null, "", location.pathname);
     await loadPatients();
   } catch (e) { if (String(e && e.message) !== "401") status("No pudimos conectar. Recarga la página."); }
 });
+
+// ---------- Conexiones
+const fmtDay = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : new Intl.DateTimeFormat("es-MX", {timeZone:"America/Mexico_City", dateStyle:"medium"}).format(d); };
+const STATES = {active:["Activa","ok"], closing:["Desconectando…","wait"], invalid:["Vencida","off"], disconnected:["Desconectada","off"]};
+let polling = null;
+let pollUntil = 0;
+let pending = null;
+function stopPolling() { if (polling) clearTimeout(polling); polling = null; }
+async function loadConnections() {
+  const r = await guard(await api("/panel/api/conexiones"));
+  if (!r.ok) { status("No pudimos cargar las conexiones. Recarga la página."); return; }
+  const {available, connections} = await r.json();
+  $("conn-off").hidden = available;
+  $("conn-list").replaceChildren(...connections.map((c) => {
+    const [label, tone] = STATES[c.state] || STATES.disconnected;
+    const detail = c.state === "disconnected" ? "Sin conectar" : (c.account || "") + (c.connectedAt ? " · desde " + fmtDay(c.connectedAt) : "");
+    const action = c.state === "active" ? el("button", {className:"ghost small", type:"button", textContent:"Desconectar", onclick:() => askDisconnect(c)})
+      : c.state === "closing" ? ""
+      : el("button", {className:"primary small", type:"button", textContent:c.state === "invalid" ? "Volver a conectar" : "Conectar " + c.name, onclick:(e) => connect(c, e.target)});
+    return el("li", {className:"item"},
+      el("div", {className:"who"}, el("strong", {textContent:c.name}), el("span", {className:"muted", textContent:detail})),
+      el("span", {className:"badge " + tone, textContent:label}), action);
+  }));
+  // «Desconectando…» hasta que el worker confirme; se deja de preguntar a los 2 minutos.
+  stopPolling();
+  if (connections.some((c) => c.state === "closing")) {
+    if (Date.now() < pollUntil) polling = setTimeout(() => loadConnections().catch(() => {}), 3000);
+    else status("La desconexión sigue en proceso. Vuelve a abrir esta pestaña en un momento.");
+  } else if (pollUntil) { pollUntil = 0; status("Desconectado. Borramos el token de acceso."); }
+}
+async function connect(c, button) {
+  button.disabled = true;
+  try {
+    const r = await guard(await post("/panel/api/conexiones/conectar", {provider: c.provider}));
+    if (r.status === 409) { status("Ya hay una conexión activa."); await loadConnections(); return; }
+    if (!r.ok) throw new Error();
+    const {url} = await r.json();
+    if (typeof url !== "string" || !url.startsWith("https://accounts.google.com/")) throw new Error();
+    status("Te llevamos a Google para autorizar…");
+    location.assign(url);
+  } catch (e) { if (String(e && e.message) !== "401") { status("No pudimos iniciar la conexión. Intenta de nuevo."); button.disabled = false; } }
+}
+function askDisconnect(c) {
+  pending = c;
+  $("confirm-title").textContent = "¿Desconectar " + c.name + "?";
+  $("confirm-text").textContent = "En Corto dejará de leer tu agenda y de crear citas. Revocamos el acceso con Google y borramos el token. Puedes volver a conectar cuando quieras.";
+  $("confirm").hidden = false;
+  $("confirm-no").focus();
+}
+function closeConfirm() { pending = null; $("confirm").hidden = true; }
+async function confirmed() {
+  const c = pending;
+  if (!c) return;
+  $("confirm-yes").disabled = true;
+  try {
+    const r = await guard(await post("/panel/api/conexiones/desconectar", {provider: c.provider}));
+    closeConfirm();
+    if (r.status === 202) { pollUntil = Date.now() + 120000; status("Desconectando " + c.name + "…"); }
+    else if (r.status === 409) status("Esa conexión ya no estaba activa.");
+    else status("No pudimos desconectar. Intenta de nuevo.");
+    await loadConnections();
+  } finally { $("confirm-yes").disabled = false; }
+}
+
+// ---------- Memoria
+async function loadFacts() {
+  const r = await guard(await api("/panel/api/memoria"));
+  if (!r.ok) { status("No pudimos cargar la memoria. Recarga la página."); return; }
+  const {facts} = await r.json();
+  $("facts").replaceChildren(...facts.map((f) => {
+    const forget = el("button", {className:"ghost small", type:"button", textContent:"Olvidar"});
+    forget.addEventListener("click", () => {
+      if (forget.dataset.armed !== "1") { forget.dataset.armed = "1"; forget.textContent = "¿Olvidar? Confirmar"; forget.classList.add("danger-ghost"); return; }
+      forgetFact(f, forget).catch(() => {});
+    });
+    forget.addEventListener("blur", () => { forget.dataset.armed = ""; forget.textContent = "Olvidar"; forget.classList.remove("danger-ghost"); });
+    return el("li", {className:"item"},
+      el("div", {className:"who"}, el("strong", {textContent:f.subject}), el("span", {className:"muted wrap", textContent:f.fact + " · " + fmtDay(f.approvedAt)})),
+      forget);
+  }));
+  $("no-facts").hidden = facts.length > 0;
+}
+async function forgetFact(f, button) {
+  button.disabled = true;
+  const r = await guard(await post("/panel/api/memoria/olvidar", {id: f.id}));
+  status(r.ok ? "Olvidado: " + f.subject + "." : r.status === 404 ? "Ese dato ya no estaba guardado." : "No pudimos olvidarlo. Intenta de nuevo.");
+  await loadFacts();
+}
 
 // ---------- Agenda
 async function loadAgenda() {
@@ -239,5 +350,11 @@ td{padding:.375rem .4rem;vertical-align:top;border-top:1px solid var(--line)}
 td input:not([type=checkbox]){min-height:2.5rem;padding:.4rem .6rem}
 tr.invalid td input{border-color:var(--no)}
 td small{display:block}
+.head.sub{margin:2.5rem 0 .5rem}
+.wrap{overflow-wrap:anywhere}
+.confirm{margin-top:1rem;border-color:var(--no)}
+button.danger{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:0 1.25rem;border:0;border-radius:var(--pill);background:var(--no);color:var(--accent-ink);font:600 .9375rem/1 var(--text)}
+button.primary.small{min-height:2.25rem;padding:0 .875rem;font-size:.875rem}
+button.danger-ghost{border-color:var(--no);color:var(--no)}
 #status{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--accent);color:var(--ink);border-radius:.75rem;padding:.75rem 1rem;font-weight:500;margin:0 0 1rem}
 @media (max-width:560px){.bar .brand{font-size:0;gap:0}.item{flex-wrap:wrap}.item .badge{order:3}nav button{padding:0 .75rem}}`;

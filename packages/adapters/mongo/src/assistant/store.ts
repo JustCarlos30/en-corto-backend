@@ -2,7 +2,6 @@ import type {
   AssistantPlan,
   AssistantStore,
   ChatTurn,
-  MemoryFact,
   PlanStep,
   TestMode,
 } from "@yacayo/application";
@@ -12,6 +11,9 @@ import {
   TURN_CHARS,
 } from "@yacayo/application";
 import type { Db } from "mongodb";
+import { memoryIndexes, memoryStore } from "./memory.js";
+
+export { MEMORY_LIMIT } from "./memory.js";
 
 type Scope = { businessId: string; mode: TestMode };
 type PlanDoc = Scope & {
@@ -31,31 +33,14 @@ type ConversationDoc = Scope & {
   turns: ChatTurn[];
   expiresAt: Date;
 };
-type MemoryDoc = Scope & {
-  _id: string;
-  id: string;
-  subject?: string;
-  subjectKey?: string;
-  fact?: string;
-  status: "active" | "forgotten";
-  approvedBy: string;
-  approvedAt: Date;
-  forgottenBy?: string;
-  forgottenAt?: Date;
-};
 
-/** Hechos activos por empresa y modo; evita que la memoria crezca sin control. */
-export const MEMORY_LIMIT = 500;
 const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
-const normalize = (v: string) =>
-  v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
 
 export async function openAssistantStore(
   db: Db,
   scope: Scope,
 ): Promise<AssistantStore> {
   const plans = db.collection<PlanDoc>("assistant_plans");
-  const memory = db.collection<MemoryDoc>("business_memory");
   const conversations = db.collection<ConversationDoc>(
     "assistant_conversations",
   );
@@ -72,22 +57,11 @@ export async function openAssistantStore(
     conversations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     // Un plan vale 10 minutos; se purga un día después.
     plans.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
-    memory.createIndex({
-      businessId: 1,
-      mode: 1,
-      status: 1,
-      subjectKey: 1,
-      approvedAt: -1,
-    }),
+    memoryIndexes(db),
   ]);
-  const publicFact = (doc: MemoryDoc): MemoryFact => ({
-    id: doc.id,
-    subject: doc.subject ?? "",
-    fact: doc.fact ?? "",
-    approvedBy: doc.approvedBy,
-    approvedAt: doc.approvedAt.toISOString(),
-  });
+  const memory = memoryStore(db, scope, 20);
   return {
+    ...memory,
     async savePlan(plan: AssistantPlan) {
       const createdAt = new Date(plan.createdAt);
       const expiresAt = new Date(plan.expiresAt);
@@ -179,58 +153,6 @@ export async function openAssistantStore(
         },
         { upsert: true, ...options },
       );
-    },
-    async remember(fact, approvedBy, now) {
-      const active = await memory.countDocuments({
-        ...scope,
-        status: "active",
-      });
-      if (active >= MEMORY_LIMIT) return "full";
-      await memory.updateOne(
-        { _id: key(fact.id), ...scope },
-        {
-          $setOnInsert: {
-            ...scope,
-            id: fact.id,
-            subject: fact.subject,
-            subjectKey: normalize(fact.subject),
-            fact: fact.fact,
-            status: "active",
-            approvedBy,
-            approvedAt: now,
-          },
-        },
-        { upsert: true, ...options },
-      );
-      return "saved";
-    },
-    async recall(subject) {
-      const docs = await memory
-        .find({
-          ...scope,
-          status: "active",
-          ...(subject ? { subjectKey: normalize(subject) } : {}),
-        })
-        .sort({ approvedAt: -1 })
-        .limit(20)
-        .toArray();
-      return docs.map(publicFact);
-    },
-    async forget(id, operatorId, now) {
-      // Se borra el contenido; queda quién lo aprobó, quién lo olvidó y cuándo.
-      const result = await memory.updateOne(
-        { _id: key(id), ...scope, status: "active" },
-        {
-          $set: {
-            status: "forgotten",
-            forgottenBy: operatorId,
-            forgottenAt: now,
-          },
-          $unset: { subject: "", subjectKey: "", fact: "" },
-        },
-        options,
-      );
-      return result.modifiedCount === 1;
     },
   };
 }

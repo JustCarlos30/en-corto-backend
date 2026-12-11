@@ -1,10 +1,14 @@
 import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
 import { createGoogleCalendarOAuth } from "@yacayo/adapter-google";
 import {
+  type ConnectionCloseQueue,
   type ConnectionStore,
   type ConnectionTenant,
   type TestMode,
   completeConnection,
+  connectFromSession,
+  panelConnections,
+  requestPanelDisconnect,
   startConnection,
 } from "@yacayo/application";
 import type { readApiConfig } from "@yacayo/config";
@@ -19,6 +23,15 @@ type Config = NonNullable<ReturnType<typeof readApiConfig>["connections"]>;
  * `requests` guarda las solicitudes en curso (plataforma); `tenant` dice en
  * qué consultorio queda la conexión de cada operadora (ADR 0017).
  */
+const oauthProviders = (config: Config, origin: string) => {
+  const google = createGoogleCalendarOAuth({
+    clientId: config.clientId,
+    clientSecret: config.clientSecret,
+    redirectUri: `${origin}/oauth/callback`,
+  });
+  return new Map([[google.provider, google]]);
+};
+
 export function createApiConnections(
   config: Config,
   requests: ConnectionStore,
@@ -27,12 +40,7 @@ export function createApiConnections(
   hasOperator: (id: string) => boolean,
   tenant: (operatorId: string) => Promise<ConnectionTenant | null>,
 ): NonNullable<ApiDependencies["connections"]> {
-  const google = createGoogleCalendarOAuth({
-    clientId: config.clientId,
-    clientSecret: config.clientSecret,
-    redirectUri: `${business.origin}/oauth/callback`,
-  });
-  const providers = new Map([[google.provider, google]]);
+  const providers = oauthProviders(config, business.origin);
   const cipher = createSealedBoxCipher({ publicKey: config.keys.publicKey });
   return {
     start: (token, operatorId, now) =>
@@ -51,5 +59,25 @@ export function createApiConnections(
         tenant,
         now,
       }),
+  };
+}
+
+/**
+ * Pestaña Conexiones del panel. El panel solo lo abre quien opera el
+ * consultorio de la plataforma (hasWebOperator), así que `store` es el de la
+ * plataforma: ahí quedan su solicitud y su conexión.
+ */
+export function createPanelConnections(
+  config: Config,
+  store: ConnectionStore & ConnectionCloseQueue,
+  origin: string,
+): NonNullable<ApiDependencies["panelConnections"]> {
+  const providers = oauthProviders(config, origin);
+  return {
+    list: async () => panelConnections(await store.list()),
+    connect: (provider, operatorId, now) =>
+      connectFromSession({ store, providers, provider, operatorId, now }),
+    disconnect: (provider, operatorId, now) =>
+      requestPanelDisconnect({ queue: store, provider, operatorId, now }),
   };
 }

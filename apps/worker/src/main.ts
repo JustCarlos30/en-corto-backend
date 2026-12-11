@@ -146,6 +146,21 @@ async function main() {
       business && cfg.connections
         ? await mongo.openConnectionStore()
         : undefined;
+    // Las desconexiones pedidas desde el panel web (solo la plataforma tiene
+    // panel) se atienden aquí: el worker es el único que descifra el token.
+    const platformConnections =
+      business && cfg.connections && connectionRequests
+        ? createConnectionFlows(
+            cfg.connections,
+            {
+              requests: connectionRequests,
+              connections: connectionRequests,
+              queue: connectionRequests,
+            },
+            business,
+            cfg.mode,
+          )
+        : undefined;
     // Una falla aquí (p. ej. permisos de Atlas) apaga solo el flujo de cita
     // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
     const patientInbox =
@@ -164,18 +179,8 @@ async function main() {
             hasOperator,
             {
               ...(platformAssistant ? { assistant: platformAssistant } : {}),
-              ...(business && cfg.connections && connectionRequests
-                ? {
-                    connections: createConnectionFlows(
-                      cfg.connections,
-                      {
-                        requests: connectionRequests,
-                        connections: connectionRequests,
-                      },
-                      business,
-                      cfg.mode,
-                    ),
-                  }
+              ...(platformConnections
+                ? { connections: platformConnections }
                 : {}),
             },
             clinicOf,
@@ -245,6 +250,7 @@ async function main() {
             await patientInbox.finish(message.id, new Date());
           }
         }
+        await platformConnections?.disconnectRequested();
         await payments.maintain();
         const ids = new Set(
           (registry?.businesses() ?? []).flatMap(([, e]) =>

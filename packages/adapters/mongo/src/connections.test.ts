@@ -95,4 +95,36 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     expect(closed?.status).toBe("revoked");
     expect(closed?.refreshToken).toBeUndefined();
   });
+
+  it("the panel only marks a close; the worker sees it and close clears it", async () => {
+    const store = await openConnectionStore(db, {
+      businessId: "d",
+      mode: "live",
+    });
+    const other = await openConnectionStore(db, {
+      businessId: "d2",
+      mode: "live",
+    });
+    expect(await store.requestClose("google-calendar", "op", now)).toBe(false);
+    await store.save({
+      provider: "google-calendar",
+      account: "agenda@e.example",
+      scopes: ["calendar.readonly"],
+      status: "active",
+      connectedBy: "op",
+      connectedAt: now.toISOString(),
+      refreshToken: { ciphertext: "sealed", key: "k" },
+    });
+    expect(await store.requestClose("google-calendar", "op", now)).toBe(true);
+    expect(await other.pendingClose()).toEqual([]);
+    expect(await store.pendingClose()).toEqual([
+      { provider: "google-calendar", by: "op" },
+    ]);
+    const [listed] = await store.list();
+    expect(listed?.closing).toBe(true);
+    expect((await store.get("google-calendar"))?.refreshToken).toBeDefined();
+    await store.close("google-calendar", "revoked", "op", now);
+    expect(await store.pendingClose()).toEqual([]);
+    expect((await store.list())[0]?.closing).toBeUndefined();
+  });
 });
