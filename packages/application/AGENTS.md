@@ -163,6 +163,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Memoria | `Recuerda Sujeto \| hecho` |
 | Alta de paciente | `Paciente Nombre \| teléfono de 10 dígitos \| si o no` |
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
+| Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le manda a ella su enlace de un uso y la autorización la da ella en Google |
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 
