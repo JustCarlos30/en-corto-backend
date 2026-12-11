@@ -157,7 +157,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 
 | Paso | Formato |
 | --- | --- |
-| Cobro | `Cobrar Nombre o teléfono \| importe MXN decimal \| fecha ISO con zona horaria \| concepto (máx. 40) \| anticipo N` (el anticipo es opcional y menor que el importe) |
+| Cobro | `Cobrar Nombre o teléfono \| importe decimal sin $ ni MXN \| fecha ISO con zona horaria \| concepto (máx. 40) \| anticipo N` (el anticipo es opcional y menor que el importe) |
 | Recordatorio | `Recordar ID \| fecha ISO futura con zona horaria` |
 | Asistencia | `Asistencia ID \| asistio, falto o cancelada` |
 | Memoria | `Recuerda Sujeto \| hecho` |

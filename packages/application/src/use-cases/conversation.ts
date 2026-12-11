@@ -56,7 +56,15 @@ export async function recordConversation(
   if (!said) return;
   const turns: ChatTurn[] = [
     { role: "operadora", text: said },
-    { role: "asistente", text: reply },
+    {
+      role: "asistente",
+      // Lo que ejecutó el sistema tras el Sí no es una afirmación del modelo:
+      // sin esta marca, el modelo lo «corrige» y niega acciones hechas.
+      text:
+        task.operation.kind === "approvePlan"
+          ? `[Sistema: resultado real tras su Sí] ${reply}`
+          : reply,
+    },
   ];
   await assistant
     .appendConversation(task.operatorId, task.grantId, turns, now)

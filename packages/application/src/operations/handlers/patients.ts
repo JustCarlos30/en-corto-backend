@@ -1,6 +1,7 @@
 // Alta de pacientes y su historial.
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
+import { statusLabel } from "./schedule.js";
 
 export async function savePatient(
   op: OperationOf<"patient">,
@@ -29,6 +30,6 @@ export async function patientHistory(
   const history = await store.list({ phone: patients[0].phone });
   return `${patients[0].alias}: ${history.filter((c) => c.status === "verified").length} pagos verificados, ${history.filter((c) => c.attendance === "missed").length} inasistencias registradas.\n${history
     .slice(0, 10)
-    .map((c) => `${c.id} ${c.status} ${c.appointmentAt}`)
+    .map((c) => `${c.id} ${statusLabel(c.status)} ${c.appointmentAt}`)
     .join("\n")}`;
 }

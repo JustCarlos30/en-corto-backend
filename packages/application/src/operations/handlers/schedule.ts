@@ -3,6 +3,23 @@ import { formatPesos } from "@yacayo/domain";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
 
+/** Estados en palabras de la operadora (agenda e historial; Estado conserva los técnicos). */
+const STATUS: Record<string, string> = {
+  draft: "borrador",
+  offered: "ofrecido",
+  sending: "enviando",
+  pending: "pendiente de pago",
+  verified: "pagado y verificado",
+  expired: "vencido",
+  rejected: "rechazado",
+  unknown: "por revisar",
+  cancelled: "cancelado",
+  scheduled: "cita programada",
+  attended: "asistió",
+  missed: "no asistió",
+};
+export const statusLabel = (s: string) => STATUS[s] ?? s;
+
 export async function agenda(
   op: OperationOf<"agenda">,
   d: OperationContext,
@@ -13,7 +30,7 @@ export async function agenda(
       .slice(0, 25)
       .map(
         (c) =>
-          `${c.id} ${c.patient.alias} $${formatPesos(c.amountMinor)}: ${c.status}, ${c.attendance}`,
+          `${c.id} ${c.patient.alias} $${formatPesos(c.amountMinor)}: ${statusLabel(c.status)}, ${statusLabel(c.attendance)}`,
       )
       .join("\n") || "Sin citas."
   }`;
