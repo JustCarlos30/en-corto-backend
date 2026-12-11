@@ -181,7 +181,15 @@ Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 - **Corregir:** con un plan pendiente, «el 2 es Luis Peña» o «quita el 3» produce un plan
   nuevo completo que reemplaza al anterior. El plan pendiente entra al modelo como dato
   citado (`plan_pendiente`), nunca como instrucción.
-- Un alta y un cobro al mismo paciente nuevo van en planes separados.
+- **Alta y cobro en un solo plan:** con el teléfono de un paciente nuevo, el plan lleva
+  primero `Paciente` y después `Cobrar` con ese teléfono. El cobro se prepara al aprobar,
+  después del alta (paso `chargeNew`); con un solo `Sí` se registra y se le cobra.
+- **Nadie se pierde:** el agente propone un `Cobrar` por cada persona mencionada. El
+  servidor prepara los que tienen registro único y permiso, y debajo del plan lista
+  «Me falta para cobrar» con la razón de cada uno: no registrado (pide teléfono), nombre
+  parecido (sugiere a quién), varios con el mismo nombre o sin permiso.
+- **Teléfonos completos:** `buscar_paciente` y `lista_pacientes` devuelven el número
+  completo para que la operadora confirme a quién se cobra.
 
 ## Reglas que no se negocian
 

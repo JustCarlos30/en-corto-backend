@@ -1,6 +1,6 @@
 // Propuestas de cobro: se guardan como borrador y nunca se envían aquí.
 import { createHash } from "node:crypto";
-import { type Charge, formatPesos } from "@yacayo/domain";
+import { type Charge, type Patient, formatPesos } from "@yacayo/domain";
 import type { ChatTask } from "../../ports/operator-chat-store.js";
 import type { PaymentStore } from "../../ports/payment-store.js";
 import type { OperationContext } from "../context.js";
@@ -33,10 +33,42 @@ export const formatWhen = (iso: string) => {
   return Number.isNaN(at.getTime()) ? iso : when.format(at);
 };
 
+type DraftEntry = OperationOf<"drafts">["entries"][number];
+/** Cobro que no se pudo preparar y qué le falta, en palabras de la operadora. */
+export type SkippedDraft = { query: string; reason: string };
+
+const listed = (ps: Patient[]) =>
+  ps
+    .slice(0, 3)
+    .map((p) => `*${p.alias}* (${formatPhone(p.phone)})`)
+    .join(", ");
+
+/** Por qué un nombre no lleva a un paciente cobrable, con sugerencias. */
+async function whyNot(
+  store: PaymentStore,
+  query: string,
+  found: Patient[],
+): Promise<string> {
+  if (found.length > 1)
+    return `hay ${found.length} pacientes con ese nombre: ${listed(found)}. Dime cuál.`;
+  if (found.length === 1)
+    return "no tiene permiso para mensajes y cobros. Si te lo dio, dímelo y lo actualizo.";
+  // Sin coincidencia: probar con el primer nombre para sugerir («Carla Elizabeth» → «Carla Liseth»).
+  const first = query.trim().split(/\s+/)[0] ?? "";
+  const similar =
+    first.length >= 3 && first !== query.trim() && !/\d/.test(first)
+      ? await store.patients(first)
+      : [];
+  return similar.length > 0 && similar.length <= 3
+    ? `no lo encontré así. ¿Es ${listed(similar)}? Si es alguien nuevo, mándame su teléfono de 10 dígitos.`
+    : "no está registrado. Mándame su teléfono de 10 dígitos y lo doy de alta.";
+}
+
 /**
  * Crea borradores de cobro (status `draft`, vencen en 10 minutos). Resuelve cada
- * paciente a un registro único con consentimiento; si uno falla no crea ninguno.
- * Lo usan `Cobrar` y los planes del asistente (ADR 0014).
+ * paciente a un registro único con consentimiento. Por defecto, si uno falla no
+ * crea ninguno (`Cobrar`); con `partial` crea los que sí se pueden y devuelve
+ * en `skipped` qué le falta a cada uno (planes del asistente, ADR 0014).
  */
 export async function prepareDrafts(d: {
   entries: OperationOf<"drafts">["entries"];
@@ -44,23 +76,32 @@ export async function prepareDrafts(d: {
   store: PaymentStore;
   allowed: () => Promise<boolean>;
   now: () => Date;
-}): Promise<{ charges: Charge[] } | { error: string }> {
-  const resolved = [];
-  for (const entry of d.entries) {
+  partial?: boolean;
+}): Promise<
+  { charges: Charge[]; skipped: SkippedDraft[] } | { error: string }
+> {
+  const resolved: (DraftEntry & { patient: Patient; i: number })[] = [];
+  const skipped: SkippedDraft[] = [];
+  for (const [i, entry] of d.entries.entries()) {
     const patients = await d.store.patients(entry.query);
-    if (patients.length !== 1)
-      return {
-        error: `No hay coincidencia única para ${entry.query}. Registra o usa el teléfono de 10 dígitos; no se crearon cobros.`,
-      };
-    const patient = patients[0];
-    if (!patient?.consent)
-      return {
-        error: "Falta consentimiento del paciente. No se crearon cobros.",
-      };
-    resolved.push({ ...entry, patient });
+    const patient = patients.length === 1 ? patients[0] : undefined;
+    if (patient?.consent) {
+      resolved.push({ ...entry, patient, i });
+      continue;
+    }
+    if (!d.partial)
+      return patients.length !== 1
+        ? {
+            error: `No hay coincidencia única para ${entry.query}. Registra o usa el teléfono de 10 dígitos; no se crearon cobros.`,
+          }
+        : { error: "Falta consentimiento del paciente. No se crearon cobros." };
+    skipped.push({
+      query: entry.query,
+      reason: await whyNot(d.store, entry.query, patients),
+    });
   }
   const charges: Charge[] = [];
-  for (const [i, entry] of resolved.entries()) {
+  for (const { i, ...entry } of resolved) {
     if (!(await d.allowed()))
       return { error: "Sesión vencida; revisa Agenda antes de continuar." };
     const id = createHash("sha256")
@@ -85,7 +126,7 @@ export async function prepareDrafts(d: {
     await d.store.draft(charge);
     charges.push(charge);
   }
-  return { charges };
+  return { charges, skipped };
 }
 
 export async function draftCharges(
