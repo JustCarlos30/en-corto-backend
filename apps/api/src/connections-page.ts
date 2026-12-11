@@ -1,17 +1,18 @@
+import { brandMark, portalHead } from "./portal-theme.js";
+
 // Página de conexión (ADR 0015). Igual que /acceso: el secreto viaja en el
 // fragmento, se borra de la barra antes de cualquier petición y solo se
 // envía por POST del mismo origen, con la sesión de la operadora.
 const shell = (title: string, body: string, script = false) => `<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>${title} · En Corto</title>
+<html lang="es-MX"><head>${portalHead(title)}
 ${script ? '<script src="/conectar.js"></script>' : ""}<link rel="stylesheet" href="/acceso.css"></head>
-<body><main><h1>${title}</h1>${body}</main></body></html>`;
+<body><main>${brandMark}<section class="card"><h1>${title}</h1>${body}</section></main></body></html>`;
 
 export const connectPage = shell(
   "Conectar una herramienta",
   `<p id="status" role="status" aria-live="polite">Preparando la conexión…</p>
 <p>En Corto solo pedirá permiso de <strong>lectura</strong>. Puedes quitarlo cuando quieras con <strong>Desconectar</strong> en WhatsApp.</p>
-<button id="go" hidden>Continuar con Google</button>`,
+<button id="go" class="btn" hidden>Continuar con Google</button>`,
   true,
 );
 
