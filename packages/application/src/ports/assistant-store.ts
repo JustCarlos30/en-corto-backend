@@ -10,6 +10,22 @@ export type MemoryFact = {
 
 export type PlanStep =
   | { n: number; kind: "charge"; chargeId: string; summary: string }
+  /**
+   * Cobro a un paciente que se da de alta en el mismo plan: el borrador se crea
+   * al aprobar, después del paso `patient`, y se aprueba en el acto.
+   */
+  | {
+      n: number;
+      kind: "chargeNew";
+      entry: {
+        query: string;
+        amountMinor: number;
+        appointmentAt: string;
+        concept: string;
+        depositMinor?: number;
+      };
+      summary: string;
+    }
   /** Cambio de horario que pidió el paciente (flujo de cita). */
   | { n: number; kind: "move"; chargeId: string; at: string; summary: string }
   | { n: number; kind: "remind"; id: string; at: string; summary: string }

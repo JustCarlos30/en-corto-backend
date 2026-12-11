@@ -335,7 +335,7 @@ describe("plan multiacción", () => {
       text: "cóbrale a Ana sus dos consultas",
       origin: "text",
     });
-    expect(seen[0]).toContain("termina 5678");
+    expect(seen[0]).toContain("55 1234 5678");
     expect(seen[0]).not.toContain("5512345678");
     expect(seen[1]).toBe("Herramienta no disponible.");
     expect(p.drafts).toHaveLength(2);
@@ -564,5 +564,94 @@ describe("plan multiacción", () => {
       "dale a Ana",
     ])
       expect(parseOperation(free)).toBeNull();
+  });
+});
+
+describe("pacientes faltantes y altas con cobro", () => {
+  const carla = {
+    alias: "Carla Liseth",
+    phone: "5511119858",
+    consent: true,
+    reminders: true,
+  };
+  const store = () => {
+    const p = payments();
+    const known = [ana, carla];
+    const saved: { alias: string; phone: string }[] = [];
+    Object.assign(p.store, {
+      patients: vi.fn(async (q: string) => {
+        const n = q.toLowerCase();
+        return [
+          ...known,
+          ...saved.map((s) => ({ ...s, consent: true, reminders: true })),
+        ].filter(
+          (x) =>
+            x.phone === q.replace(/\D/g, "") ||
+            x.alias.toLowerCase().startsWith(n),
+        );
+      }),
+      savePatient: vi.fn(async (x: { alias: string; phone: string }) => {
+        saved.push(x);
+      }),
+    });
+    return { ...p, saved };
+  };
+
+  it("prepara los cobros posibles y lista lo que falta de cada uno", async () => {
+    const a = memoryAssistant();
+    const p = store();
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "Va",
+        steps: [
+          "Cobrar Ana | 500 | 2026-12-11T13:00-06:00 | Consulta",
+          "Cobrar Rodrigo | 500 | 2026-12-11T15:00-06:00 | Consulta",
+          "Cobrar Carla Elizabeth | 500 | 2026-12-11T12:00-06:00 | Consulta",
+        ],
+      }),
+      text: "cóbrales a todos los de hoy",
+      origin: "text",
+    });
+    expect(out).toContain("💸 *$500.00* a *Ana*");
+    expect(out).toContain("Me falta para cobrar");
+    expect(out).toContain("*Rodrigo*: no está registrado");
+    expect(out).toContain(
+      "*Carla Elizabeth*: no lo encontré así. ¿Es *Carla Liseth* (55 1111 9858)?",
+    );
+    expect(p.drafts).toHaveLength(1);
+  });
+
+  it("da de alta y cobra al paciente nuevo con un solo Sí, en ese orden", async () => {
+    const a = memoryAssistant();
+    const p = store();
+    const out = await planFromMessage({
+      ...deps(p.store, a.store),
+      planner: async () => ({
+        reply: "Listo",
+        steps: [
+          "Cobrar 5598765432 | 500 | 2026-12-11T15:00-06:00 | Consulta",
+          "Paciente Rodrigo | 5598765432 | si",
+        ],
+      }),
+      text: "el de Rodrigo es 55 9876 5432, cóbrale",
+      origin: "text",
+    });
+    expect(out).toContain("1️⃣ 👤 Alta de *Rodrigo*");
+    expect(out).toContain("2️⃣ 💸 *$500.00* a *Rodrigo* (tras el alta)");
+    expect(out).not.toContain("Me falta");
+    expect(p.drafts).toHaveLength(0);
+    await executeAssistantOperation({
+      ...deps(p.store, a.store),
+      operation: { kind: "approvePlan", items: "all" },
+    });
+    expect(p.saved).toEqual([
+      expect.objectContaining({ alias: "Rodrigo", phone: "5598765432" }),
+    ]);
+    expect(p.drafts).toEqual([
+      expect.objectContaining({
+        patient: expect.objectContaining({ phone: "5598765432" }),
+      }),
+    ]);
   });
 });

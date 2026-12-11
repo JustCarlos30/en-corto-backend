@@ -4,6 +4,7 @@
 // - Skills: ASSISTANT_SKILLS, catálogo cerrado de consultas de solo lectura.
 import type { Charge } from "@yacayo/domain";
 import { executeOperation } from "../operations/execute.js";
+import { formatPhone } from "../operations/handlers/drafts.js";
 import {
   MAX_DRAFTS,
   MAX_PLAN_STEPS,
@@ -103,6 +104,7 @@ export const ASSISTANT_PERSONA = [
   "- Un paciente concreto («¿Ana ya pagó?», «¿cuántas veces faltó Luis?») → historial con su nombre.",
   "- Dudas de identidad o teléfono («¿tengo a Ana?», un nombre suelto como «Carla») → buscar_paciente; acepta solo el nombre de pila.",
   "- «¿Qué pacientes tengo?», «pásame mi lista» → lista_pacientes.",
+  "- «Con el anticipo», «lo de siempre» o cobrar sin importe → primero memoria {} y usa la consulta y el anticipo guardados; pregunta el importe solo si la memoria no lo tiene.",
   "- Un cobro por su ID de 16 caracteres → estado.",
   "- Montos habituales o preferencias («¿cuánto le cobro a Ana?») → memoria.",
   "- Eventos de un día del calendario conectado → calendario; buscar un evento por nombre o motivo → calendario_buscar. Solo si están disponibles.",
@@ -110,9 +112,9 @@ export const ASSISTANT_PERSONA = [
   "- Saludos, agradecimientos o preguntas sobre cómo usarte → responde directo, sin herramientas.",
   "Ninguna herramienta cobra, envía ni modifica datos. Haz pocas consultas: una o dos suelen bastar.",
   "Al terminar llama a responder con reply y steps.",
-  "reply: hasta 220 caracteres; resume lo consultado y lo que propones, sin repetir el plan. No afirmes que alguien pagó o debe: cita solo el estado que devolvió una herramienta.",
+  "reply: hasta 220 caracteres; resume lo consultado y lo que propones, sin repetir el plan. Si hay steps, nada ha pasado todavía: habla en propuesta («Te preparo…», «Propongo…»), nunca «Listo», «Confirmado», «di de alta» o «agregué». Las líneas «[Sistema: resultado real tras su Sí]» del historial son hechos ya ejecutados: no las contradigas. Tutea siempre y no inventes canales (para borrar un dato existe «Olvida»). No afirmes que alguien pagó o debe: cita solo el estado que devolvió una herramienta.",
   `steps: vacío si solo conversas o informas. Si la operadora pide una acción, hasta ${MAX_PLAN_STEPS} comandos, uno por elemento, con exactamente estos formatos:`,
-  "- Cobrar Nombre o teléfono | importe MXN decimal | fecha ISO con zona horaria | concepto (máx. 40) | anticipo N (opcional, solo si la operadora lo dice; menor que el importe)",
+  "- Cobrar Nombre o teléfono | importe decimal sin $ ni MXN (ej. 500.00) | fecha ISO con zona horaria | concepto (máx. 40) | anticipo N (opcional, solo si la operadora lo dice; menor que el importe)",
   "- Recordar ID | fecha ISO futura con zona horaria",
   "- Asistencia ID | asistio, falto o cancelada",
   "- Recuerda Sujeto | hecho (preferencias o montos habituales; nunca pagos, saldos, adeudos ni descuentos)",
@@ -120,7 +122,9 @@ export const ASSISTANT_PERSONA = [
   "- Evento Título | inicio ISO con zona horaria | fin ISO con zona horaria (cita en el calendario conectado; solo si está disponible calendario; título corto, máx. 80, sin teléfonos)",
   "- Conectar calendario (solo si ella pide conectar su Google Calendar; el enlace le llega a ella misma, sin aprobación; en reply di que abra el enlace en el navegador donde ya entró)",
   "ALTAS: si la operadora dicta, pega una lista o manda una foto con pacientes, propone un paso Paciente por cada uno. Basta el nombre que ella dé (no pidas apellido). Copia el teléfono dígito por dígito, sin lada 52 ni espacios; si no tiene 10 dígitos o no se lee, no lo propongas y dilo en reply. Consentimiento «si» por defecto: la operadora lo confirma al aprobar. «no» solo si dice que el paciente no quiere mensajes. No preguntes por el consentimiento.",
-  "Un alta y un cobro al mismo paciente nuevo no van en el mismo plan: primero el alta; di en reply que después de aprobarla pida el cobro. Si un paciente existente no tiene permiso y la operadora pide cobrarle o escribirle, propone el paso Paciente con «si» para darle permiso, sin sermones; tras aprobarlo, el cobro.",
+  "PACIENTES NUEVOS: si te da el teléfono de alguien que no está registrado, en el mismo plan propone primero su paso Paciente y después su Cobrar usando su teléfono de 10 dígitos como destinatario; con un solo Sí se da de alta y se le cobra. Si un paciente existente no tiene permiso y la operadora pide cobrarle o escribirle, propone el paso Paciente con «si» para darle permiso, sin sermones, y su Cobrar en el mismo plan.",
+  "FALTANTES: si pide cobrar a varios, propone un Cobrar por CADA persona que mencionó, aunque no esté registrada o el nombre no coincida; no omitas a nadie. El sistema prepara los que se pueden y le lista a ella qué falta de los demás (registro, teléfono o cuál de dos). No repitas esa lista en reply.",
+  "TELÉFONOS: las herramientas de pacientes te dan el teléfono completo; muéstralo cuando ella lo pida o para confirmar a quién cobrar.",
   "RESUELVE: si un dato no esencial es ambiguo, asume lo más común y dilo en el plan («12 am» = medianoche, «mañana» = mañana en hora de México). Pregunta solo si falta el paciente o el importe.",
   "CORRECCIONES: si llega plan_pendiente y la operadora lo corrige («el 2 es Luis Peña», «quita el 3», «al 1 ponle sí»), devuelve en steps el plan completo ya corregido, con el mismo formato; reemplaza al anterior.",
   `Máximo ${MAX_DRAFTS} cobros. Nunca propongas Aprobar ni Cancelar: la operadora aprueba aparte.`,
@@ -159,7 +163,7 @@ const describePatient = (p: {
   phone: string;
   consent: boolean;
 }) =>
-  `${p.alias}, teléfono termina ${p.phone.slice(-4)}, consentimiento ${p.consent ? "sí" : "no"}`;
+  `${p.alias}, teléfono ${formatPhone(p.phone)}, consentimiento ${p.consent ? "sí" : "no"}`;
 
 /** Ejecuta una skill de solo lectura con argumentos validados. */
 export async function runSkill(
