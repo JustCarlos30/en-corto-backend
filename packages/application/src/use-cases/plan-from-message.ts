@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { type Attendance, formatPesos } from "@yacayo/domain";
 import {
+  type SkippedDraft,
   formatPhone,
   formatWhen,
   prepareDrafts,
@@ -34,6 +35,9 @@ async function whoPays(d: AssistantDeps, id: string): Promise<string> {
   const charge = await d.store.get(id).catch(() => null);
   return charge ? `*${charge.patient.alias}*` : "el paciente";
 }
+
+const normalize = (v: string) =>
+  v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
 
 const clip = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -136,19 +140,52 @@ export async function planFromMessage(
     entries.length = MAX_DRAFTS;
   }
 
+  // Un cobro a alguien que se da de alta en este mismo plan se prepara al
+  // aprobar, después del alta: así basta un solo «Sí».
+  const newPatients = others.filter((o) => o.kind === "patient");
+  const isNew = (query: string) => {
+    const digits = query.replace(/\D/g, "").slice(-10);
+    return newPatients.some(
+      (p) =>
+        (digits.length === 10 && digits === p.phone) ||
+        normalize(query) === normalize(p.alias),
+    );
+  };
+  const fresh: PlanStep[] = entries
+    .filter((e) => isNew(e.query))
+    .map((e) => {
+      const alias =
+        newPatients.find(
+          (p) =>
+            e.query.replace(/\D/g, "").slice(-10) === p.phone ||
+            normalize(e.query) === normalize(p.alias),
+        )?.alias ?? e.query;
+      return {
+        n: 0,
+        kind: "chargeNew",
+        entry: { ...e, query: e.query },
+        summary: `💸 *$${formatPesos(e.amountMinor)}* a *${alias}* (tras el alta) · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
+      };
+    });
+  const known = entries.filter((e) => !isNew(e.query));
+
   const steps: PlanStep[] = [];
   let chargeProblem = "";
-  if (entries.length > 0) {
+  let missing: SkippedDraft[] = [];
+  if (known.length > 0) {
+    // Parcial: los que sí se pueden cobrar entran al plan; a los demás se les
+    // dice qué falta, en vez de perder todo el lote por uno.
     const prepared = await prepareDrafts({
-      entries,
+      entries: known,
       task: d.task,
       store: d.store,
       allowed: d.allowed,
       now: d.now,
+      partial: true,
     });
-    // Sin cobros, pero el resto del plan (p. ej. dar consentimiento) sigue.
     if ("error" in prepared) chargeProblem = prepared.error;
-    else
+    else {
+      missing = prepared.skipped;
       for (const c of prepared.charges)
         steps.push({
           n: 0,
@@ -156,17 +193,26 @@ export async function planFromMessage(
           chargeId: c.id,
           summary: `💸 *$${formatPesos(c.amountMinor)}* a *${c.patient.alias}* · ${formatWhen(c.appointmentAt)} · ${c.concept}`,
         });
+    }
   }
+  // Altas antes que sus cobros: los pasos se ejecutan en este orden.
+  const queue = [...others, ...fresh];
   const room = MAX_PLAN_STEPS - steps.length;
-  discarded += Math.max(0, others.length - room);
-  steps.push(...others.slice(0, room));
+  discarded += Math.max(0, queue.length - room);
+  steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
 
+  const missingText =
+    missing.length > 0
+      ? `\n\n⚠️ Me falta para cobrar:\n${missing
+          .map((m) => `• *${clip(m.query, 40)}*: ${m.reason}`)
+          .join("\n")}`
+      : "";
   const note = `${
     discarded > 0
       ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
       : ""
-  }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}${others.some((o) => o.kind === "patient") ? " Aprueba primero el paciente y luego pídeme el cobro." : ""}` : ""}`;
+  }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
   const linkText = link ? `\n\n${link}` : "";
   if (steps.length === 0)
     return link

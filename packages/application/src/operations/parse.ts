@@ -90,7 +90,8 @@ export function parseOperation(text: string): Operation | null {
         : undefined;
       return {
         query,
-        amountMinor: moneyMinor(amount) ?? 0,
+        amountMinor:
+          moneyMinor(amount.replace(/^\$\s*|\s*(mxn|pesos?)$/gi, "")) ?? 0,
         appointmentAt,
         concept,
         ...(depositMinor !== undefined ? { depositMinor } : {}),

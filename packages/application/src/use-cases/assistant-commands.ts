@@ -1,6 +1,7 @@
 // Comandos del asistente que escribe la operadora: Aprobar todo/1,3, Recuerda, Memoria, Olvida.
 import { createHash } from "node:crypto";
 import { executeOperation } from "../operations/execute.js";
+import { prepareDrafts } from "../operations/handlers/drafts.js";
 import { memoryProblem } from "../operations/memory.js";
 import type { AssistantOperation, Operation } from "../operations/operation.js";
 import type { AssistantDeps } from "./assistant-skills.js";
@@ -77,7 +78,23 @@ export async function executeAssistantOperation(
         let result: string;
         if (step.kind === "charge")
           result = await run({ kind: "approve", ids: [step.chargeId] });
-        else if (step.kind === "remind")
+        else if (step.kind === "chargeNew") {
+          // El alta va antes en el mismo plan; si no se guardó, esto lo dice.
+          const prepared = await prepareDrafts({
+            entries: [step.entry],
+            task: d.task,
+            store: d.store,
+            allowed: d.allowed,
+            now: d.now,
+          });
+          result =
+            "error" in prepared
+              ? `⚠️ No cobré a *${step.entry.query}*: ${prepared.error}`
+              : await run({
+                  kind: "approve",
+                  ids: prepared.charges.map((c) => c.id),
+                });
+        } else if (step.kind === "remind")
           result = await run({ kind: "remind", id: step.id, at: step.at });
         else if (step.kind === "attendance")
           result = await run({
