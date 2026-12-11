@@ -17,7 +17,6 @@
     "@yacayo/adapter-cep": "workspace:*",
     "@yacayo/adapter-cipher": "workspace:*",
     "@yacayo/adapter-google": "workspace:*",
-    "@yacayo/adapter-mcp": "workspace:*",
     "@yacayo/adapter-kapso": "workspace:*",
     "@yacayo/adapter-llm": "workspace:*",
     "@yacayo/adapter-mongo": "workspace:*",
