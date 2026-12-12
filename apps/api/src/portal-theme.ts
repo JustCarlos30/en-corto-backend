@@ -1,4 +1,4 @@
-// Tema común del portal (/alta, /vincular, /conectar, /panel): los mismos tokens
+// Tema común del portal (/vincular, /conectar, /panel): los mismos tokens
 // que la landing (oscura, un solo acento lima), sin fuentes ni recursos externos
 // para respetar la CSP estricta (nada de @import ni url()).
 

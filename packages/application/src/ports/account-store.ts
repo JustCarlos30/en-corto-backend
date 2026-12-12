@@ -2,6 +2,8 @@
 //
 // - Un número desconocido es un prospecto; el alta lo vuelve operadora de su
 //   propio consultorio (`businessId`). El servidor decide el modo, nunca el modelo.
+// - El alta es por chat: el agente arma un borrador validado (`draft`) y la cuenta
+//   se activa solo cuando la persona responde «Sí» a ese resumen.
 // - `_id` es el mismo `operatorId` opaco de siempre: cola de chat y sesiones no cambian.
 
 export type AccountStatus = "prospecto" | "activa";
@@ -27,6 +29,8 @@ export type Account = {
   status: AccountStatus;
   businessId?: string;
   lead?: { name?: string; clinic?: string };
+  /** Datos del alta ya validados, esperando su «Sí». */
+  draft?: AccountProfile;
   profile?: AccountProfile;
   channel?: PatientChannel;
   /** Cuenta de pey para recibir; `pending` hasta que Banxico la active. */
@@ -40,9 +44,6 @@ export type Account = {
 /** Límites de prospectos: protegen el costo del modelo. */
 export const PROSPECT_DAILY_MESSAGES = 30;
 export const NEW_PROSPECTS_DAILY = 300;
-/** Vigencia del enlace de alta. */
-export const SIGNUP_LINK_MS = 24 * 3_600_000;
-
 export type ProspectGate = "ok" | "limit";
 
 export interface AccountStore {
@@ -55,22 +56,18 @@ export interface AccountStore {
     operatorId: string,
     lead: { name?: string; clinic?: string },
   ): Promise<void>;
-  /** Guarda solo el hash del enlace; reemplaza el anterior. */
-  startSignup(
-    operatorId: string,
-    tokenHash: string,
-    expiresAt: Date,
-  ): Promise<void>;
+  /** Guarda (o borra con null) el borrador del alta de un prospecto. */
+  saveDraft(operatorId: string, draft: AccountProfile | null): Promise<void>;
   /**
-   * Alta atómica: activa la cuenta con su `businessId` si el enlace existe y no
-   * venció; `expired` si venció o ya se usó.
+   * Alta atómica: activa al prospecto con su perfil y `businessId` y borra el
+   * borrador; null si ya no es prospecto.
    */
   completeSignup(
-    tokenHash: string | { operatorId: string },
+    operatorId: string,
     profile: AccountProfile,
     businessId: string,
     now: Date,
-  ): Promise<Account | "expired">;
+  ): Promise<Account | null>;
   setChannel(operatorId: string, channel: PatientChannel): Promise<void>;
   setBank(
     operatorId: string,

@@ -208,12 +208,9 @@ export type {
 export {
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
-  SIGNUP_LINK_MS,
 } from "./ports/account-store.js";
 export {
-  completeSignup,
-  createSignupLink,
-  hashSignupToken,
+  confirmSignup,
   newBusinessId,
   parseSignup,
   validClabe,
@@ -225,6 +222,7 @@ export {
 } from "./use-cases/operator-registry.js";
 export {
   answerProspect,
+  signupSummary,
   PROSPECT_PERSONA,
   PROSPECT_SESSION,
   PROSPECT_SKILLS,

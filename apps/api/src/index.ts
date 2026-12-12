@@ -14,8 +14,6 @@ import { panelRoute } from "./http/routes/panel.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
 import { portalAssetsRoute } from "./http/routes/portal-assets.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
-import { signupPageRoute } from "./http/routes/signup-page.js";
-import { signupRoute } from "./http/routes/signup.js";
 import {
   type ApiDependencies,
   type PanelTenant,
@@ -66,8 +64,6 @@ export function createApi(deps: ApiDependencies) {
       deps.webLogin?.owner,
     );
     routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
-    if (deps.business.accounts)
-      routes.push(signupPageRoute(), signupRoute(deps.business, clock));
     if (deps.panel) {
       const platform: PanelTenant = {
         store: deps.panel,
