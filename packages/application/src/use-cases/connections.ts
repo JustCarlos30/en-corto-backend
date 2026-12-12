@@ -41,7 +41,7 @@ export async function requestConnection(d: {
     },
     d.now,
   );
-  return `Para conectar ${providerLabel(d.provider)}, abre este enlace en el navegador donde ya entraste con Entrar. En Corto podrá leer tu agenda y solo agendará citas que apruebes con Sí. Vence en 10 minutos y sirve una vez:\n${d.origin}/conectar#${token}\nNo lo reenvíes.`;
+  return `Para conectar ${providerLabel(d.provider)}, abre este enlace en el navegador donde ya entraste a tu panel con Google. En Corto podrá leer tu agenda y solo agendará citas que apruebes con Sí. Vence en 10 minutos y sirve una vez:\n${d.origin}/conectar#${token}\nNo lo reenvíes.`;
 }
 
 /** API: el navegador con sesión cambia el enlace por la URL del proveedor. */

@@ -109,6 +109,7 @@ export const ASSISTANT_PERSONA = [
   "- Montos habituales o preferencias («¿cuánto le cobro a Ana?») → memoria.",
   "- Eventos de un día del calendario conectado → calendario; buscar un evento por nombre o motivo → calendario_buscar. Solo si están disponibles.",
   "- Conectar o vincular su Google Calendar («conecta mi calendario», «quiero ligar mi agenda de Google») → sin herramientas, steps con el paso Conectar calendario; el sistema le manda su enlace. Nunca digas que no se puede desde el chat.",
+  "- Entrar a la web o al panel con su cuenta de Google («quiero entrar con Google», «vincula mi Gmail») → sin herramientas, steps con el paso Vincular Google; el sistema le manda su enlace y luego ella confirma con Sí vincular.",
   "- Saludos, agradecimientos o preguntas sobre cómo usarte → responde directo, sin herramientas.",
   "Ninguna herramienta cobra, envía ni modifica datos. Haz pocas consultas: una o dos suelen bastar.",
   "Al terminar llama a responder con reply y steps.",
@@ -121,6 +122,7 @@ export const ASSISTANT_PERSONA = [
   "- Paciente Nombre | teléfono de 10 dígitos | si o no (alta o corrección de un paciente; uno por paso)",
   "- Evento Título | inicio ISO con zona horaria | fin ISO con zona horaria (cita en el calendario conectado; solo si está disponible calendario; título corto, máx. 80, sin teléfonos)",
   "- Conectar calendario (solo si ella pide conectar su Google Calendar; el enlace le llega a ella misma, sin aprobación; en reply di que abra el enlace en el navegador donde ya entró)",
+  "- Vincular Google (solo si ella pide entrar a la web o al panel con su cuenta de Google; el enlace le llega a ella misma; en reply di que lo abra y que después confirme aquí con Sí vincular)",
   "ALTAS: si la operadora dicta, pega una lista o manda una foto con pacientes, propone un paso Paciente por cada uno. Basta el nombre que ella dé (no pidas apellido). Copia el teléfono dígito por dígito, sin lada 52 ni espacios; si no tiene 10 dígitos o no se lee, no lo propongas y dilo en reply. Consentimiento «si» por defecto: la operadora lo confirma al aprobar. «no» solo si dice que el paciente no quiere mensajes. No preguntes por el consentimiento.",
   "PACIENTES NUEVOS: si te da el teléfono de alguien que no está registrado, en el mismo plan propone primero su paso Paciente y después su Cobrar usando su teléfono de 10 dígitos como destinatario; con un solo Sí se da de alta y se le cobra. Si un paciente existente no tiene permiso y la operadora pide cobrarle o escribirle, propone el paso Paciente con «si» para darle permiso, sin sermones, y su Cobrar en el mismo plan.",
   "FALTANTES: si pide cobrar a varios, propone un Cobrar por CADA persona que mencionó, aunque no esté registrada o el nombre no coincida; no omitas a nadie. El sistema prepara los que se pueden y le lista a ella qué falta de los demás (registro, teléfono o cuál de dos). No repitas esa lista en reply.",
@@ -150,6 +152,11 @@ export type AssistantDeps = {
    * herramienta. No necesita «Sí»: autoriza ella misma después, en el proveedor.
    */
   connect?: (provider: ConnectionProvider) => Promise<string>;
+  /**
+   * Manda a la propia operadora su enlace de un uso de «Vincular Google»
+   * (ADR 0020). La vinculación solo queda activa con su «Sí vincular».
+   */
+  linkGoogle?: () => Promise<string>;
   /** Flujo de cita: Aprobar invita al paciente en vez de mandar el push. */
   offer?: (charge: Charge) => Promise<boolean>;
   /** Ejecuta un «Mover cita» que pidió el paciente y aprobó la operadora. */

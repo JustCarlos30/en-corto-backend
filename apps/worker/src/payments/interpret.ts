@@ -39,7 +39,7 @@ export function createInterpreter(ports: PaymentPorts) {
       }
       if (!llm) return MISSING_INTERPRETER;
       // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
-      const { connections } = ports;
+      const { connections, linkGoogle } = ports;
       if (ports.assistant)
         return await planFromMessage({
           planner: llm.plan,
@@ -61,6 +61,7 @@ export function createInterpreter(ports: PaymentPorts) {
                   ),
               }
             : {}),
+          ...(linkGoogle ? { linkGoogle: () => linkGoogle(task) } : {}),
           task,
           store,
           assistant: ports.assistant,

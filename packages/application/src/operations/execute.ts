@@ -56,6 +56,11 @@ export async function executeOperation(d: OperationContext): Promise<string> {
       return d.connections
         ? d.connections(op)
         : "Las conexiones no están configuradas en este despliegue.";
+    case "googleLink":
+    case "googleUnlink":
+    case "googleAnswer":
+      // El worker las atiende antes, si el login con Google está configurado.
+      return "Entrar con Google no está activado en este despliegue.";
     case "proposal":
     case "media":
       return d.interpret

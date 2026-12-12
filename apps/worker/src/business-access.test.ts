@@ -1,14 +1,13 @@
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   createKapsoTemplateSender,
   operatorDirectory,
 } from "@yacayo/adapter-kapso";
-import { type BusinessAuthStore, LOGIN_LINK_MS } from "@yacayo/application";
+import { GOOGLE_LINK_ANSWER } from "@yacayo/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOperatorReply,
-  processNextBusinessLogin,
+  openOptionalWebLogin,
 } from "./business-access.js";
 
 const fs = vi.hoisted(() => ({
@@ -41,22 +40,6 @@ const operatorId =
       config.phones,
     ).keys(),
   ][0] ?? "";
-function makeStore() {
-  const store = {
-    reserveExchange: vi.fn(async () => 0),
-    queueLogin: vi.fn(),
-    claimLogin: vi
-      .fn()
-      .mockResolvedValueOnce({ requestId: "synthetic-request", operatorId })
-      .mockResolvedValue(null),
-    issueLink: vi.fn().mockResolvedValue(true),
-    exchangeLink: vi.fn(),
-    openSignupSession: vi.fn(async () => true),
-    session: vi.fn(),
-    revoke: vi.fn(),
-  } satisfies BusinessAuthStore;
-  return store;
-}
 let transport: ReturnType<typeof vi.fn>;
 afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => {
@@ -76,7 +59,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", transport);
 });
 
-describe("business login worker", () => {
+describe("operator replies", () => {
   it("keeps operator text and patient templates on their separate configured destinations", async () => {
     const patient = "15555550200";
     const sender = createKapsoTemplateSender({
@@ -161,29 +144,11 @@ describe("business login worker", () => {
   });
 
   it("reuses an existing private directory and replaces the previous preview", async () => {
-    await processNextBusinessLogin(makeStore(), config);
+    const reply = createOperatorReply(config);
+    await reply(operatorId, "one", "Primera");
     fs.mkdir.mockRejectedValueOnce({ code: "EEXIST" });
-    await processNextBusinessLogin(makeStore(), config);
+    await reply(operatorId, "two", "Segunda");
     expect(fs.file.truncate).toHaveBeenCalledTimes(2);
-    const first = fs.file.writeFile.mock.calls[0]?.[0];
-    const second = fs.file.writeFile.mock.calls[1]?.[0];
-    expect(first).not.toBe(second);
-    expect(transport).not.toHaveBeenCalled();
-  });
-
-  it("issues a random token once, stores only its digest, and writes preview privately without networking", async () => {
-    const store = makeStore();
-    expect(await processNextBusinessLogin(store, config)).toBe(true);
-    const url = fs.file.writeFile.mock.calls[0]?.[0] as string;
-    const token = url.split("#")[1] ?? "";
-    expect(url).toBe(`${config.origin}/acceso#${token}`);
-    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    const [requestId, hash, issuedAt, expiresAt] =
-      store.issueLink.mock.calls[0] ?? [];
-    expect(requestId).toBe("synthetic-request");
-    expect(hash).toBe(createHash("sha256").update(token).digest("hex"));
-    expect(expiresAt.getTime() - issuedAt.getTime()).toBe(LOGIN_LINK_MS);
-    expect(JSON.stringify(store.issueLink.mock.calls)).not.toContain(token);
     expect(fs.mkdir).toHaveBeenCalledWith("/tmp/yacayo-business-preview", {
       mode: 0o700,
     });
@@ -191,78 +156,50 @@ describe("business login worker", () => {
       "/tmp/yacayo-business-preview",
       0o700,
     );
-    expect(fs.open).toHaveBeenCalledWith(
-      `/tmp/yacayo-business-preview/${operatorId}.link`,
-      constants.O_WRONLY |
-        constants.O_CREAT |
-        constants.O_NOFOLLOW |
-        constants.O_NONBLOCK,
-      0o600,
-    );
-    expect(fs.file.chmod).toHaveBeenCalledWith(0o600);
-    expect(transport).not.toHaveBeenCalled();
-    expect(await processNextBusinessLogin(store, config)).toBe(false);
-    expect(store.issueLink).toHaveBeenCalledTimes(1);
-    expect(fs.file.writeFile).toHaveBeenCalledTimes(1);
-  });
-
-  it("ignores operators revoked from configuration and atomic issuance losers", async () => {
-    const revoked = makeStore();
-    expect(
-      await processNextBusinessLogin(revoked, { ...config, phones: [] }),
-    ).toBe(true);
-    expect(revoked.issueLink).not.toHaveBeenCalled();
-    const lost = makeStore();
-    lost.issueLink.mockResolvedValue(false);
-    expect(await processNextBusinessLogin(lost, config)).toBe(true);
-    expect(fs.open).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it("limits overlapping polls and sends live only to the configured operator", async () => {
-    const store = makeStore();
-    let release = () => {};
-    transport.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          release = () => resolve(new Response(null, { status: 200 }));
-        }),
+  it("sends the Vincular Google confirmation with its own buttons, falling back to text", async () => {
+    const reply = createOperatorReply({ ...config, mode: "live" });
+    const text = `¿Vinculo tu Google *a***@gmail.com*?${GOOGLE_LINK_ANSWER}`;
+    await reply(operatorId, "google-1", text);
+    const first = JSON.parse(transport.mock.calls[0]?.[1].body);
+    expect(first.type).toBe("interactive");
+    expect(first.interactive.body.text).toBe(
+      "¿Vinculo tu Google *a***@gmail.com*?",
     );
-    const first = processNextBusinessLogin(store, { ...config, mode: "live" });
-    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
-    expect(await processNextBusinessLogin(store, config)).toBe(false);
-    expect(store.claimLogin).toHaveBeenCalledTimes(1);
-    const otherStore = makeStore();
-    expect(await processNextBusinessLogin(otherStore, config)).toBe(true);
-    expect(otherStore.issueLink).not.toHaveBeenCalled();
-    const body = JSON.parse(transport.mock.calls[0]?.[1].body);
-    expect(body.to).toBe(config.phones[0]);
-    expect(body.text.body).toContain(`${config.origin}/acceso#`);
-    release();
-    expect(await first).toBe(true);
-    expect(fs.open).not.toHaveBeenCalled();
+    expect(
+      first.interactive.action.buttons.map(
+        (b: { reply: { id: string } }) => b.reply.id,
+      ),
+    ).toEqual(["google_si", "google_no"]);
+    transport.mockResolvedValueOnce(new Response(null, { status: 400 }));
+    await reply(operatorId, "google-2", text);
+    const fallback = JSON.parse(transport.mock.calls[2]?.[1].body);
+    expect(fallback).toMatchObject({ type: "text", text: { body: text } });
   });
 
-  it("never retries uncertain live sends and reports only a generic error", async () => {
-    const store = makeStore();
-    transport.mockRejectedValue(new Error("synthetic-secret"));
-    await expect(
-      processNextBusinessLogin(store, { ...config, mode: "live" }),
-    ).rejects.toThrow(/^Business login processing failed$/);
+  it("ties the confirmation buttons to that prompt's id", async () => {
+    const reply = createOperatorReply({ ...config, mode: "live" });
+    const id = "0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c";
+    const text = `¿Vinculo tu Google *a***@gmail.com*?${GOOGLE_LINK_ANSWER}`;
+    await reply(operatorId, `google-${id}`, text);
+    const sent = JSON.parse(transport.mock.calls[0]?.[1].body);
     expect(
-      await processNextBusinessLogin(store, { ...config, mode: "live" }),
-    ).toBe(false);
-    expect(transport).toHaveBeenCalledTimes(1);
-    expect(store.issueLink).toHaveBeenCalledTimes(1);
+      sent.interactive.action.buttons.map(
+        (b: { reply: { id: string } }) => b.reply.id,
+      ),
+    ).toEqual([`google_si:${id}`, `google_no:${id}`]);
   });
 
   it("rejects symlink directories and multiply-linked files before writing", async () => {
+    const reply = createOperatorReply(config);
     fs.lstat.mockResolvedValueOnce({
       isDirectory: () => false,
       uid: process.getuid?.(),
     });
-    await expect(processNextBusinessLogin(makeStore(), config)).rejects.toThrow(
-      "Business login processing failed",
+    await expect(reply(operatorId, "one", "Hola")).rejects.toThrow(
+      "Business reply delivery failed",
     );
     expect(fs.open).not.toHaveBeenCalled();
     fs.file.stat.mockResolvedValueOnce({
@@ -270,22 +207,24 @@ describe("business login worker", () => {
       nlink: 2,
       uid: process.getuid?.(),
     });
-    await expect(processNextBusinessLogin(makeStore(), config)).rejects.toThrow(
-      "Business login processing failed",
+    await expect(reply(operatorId, "two", "Hola")).rejects.toThrow(
+      "Business reply delivery failed",
     );
     expect(fs.file.truncate).not.toHaveBeenCalled();
     expect(fs.file.close).toHaveBeenCalledTimes(1);
   });
+});
 
-  it.each([
-    "https://example.test/chosen",
-    "https://user:secret@example.test",
-    "https://example.test#chosen",
-  ])("rejects non-origin configuration %s before claiming", async (origin) => {
-    const store = makeStore();
+describe("arranque del worker sin permisos de Atlas para Entrar con Google", () => {
+  it("si createIndex falla, apaga solo el login con Google y no detiene el worker", async () => {
+    const log = vi.fn();
+    const unauthorized = Object.assign(new Error("not authorized"), {
+      code: 13,
+      codeName: "Unauthorized",
+    });
     await expect(
-      processNextBusinessLogin(store, { ...config, origin }),
-    ).rejects.toThrow("Business login processing failed");
-    expect(store.claimLogin).not.toHaveBeenCalled();
+      openOptionalWebLogin(() => Promise.reject(unauthorized), log),
+    ).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("Web login unavailable; Google login off");
   });
 });

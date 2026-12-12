@@ -6,9 +6,15 @@ import {
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";
-import { PLAN_BUTTONS } from "./text-sender.js";
+import {
+  GOOGLE_BUTTONS,
+  GOOGLE_PROMPT_BUTTON,
+  PLAN_BUTTONS,
+} from "./text-sender.js";
 
 // Mensajes de operadores autorizados: comandos, operaciones y medios.
+
+const BUTTONS = { ...PLAN_BUTTONS, ...GOOGLE_BUTTONS } as const;
 
 type MediaKind = "audio" | "image" | "document";
 
@@ -136,13 +142,34 @@ export function createOperatorDecoder(options: {
           },
         };
       }
-      // Un botón vale exactamente lo mismo que escribir «Sí» o «No».
+      // Botón de una confirmación de Google concreta: la respuesta va atada a
+      // ese mensaje, no a la última pendiente (ADR 0020).
+      const bound =
+        payload.message.type === "interactive"
+          ? GOOGLE_PROMPT_BUTTON.exec(result.reply.answer)
+          : null;
+      if (bound)
+        return {
+          operatorId,
+          ...who,
+          messageKey: result.reply.messageKey,
+          ...waId(payload),
+          sentAt: result.reply.sentAt,
+          command: "operacion",
+          operation: {
+            kind: "googleAnswer",
+            accept: bound[1] === "si",
+            prompt: bound[2] ?? "",
+          },
+        };
+      // Un botón vale exactamente lo mismo que escribir su texto: «Sí» o «No»
+      // del plan, o «Sí vincular» / «No vincular» de Google (ADR 0020).
       const answer =
         payload.message.type === "text"
           ? result.reply.answer
           : payload.message.type === "interactive" &&
-              Object.hasOwn(PLAN_BUTTONS, result.reply.answer)
-            ? PLAN_BUTTONS[result.reply.answer as keyof typeof PLAN_BUTTONS]
+              Object.hasOwn(BUTTONS, result.reply.answer)
+            ? BUTTONS[result.reply.answer as keyof typeof BUTTONS]
             : null;
       if (answer === null) return null;
       const text = answer

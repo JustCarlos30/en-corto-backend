@@ -12,6 +12,7 @@ import type {
   TemplateStore,
   TestMode,
   TestReplyStore,
+  WebLoginStore,
 } from "@yacayo/application";
 import { openAccountStore } from "./accounts/store.js";
 import { createTemplateClient } from "./live-mongo.js";
@@ -21,6 +22,7 @@ import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
 import { claimChatTemplateById, templateStore } from "./templates/store.js";
 import { templateUsage } from "./templates/usage.js";
+import { openWebLoginStore } from "./web-login/store.js";
 
 type Tenant = { businessId: string; mode: TestMode };
 
@@ -43,6 +45,8 @@ export async function connectTemplateStore(
   openBusinessMemory: () => Promise<Pick<AssistantStore, "recall" | "forget">>;
   /** Cuentas por número del bot (ADR 0017). */
   openAccountStore: () => Promise<AccountStore>;
+  /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */
+  openWebLoginStore: () => Promise<WebLoginStore>;
   /**
    * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
    * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
@@ -83,6 +87,7 @@ export async function connectTemplateStore(
     const collection = await templateJobs(db, configuredTenant);
     const tenants = new Map<string, ReturnType<typeof scopedStores>>();
     let accounts: Promise<AccountStore> | undefined;
+    let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
@@ -95,6 +100,17 @@ export async function connectTemplateStore(
           },
         );
         return accounts;
+      },
+      openWebLoginStore: () => {
+        if (!configuredTenant)
+          return Promise.reject(new Error("Business required"));
+        webLogin ??= openWebLoginStore(db, configuredTenant).catch(
+          (error: unknown) => {
+            webLogin = undefined;
+            throw error;
+          },
+        );
+        return webLogin;
       },
       chargeOwner: async (event) => {
         if (!configuredTenant) return undefined;

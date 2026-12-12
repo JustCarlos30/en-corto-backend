@@ -7,13 +7,13 @@ import type {
 } from "@yacayo/application";
 import type { Charge } from "@yacayo/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createExchangeGate, hashToken } from "./business-access.js";
+import { createExchangeGate } from "./business-access.js";
 import { createApi } from "./index.js";
 import { panelScript } from "./panel-page.js";
 
 const at = "2026-12-07T12:00:00.000Z";
 const origin = "https://empresa.example";
-const linkToken = Buffer.alloc(32, 7).toString("base64url");
+const loginBinding = Buffer.alloc(32, 7).toString("base64url");
 const servers: ReturnType<typeof createApi>[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -32,19 +32,17 @@ async function panelFixture(
   charges: Charge[] = [],
   options: { connections?: boolean; memory?: boolean } = {},
 ) {
-  const links = new Set([hashToken(linkToken)]);
   const sessions = new Map<string, string>();
   const auth = {
     reserveExchange: vi.fn(async () => 0),
-    exchangeLink: vi.fn(async (link: string, session: string) => {
-      if (!links.delete(link)) return null;
-      sessions.set(session, "operator-1");
-      return { operatorId: "operator-1" };
-    }),
     session: vi.fn(async (hash: string) =>
       sessions.has(hash) ? { operatorId: sessions.get(hash) as string } : null,
     ),
-    openSignupSession: vi.fn(async () => true),
+    // Entrar con Google abre la sesión con el mismo almacén (ADR 0020).
+    openSignupSession: vi.fn(async (operatorId: string, hash: string) => {
+      sessions.set(hash, operatorId);
+      return true;
+    }),
     revoke: vi.fn(async () => {}),
   } as unknown as BusinessAuthStore;
   const store = {
@@ -102,6 +100,18 @@ async function panelFixture(
     mode: "preview",
     now: () => at,
     panel: store,
+    webLogin: {
+      start: async () => ({
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=s",
+        binding: loginBinding,
+      }),
+      complete: async () => ({
+        kind: "session",
+        operatorId: "operator-1",
+        identity: "sub-1",
+      }),
+      owner: async () => "operator-1",
+    },
     ...(options.connections === false ? {} : { panelConnections: connections }),
     ...(options.memory === false ? {} : { memory }),
     business: {
@@ -139,9 +149,20 @@ async function panelFixture(
       body: JSON.stringify(body),
     });
   const login = async () => {
-    const response = await post("/auth/exchange", { token: linkToken });
-    expect(response.status).toBe(200);
-    return response.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const response = await request(
+      `/login/callback?state=${loginBinding}&code=abc`,
+      {
+        redirect: "manual",
+        headers: { cookie: `__Host-encorto-login=${loginBinding}` },
+      },
+    );
+    expect(response.status).toBe(303);
+    return (
+      response.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("__Host-yacayo-business"))
+        ?.split(";")[0] ?? ""
+    );
   };
   return {
     request,

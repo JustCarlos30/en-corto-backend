@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   BUSINESS_SESSION_MS,
   type BusinessAuthStore,
 } from "@yacayo/application";
-import type { Collection } from "mongodb";
+import { type Collection, MongoServerError } from "mongodb";
 import {
   type AuthScope,
   type LoginRequest,
@@ -22,34 +22,54 @@ export function sessionOperations(
   "exchangeLink" | "session" | "revoke" | "openSignupSession"
 > {
   return {
-    async openSignupSession(operatorId, sessionHash, now, expiresAt) {
+    async openSignupSession(operatorId, sessionHash, now, expiresAt, identity) {
       if (
         !operatorId ||
         !sessionHash ||
-        !validExpiry(now, expiresAt, BUSINESS_SESSION_MS)
+        !validExpiry(now, expiresAt, BUSINESS_SESSION_MS) ||
+        (identity !== undefined && !identity)
       )
         return false;
-      const id = randomUUID();
-      await collection.insertOne(
-        {
-          _id: id,
-          ...scope,
-          operatorId,
-          messageKey: createHash("sha256").update(`signup:${id}`).digest("hex"),
-          // Minuto negativo: nunca choca con la reserva por minuto de «Entrar».
-          minute: -Math.floor(now.getTime() / 60_000),
-          status: "active",
-          createdAt: now,
-          updatedAt: now,
-          authenticatedAt: now,
-          grantId: randomUUID(),
-          sessionHash,
-          sessionExpiresAt: expiresAt,
-          purgeAt: new Date(expiresAt.getTime() + RETENTION_MS),
-        },
-        writeOptions,
-      );
-      return true;
+      // Cada sesión abierta sin solicitud (Google, «Entrar», alta) lleva un
+      // `minute` negativo y aleatorio: el índice único por minuto solo frena
+      // las solicitudes de enlace, nunca dos sesiones de la misma operadora.
+      for (let attempt = 0; ; attempt++) {
+        const id = randomUUID();
+        try {
+          await collection.insertOne(
+            {
+              _id: id,
+              ...scope,
+              operatorId,
+              messageKey: createHash("sha256")
+                .update(`signup:${id}`)
+                .digest("hex"),
+              minute: -randomInt(1, 2 ** 47),
+              status: "active",
+              createdAt: now,
+              updatedAt: now,
+              authenticatedAt: now,
+              grantId: randomUUID(),
+              sessionHash,
+              sessionExpiresAt: expiresAt,
+              ...(identity ? { webIdentity: identity } : {}),
+              purgeAt: new Date(expiresAt.getTime() + RETENTION_MS),
+            },
+            writeOptions,
+          );
+          return true;
+        } catch (error) {
+          // Solo un choque (improbable) del minuto aleatorio se reintenta.
+          if (
+            attempt < 2 &&
+            error instanceof MongoServerError &&
+            error.code === 11000 &&
+            error.keyPattern?.minute === 1
+          )
+            continue;
+          throw error;
+        }
+      }
     },
     async exchangeLink(linkHash, sessionHash, now, expiresAt) {
       if (
@@ -97,9 +117,14 @@ export function sessionOperations(
           sessionExpiresAt: { $gt: now },
           purgeAt: { $gt: now },
         },
-        { projection: { _id: 0, operatorId: 1 }, timeoutMS },
+        { projection: { _id: 0, operatorId: 1, webIdentity: 1 }, timeoutMS },
       );
-      return request === null ? null : { operatorId: request.operatorId };
+      return request === null
+        ? null
+        : {
+            operatorId: request.operatorId,
+            ...(request.webIdentity ? { identity: request.webIdentity } : {}),
+          };
     },
     async revoke(sessionHash) {
       const session = await collection.findOne(

@@ -1,7 +1,7 @@
 import { brandMark, portalBase, portalHead } from "./portal-theme.js";
 
-// Panel web de la operadora detrás del enlace de acceso: pacientes, agenda,
-// conexiones (MCP) y memoria del negocio.
+// Panel web de la operadora: se entra con Google (ADR 0020) y muestra
+// pacientes, agenda, conexiones (MCP) y memoria de SU consultorio.
 // Sin dependencias ni HTML dinámico: todo el texto entra con textContent.
 
 export const panelPage = () => `<!doctype html>
@@ -13,6 +13,13 @@ export const panelPage = () => `<!doctype html>
 <button id="logout" class="ghost" hidden>Salir</button></div></header>
 <main>
 <p id="status" role="status" aria-live="polite">Cargando…</p>
+
+<section id="login" class="card login" hidden>
+  <h1>Entra a tu panel</h1>
+  <p class="lede">Con la cuenta de Google que vinculaste desde WhatsApp. Sin enlaces de un uso.</p>
+  <button id="google" class="primary" type="button">Entrar con Google</button>
+  <p class="hint">¿Primera vez? Escribe <strong>Vincular Google</strong> en el chat de WhatsApp de En Corto, abre el enlace que te llega y confirma con <strong>Sí vincular</strong>.</p>
+</section>
 
 <section id="pacientes" hidden>
   <div class="head"><h1>Pacientes</h1>
@@ -85,7 +92,31 @@ let patients = [];
 let editing = null;
 
 function status(text) { $("status").textContent = text; $("status").hidden = !text; }
-function expired() { stopPolling(); for (const id of ["pacientes","agenda","conexiones","tabs","logout"]) $(id).hidden = true; status("Tu sesión terminó. Escribe Entrar en WhatsApp para recibir un enlace nuevo."); }
+// Lo que el servidor manda al volver de Google (#login=…); nunca un secreto.
+const OUTCOMES = {
+  "revisa-whatsapp": "Te escribimos por WhatsApp. Responde Sí vincular y después entra aquí con Google.",
+  "sin-vincular": "Esa cuenta de Google no está vinculada. Primero escribe Vincular Google en WhatsApp.",
+  "ya-vinculada": "Esa cuenta de Google ya está vinculada a otra operadora. Usa otra cuenta.",
+  "sin-verificar": "Tu correo de Google no está verificado. Verifícalo en Google o usa otra cuenta.",
+  "vencido": "El intento venció o volvió en otro navegador. Vuelve a intentarlo.",
+  "error": "Google no completó el inicio de sesión. Vuelve a intentarlo.",
+  "limite": "Demasiados intentos. Espera un minuto y vuelve a intentarlo.",
+};
+function expired(message) { stopPolling(); for (const id of ["pacientes","agenda","conexiones","tabs","logout"]) $(id).hidden = true; $("login").hidden = false; status(message || "Tu sesión terminó. Entra de nuevo con Google."); }
+async function google() {
+  $("google").disabled = true;
+  try {
+    const r = await post("/login/start", {});
+    if (r.status === 429) { const s = Number(r.headers.get("retry-after")); status("Demasiados intentos. Espera " + (Number.isSafeInteger(s) && s > 0 ? s + " segundos" : "un minuto") + " y vuelve a intentarlo."); return; }
+    if (r.status === 404) { status("Entrar con Google no está activado en este consultorio."); return; }
+    if (!r.ok) throw new Error();
+    const {url} = await r.json();
+    if (typeof url !== "string" || !url.startsWith("https://accounts.google.com/")) throw new Error();
+    status("Te llevamos a Google…");
+    location.assign(url);
+  } catch { status("No pudimos conectar con Google. Vuelve a intentarlo."); }
+  finally { $("google").disabled = false; }
+}
 async function guard(response) { if (response.status === 401) { expired(); throw new Error("401"); } return response; }
 
 const TABS = ["pacientes","agenda","conexiones"];
@@ -197,16 +228,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("day").addEventListener("change", () => loadAgenda().catch(() => {}));
   $("logout").addEventListener("click", async () => {
     await post("/auth/logout", {}).catch(() => {});
-    expired();
-    status("Sesión cerrada. Escribe Entrar en WhatsApp cuando quieras volver.");
+    expired("Sesión cerrada. Entra con Google cuando quieras volver.");
   });
+  $("google").addEventListener("click", () => google().catch(() => {}));
+  const outcome = /^#login=([a-z-]+)(?:&codigo=(\\d{4}))?$/.exec(location.hash);
+  // Código de la vinculación pendiente: la confirmación de WhatsApp debe traer el mismo.
+  const code = outcome && outcome[1] === "revisa-whatsapp" && outcome[2] ? outcome[2] : "";
+  const message = (key) => code ? "Te escribimos por WhatsApp. Responde Sí vincular solo si el código del mensaje es " + code + "; después entra aquí con Google." : OUTCOMES[key];
+  const tab = location.hash === "#conexiones" ? "conexiones" : "pacientes";
+  history.replaceState(null, "", location.pathname);
   try {
     const me = await api("/auth/me");
-    if (!me.ok) { expired(); return; }
-    status("");
+    if (!me.ok) { expired(outcome && Object.hasOwn(OUTCOMES, outcome[1]) ? message(outcome[1]) : "Entra con la cuenta de Google que vinculaste."); return; }
+    status(code ? message("revisa-whatsapp") : "");
+    $("login").hidden = true;
     $("tabs").hidden = false; $("logout").hidden = false;
-    show(location.hash === "#conexiones" ? "conexiones" : "pacientes");
-    history.replaceState(null, "", location.pathname);
+    show(tab);
     await loadPatients();
   } catch (e) { if (String(e && e.message) !== "401") status("No pudimos conectar. Recarga la página."); }
 });
@@ -364,5 +401,8 @@ td small{display:block}
 button.danger{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:0 1.25rem;border:0;border-radius:var(--pill);background:var(--no);color:var(--accent-ink);font:600 .9375rem/1 var(--text)}
 button.primary.small{min-height:2.25rem;padding:0 .875rem;font-size:.875rem}
 button.danger-ghost{border-color:var(--no);color:var(--no)}
+.login{max-width:30rem;margin:2rem auto}
+.login h1{margin-bottom:.5rem}
+.login #google{width:100%;margin:.5rem 0 1rem}
 #status{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--accent);color:var(--ink);border-radius:.75rem;padding:.75rem 1rem;font-weight:500;margin:0 0 1rem}
 @media (max-width:560px){.bar .brand{font-size:0;gap:0}.item{flex-wrap:wrap}.item .badge{order:3}nav button{padding:0 .75rem}}`;

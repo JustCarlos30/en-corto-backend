@@ -13,6 +13,8 @@ import { readApiConfig } from "@yacayo/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
 import { createApi } from "./index.js";
+import { createPanelTenants } from "./panel-tenants.js";
+import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
 async function main() {
   const cfg = readApiConfig(process.env);
@@ -118,7 +120,6 @@ async function main() {
               businessId: business.businessId,
               origin: business.origin,
               hasOperator: (id: string) => registry?.has(id) ?? false,
-              hasWebOperator: (id: string) => operators.has(id),
               decodeOperator: createOperatorDecoder({
                 ...business,
                 open: business.signup,
@@ -171,18 +172,71 @@ async function main() {
               console.error("Business memory unavailable; panel memory off");
               return undefined;
             });
+            const panelConnections =
+              connectionsConfig && requests
+                ? createPanelConnections(
+                    connectionsConfig,
+                    requests,
+                    business.origin,
+                  )
+                : undefined;
+            // Entrar con Google (ADR 0020): mismo cliente OAuth que Calendar.
+            // Sin permisos en Atlas para sus colecciones, Entrar con Google
+            // queda apagado; el resto de la API sigue arriba.
+            const webLoginStore = connectionsConfig
+              ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
+              : undefined;
+            const webLogin =
+              connectionsConfig &&
+              webLoginStore &&
+              createApiWebLogin(
+                connectionsConfig,
+                webLoginStore,
+                business.origin,
+                (id) => registry?.has(id) ?? false,
+              );
             return {
               panel,
               ...(memory ? { memory } : {}),
-              ...(connectionsConfig && requests
-                ? {
-                    panelConnections: createPanelConnections(
-                      connectionsConfig,
-                      requests,
-                      business.origin,
-                    ),
-                  }
-                : {}),
+              ...(panelConnections ? { panelConnections } : {}),
+              ...(webLogin ? { webLogin } : {}),
+              // Cada cuenta propia ve solo su consultorio (ADR 0020).
+              panelTenant: createPanelTenants({
+                platform: {
+                  store: panel,
+                  ...(memory ? { memory } : {}),
+                  ...(panelConnections
+                    ? { connections: panelConnections }
+                    : {}),
+                },
+                platformBusinessId: business.businessId,
+                has: (id) => registry?.has(id) ?? false,
+                businessOf: (id) => registry?.get(id)?.businessId,
+                open: async (owner) => {
+                  const stores = mongo.forBusiness(owner);
+                  const [store, own, ownMemory] = await Promise.all([
+                    stores.openPaymentStore(),
+                    connectionsConfig && requests
+                      ? stores.openConnectionStore()
+                      : undefined,
+                    stores.openBusinessMemory().catch(() => undefined),
+                  ]);
+                  return {
+                    store,
+                    ...(ownMemory ? { memory: ownMemory } : {}),
+                    ...(connectionsConfig && requests && own
+                      ? {
+                          connections: createPanelConnections(
+                            connectionsConfig,
+                            own,
+                            business.origin,
+                            requests,
+                          ),
+                        }
+                      : {}),
+                  };
+                },
+              }),
             };
           })()
         : {}),

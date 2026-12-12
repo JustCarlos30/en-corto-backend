@@ -1,34 +1,33 @@
 import { KAPSO_API } from "./http.js";
 
-// Mensajes de texto libres al operador (enlaces de acceso y avisos).
-
-export async function sendKapsoLoginLink(
-  apiKey: string,
-  phoneNumberId: string,
-  phone: string,
-  url: string,
-): Promise<void> {
-  try {
-    await sendKapsoText(
-      apiKey,
-      phoneNumberId,
-      phone,
-      `Tu panel de pacientes y agenda (enlace de un solo uso): ${url}`,
-    );
-  } catch {
-    throw new Error("Business login delivery failed");
-  }
-}
+// Mensajes de texto libres al operador (respuestas, planes y avisos).
 
 /** IDs fijos de los botones del plan; el decodificador solo acepta estos. */
 export const PLAN_BUTTONS = { plan_si: "Sí", plan_no: "No" } as const;
 
-/** Mensaje con botones Sí/No (WhatsApp: cuerpo de hasta 1024 caracteres). */
-export async function sendKapsoPlan(
+/**
+ * Botones de la confirmación de «Vincular Google» (ADR 0020). Equivalen a
+ * escribir «Sí vincular» o «No vincular»; nunca a un «Sí» del plan.
+ */
+export const GOOGLE_BUTTONS = {
+  google_si: "Sí vincular",
+  google_no: "No vincular",
+} as const;
+
+/**
+ * Botón atado a una confirmación concreta: `google_si:<id>` / `google_no:<id>`.
+ * Tocar el botón de una confirmación ya reemplazada no activa la nueva.
+ */
+export const GOOGLE_PROMPT_BUTTON =
+  /^google_(si|no):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/** Mensaje con dos botones (WhatsApp: cuerpo de hasta 1024 caracteres). */
+async function sendKapsoButtons(
   apiKey: string,
   phoneNumberId: string,
   phone: string,
   text: string,
+  buttons: readonly { id: string; title: string }[],
 ): Promise<void> {
   if (text.length > 1024)
     return sendKapsoText(apiKey, phoneNumberId, phone, text);
@@ -38,14 +37,44 @@ export async function sendKapsoPlan(
       type: "button",
       body: { text },
       action: {
-        buttons: [
-          { type: "reply", reply: { id: "plan_si", title: "Sí, hazlo" } },
-          { type: "reply", reply: { id: "plan_no", title: "No" } },
-        ],
+        buttons: buttons.map((reply) => ({ type: "reply", reply })),
       },
     },
   });
 }
+
+/** Plan del asistente con botones Sí/No. */
+export const sendKapsoPlan = (
+  apiKey: string,
+  phoneNumberId: string,
+  phone: string,
+  text: string,
+) =>
+  sendKapsoButtons(apiKey, phoneNumberId, phone, text, [
+    { id: "plan_si", title: "Sí, hazlo" },
+    { id: "plan_no", title: "No" },
+  ]);
+
+/**
+ * Confirmación de «Vincular Google» con botones Sí vincular / No. Con
+ * `promptId`, los botones llevan el id de esta confirmación.
+ */
+export const sendKapsoGoogleLink = (
+  apiKey: string,
+  phoneNumberId: string,
+  phone: string,
+  text: string,
+  promptId?: string,
+) => {
+  const suffix =
+    promptId && GOOGLE_PROMPT_BUTTON.test(`google_si:${promptId}`)
+      ? `:${promptId}`
+      : "";
+  return sendKapsoButtons(apiKey, phoneNumberId, phone, text, [
+    { id: `google_si${suffix}`, title: "Sí, vincular" },
+    { id: `google_no${suffix}`, title: "No" },
+  ]);
+};
 
 /** Marca el mensaje como leído y muestra «escribiendo…» (hasta 25 s o la respuesta). */
 export async function sendKapsoTyping(

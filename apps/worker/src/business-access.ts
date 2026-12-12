@@ -1,20 +1,20 @@
-import { createHash, randomBytes } from "node:crypto";
 import {
   operatorDirectory,
-  sendKapsoLoginLink,
+  sendKapsoGoogleLink,
   sendKapsoPlan,
   sendKapsoText,
 } from "@yacayo/adapter-kapso";
 import {
-  type BusinessAuthStore,
-  LOGIN_LINK_MS,
+  GOOGLE_LINK_ANSWER,
   TYPE_ANSWER,
+  type WebLoginStore,
+  isGoogleLinkPrompt,
   isPlanPrompt,
 } from "@yacayo/application";
 import { writePreview } from "./preview-outbox.js";
 
-const processingStores = new WeakSet<BusinessAuthStore>();
-const processingOperators = new Set<string>();
+// Respuestas del bot a la operadora. Ya no hay enlace web de un uso: la web
+// se abre con Google (ADR 0020).
 
 export function createOperatorReply(options: {
   businessId: string;
@@ -48,6 +48,16 @@ export function createOperatorReply(options: {
           "reply",
           JSON.stringify({ id: commandId, text }),
         );
+      } else if (isGoogleLinkPrompt(text)) {
+        // Confirmación de «Vincular Google»: botones Sí vincular / No atados
+        // a esta confirmación (su id viaja en el commandId «google-<id>»).
+        await sendKapsoGoogleLink(
+          apiKey ?? "",
+          phoneNumberId,
+          phone,
+          text.replace(GOOGLE_LINK_ANSWER, ""),
+          /^google-(.+)$/.exec(commandId)?.[1],
+        ).catch(() => sendKapsoText(apiKey ?? "", phoneNumberId, phone, text));
       } else if (isPlanPrompt(text)) {
         // Botones Sí/No; si WhatsApp los rechaza, el mismo texto sin botones.
         const withButtons = text.replace(TYPE_ANSWER, "");
@@ -66,65 +76,19 @@ export function createOperatorReply(options: {
   };
 }
 
-export async function processNextBusinessLogin(
-  store: BusinessAuthStore,
-  options: {
-    businessId: string;
-    phoneNumberId: string;
-    phones: readonly string[];
-    origin: string;
-    mode: "preview" | "live";
-    apiKey?: string;
-  },
-): Promise<boolean> {
-  if (processingStores.has(store)) return false;
-  processingStores.add(store);
-  let lockedOperator: string | undefined;
+/**
+ * Abre el almacén de Entrar con Google sin detener el worker: si faltan
+ * permisos en Atlas (createIndex Unauthorized), «Vincular Google» contesta que
+ * no está activado y los cobros y el chat siguen.
+ */
+export async function openOptionalWebLogin(
+  open: () => Promise<WebLoginStore>,
+  log: (message: string) => void = console.error,
+): Promise<WebLoginStore | undefined> {
   try {
-    const { businessId, phoneNumberId, origin, mode, apiKey } = options;
-    const directory = operatorDirectory(
-      businessId,
-      phoneNumberId,
-      options.phones,
-    );
-    const parsedOrigin = new URL(origin);
-    if (
-      parsedOrigin.origin !== origin ||
-      !["https:", "http:"].includes(parsedOrigin.protocol) ||
-      (mode !== "preview" && mode !== "live") ||
-      (mode === "live" && !apiKey?.trim())
-    ) {
-      throw new Error();
-    }
-    const request = await store.claimLogin(new Date());
-    if (!request) return false;
-    const phone = directory.get(request.operatorId);
-    // Revoked identities and overlapping requests are consumed without delivery.
-    if (!phone || processingOperators.has(request.operatorId)) return true;
-    lockedOperator = request.operatorId;
-    processingOperators.add(lockedOperator);
-    const token = randomBytes(32).toString("base64url");
-    const linkHash = createHash("sha256").update(token).digest("hex");
-    const now = new Date();
-    if (
-      !(await store.issueLink(
-        request.requestId,
-        linkHash,
-        now,
-        new Date(now.getTime() + LOGIN_LINK_MS),
-      ))
-    ) {
-      return true;
-    }
-    // Persist the one-shot issuance before attempting delivery. Never retry an uncertain send.
-    const url = `${origin}/acceso#${token}`;
-    if (mode === "preview") await writePreview(request.operatorId, "link", url);
-    else await sendKapsoLoginLink(apiKey ?? "", phoneNumberId, phone, url);
-    return true;
+    return await open();
   } catch {
-    throw new Error("Business login processing failed");
-  } finally {
-    if (lockedOperator) processingOperators.delete(lockedOperator);
-    processingStores.delete(store);
+    log("Web login unavailable; Google login off");
+    return undefined;
   }
 }

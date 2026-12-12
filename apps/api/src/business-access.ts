@@ -13,14 +13,16 @@ export interface BusinessApiAccess {
   businessId: string;
   origin: string;
   store: BusinessAuthStore;
-  reserveExchange: (peer: string | undefined, now: Date) => Promise<number>;
-  /** Chat: operadoras fijas y cuentas activas. */
-  hasOperator: (operatorId: string) => boolean;
   /**
-   * Web (panel y acceso): solo quien opera el consultorio de la plataforma. Las
-   * cuentas nuevas tienen su propio consultorio y no deben ver este (ADR 0017).
+   * Tope por minuto (por cliente y por negocio) de los intentos de entrar a la
+   * web: /login/start y /login/callback. 0 = permitido; si no, segundos.
    */
-  hasWebOperator?: (operatorId: string) => boolean;
+  reserveExchange: (peer: string | undefined, now: Date) => Promise<number>;
+  /**
+   * Operadoras fijas y cuentas activas (ADR 0017). Vale para el chat y para la
+   * web: cada cuenta ve solo su consultorio (ADR 0020).
+   */
+  hasOperator: (operatorId: string) => boolean;
   chat: OperatorChatStore;
   chatPhone?: string;
   decodeOperator: (
@@ -68,7 +70,17 @@ export function createExchangeGate(
   };
 }
 
-export function businessSessions(business: BusinessApiAccess, mode: string) {
+/**
+ * `identityOwner` (ADR 0020): operadora que hoy tiene vinculada esa identidad
+ * de Google, o null. Una sesión abierta con Google solo vale mientras su
+ * identidad siga vinculada a la misma operadora: «Desvincular Google» o una
+ * vinculación nueva la cierran en el siguiente uso.
+ */
+export function businessSessions(
+  business: BusinessApiAccess,
+  mode: string,
+  identityOwner?: (sub: string) => Promise<string | null>,
+) {
   if (typeof business.reserveExchange !== "function") {
     throw new Error("Business exchange gate required");
   }
@@ -99,33 +111,41 @@ export function businessSessions(business: BusinessApiAccess, mode: string) {
     const token = matches[0]?.slice(name.length + 1) ?? "";
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
   };
-  const webOperator = business.hasWebOperator ?? business.hasOperator;
   return {
     sameOrigin: (req: IncomingMessage) =>
       req.headers.origin === business.origin,
+    /** Operadora de la sesión web; se revalida contra el registro en cada uso. */
     async operator(req: IncomingMessage, now: Date) {
       const token = tokenFrom(req);
       if (!token) return null;
       const session = await business.store.session(hashToken(token), now);
-      return session && webOperator(session.operatorId)
-        ? session.operatorId
-        : null;
+      if (!session || !business.hasOperator(session.operatorId)) return null;
+      if (
+        session.identity !== undefined &&
+        (!identityOwner ||
+          (await identityOwner(session.identity)) !== session.operatorId)
+      )
+        return null;
+      return session.operatorId;
     },
-    async exchange(token: string, now: Date) {
+    /**
+     * Abre la sesión web de una operadora que ya probó quién es (Entrar con
+     * Google, ADR 0020). Misma cookie y misma revocación que el resto; queda
+     * atada a la identidad (`sub`) con la que entró.
+     */
+    async open(operatorId: string, now: Date, identity: string) {
+      if (!business.hasOperator(operatorId) || !identity) return null;
       const raw = randomBytes(32).toString("base64url");
-      const hash = hashToken(raw);
-      const session = await business.store.exchangeLink(
-        hashToken(token),
-        hash,
+      const opened = await business.store.openSignupSession(
+        operatorId,
+        hashToken(raw),
         now,
         new Date(now.getTime() + BUSINESS_SESSION_MS),
+        identity,
       );
-      if (!session) return null;
-      if (!webOperator(session.operatorId)) {
-        await business.store.revoke(hash);
-        return null;
-      }
-      return cookie(raw, Math.floor(BUSINESS_SESSION_MS / 1000));
+      return opened
+        ? cookie(raw, Math.floor(BUSINESS_SESSION_MS / 1000))
+        : null;
     },
     async logout(req: IncomingMessage) {
       const token = tokenFrom(req);

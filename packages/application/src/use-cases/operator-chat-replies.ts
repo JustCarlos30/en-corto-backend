@@ -16,6 +16,10 @@ export const help = [
   "_Otros: Uso · Salir_",
 ].join("\n");
 
+/** La web ya no usa enlaces mágicos: se entra con Google (ADR 0020). */
+export const webHelp = (panel: string) =>
+  `\n\nPara la web: *Entrar con Google* en ${panel}. La primera vez escribe *Vincular Google*.`;
+
 export function describeTemplate(
   result: ChatTemplateResult,
   template: TemplateName,

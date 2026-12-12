@@ -43,16 +43,21 @@ export interface BusinessAuthStore {
   /**
    * Alta completada con el enlace de un solo uso que llegó a su WhatsApp: prueba
    * lo mismo que canjear el enlace de «Entrar», así que abre la sesión (ADR 0017).
+   * También la abren «Entrar» y Entrar con Google (ADR 0020); varias sesiones
+   * de la misma operadora pueden abrirse en el mismo minuto.
+   * `identity` es el `sub` de Google que abrió la sesión web: la sesión solo
+   * vale mientras esa identidad siga vinculada a la operadora.
    */
   openSignupSession(
     operatorId: string,
     sessionHash: string,
     now: Date,
     expiresAt: Date,
+    identity?: string,
   ): Promise<boolean>;
   session(
     sessionHash: string,
     now: Date,
-  ): Promise<{ operatorId: string } | null>;
+  ): Promise<{ operatorId: string; identity?: string } | null>;
   revoke(sessionHash: string): Promise<void>;
 }

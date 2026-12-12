@@ -86,10 +86,14 @@ export async function planFromMessage(
   // Conectar solo manda a la operadora su propio enlace de un uso; la
   // autorización real la da ella en el proveedor, así que no pasa por el plan.
   let link = "";
+  let google = "";
   for (const raw of result.steps.slice(0, MAX_PLAN_STEPS)) {
     const op = parseOperation(raw);
     if (op?.kind === "connect" && d.connect) {
       if (!link) link = await d.connect(op.provider);
+    } else if (op?.kind === "googleLink" && d.linkGoogle) {
+      // Igual que Conectar: el enlace es suyo y la vinculación espera su Sí.
+      if (!google) google = await d.linkGoogle();
     } else if (op?.kind === "drafts") entries.push(...op.entries);
     else if (op?.kind === "remind" && Date.parse(op.at) > d.now().getTime())
       others.push({
@@ -213,6 +217,8 @@ export async function planFromMessage(
       ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
       : ""
   }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
+  // Enlaces que el sistema manda a la propia operadora (no entran al plan).
+  if (google) link = link ? `${link}\n\n${google}` : google;
   const linkText = link ? `\n\n${link}` : "";
   if (steps.length === 0)
     return link

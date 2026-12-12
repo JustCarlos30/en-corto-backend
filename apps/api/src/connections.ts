@@ -63,20 +63,29 @@ export function createApiConnections(
 }
 
 /**
- * Pestaña Conexiones del panel. El panel solo lo abre quien opera el
- * consultorio de la plataforma (hasWebOperator), así que `store` es el de la
- * plataforma: ahí quedan su solicitud y su conexión.
+ * Pestaña Conexiones del panel. `store` es el consultorio de la sesión: el de
+ * la plataforma para las operadoras fijas y el suyo para cada cuenta propia
+ * (ADR 0020). Las solicitudes de un uso van a `requests` (plataforma), que es
+ * donde las completa /oauth/callback; la conexión queda en su consultorio.
  */
 export function createPanelConnections(
   config: Config,
   store: ConnectionStore & ConnectionCloseQueue,
   origin: string,
+  requests: ConnectionStore = store,
 ): NonNullable<ApiDependencies["panelConnections"]> {
   const providers = oauthProviders(config, origin);
   return {
     list: async () => panelConnections(await store.list()),
     connect: (provider, operatorId, now) =>
-      connectFromSession({ store, providers, provider, operatorId, now }),
+      connectFromSession({
+        store,
+        requests,
+        providers,
+        provider,
+        operatorId,
+        now,
+      }),
     disconnect: (provider, operatorId, now) =>
       requestPanelDisconnect({ queue: store, provider, operatorId, now }),
   };

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   ConnectionProvider,
+  GoogleLoginResult,
   IncomingTestReply,
   PanelConnection,
   PanelMemoryStore,
@@ -71,6 +72,28 @@ export interface ApiDependencies {
   };
   /** Memoria del negocio en el panel: ver y olvidar. Requiere panel. */
   memory?: PanelMemoryStore;
+  /**
+   * Stores del panel según quién tiene la sesión (ADR 0020): una cuenta
+   * propia usa los de su consultorio; una operadora fija, los de la
+   * plataforma (`panel`, `panelConnections`, `memory`). null = sin acceso.
+   * Sin esto, todas las sesiones usan los de la plataforma.
+   */
+  panelTenant?: (operatorId: string) => Promise<PanelTenant | null>;
+  /** Entrar con Google (ADR 0020). Requiere panel. */
+  webLogin?: {
+    start(
+      token: string | undefined,
+      now: Date,
+    ): Promise<{ url: string; binding: string } | null>;
+    complete(
+      state: string,
+      binding: string,
+      code: string,
+      now: Date,
+    ): Promise<GoogleLoginResult>;
+    /** Operadora que hoy tiene vinculada esa identidad de Google, o null. */
+    owner(sub: string): Promise<string | null>;
+  };
   payments?: {
     receive(
       raw: Buffer,
@@ -101,6 +124,13 @@ export interface ApiDependencies {
     ): Promise<"queued" | "duplicate">;
   };
 }
+
+/** Lo que ve en el panel una operadora: solo los datos de su consultorio. */
+export type PanelTenant = {
+  store: PanelStore;
+  connections?: NonNullable<ApiDependencies["panelConnections"]>;
+  memory?: PanelMemoryStore;
+};
 
 // Reloj compartido por las rutas: ISO tal cual lo inyecta la composición.
 export interface Clock {

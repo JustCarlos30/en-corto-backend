@@ -20,19 +20,22 @@ export function createOperatorChatTask(deps: {
   reply: CommandDeps["reply"];
   typing?: CommandDeps["typing"];
   prospect?: CommandDeps["prospect"];
+  webLogin?: CommandDeps["webLogin"];
   // Última respuesta del paciente de prueba, si hay destinatario configurado.
   patientReplies?: {
     store: TestReplyStore;
     scope: Parameters<TestReplyStore["latest"]>[0];
   };
 }): () => Promise<boolean> {
-  const { patientReplies, operation, typing, prospect, ...rest } = deps;
+  const { patientReplies, operation, typing, prospect, webLogin, ...rest } =
+    deps;
   return () =>
     processNextOperatorCommand({
       ...rest,
       ...(operation ? { operation } : {}),
       ...(typing ? { typing } : {}),
       ...(prospect ? { prospect } : {}),
+      ...(webLogin ? { webLogin } : {}),
       hasPatient: deps.mode === "preview" || Boolean(deps.sender),
       latestReply: () =>
         patientReplies
