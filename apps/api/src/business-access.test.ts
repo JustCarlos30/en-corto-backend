@@ -567,6 +567,22 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.auth.exchangeLink).not.toHaveBeenCalled();
   });
 
+  it("the /alta page is gone: signup only happens in the chat (ADR 0017)", async () => {
+    // Aun con cuentas activadas, el portal no expone ninguna entrada de alta.
+    const { business } = await fixture();
+    const api = await fixture({
+      business: {
+        ...business,
+        accounts: {} as NonNullable<BusinessApiAccess["accounts"]>,
+      },
+    });
+    for (const path of ["/alta", "/alta.js", "/alta.css"])
+      expect((await api.request(path)).status).toBe(404);
+    expect((await api.post("/alta/cuenta", { token: linkToken })).status).toBe(
+      404,
+    );
+  });
+
   it("serves /vincular privately; the script erases the fragment before anything else", async () => {
     const api = await fixture();
     const page = await api.request("/vincular");
