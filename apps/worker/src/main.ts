@@ -275,8 +275,9 @@ async function main() {
               accounts,
               assistant: platformAssistant,
               ...(prospectPlanner ? { planner: prospectPlanner } : {}),
-              origin: business.origin,
               now: new Date(),
+              // Activa al instante en este proceso, sin esperar al refresco.
+              onActivated: (account) => registry?.add(account),
             })
         : undefined;
     const patientScope =

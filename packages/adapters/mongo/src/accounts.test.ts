@@ -43,39 +43,17 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
     expect((await accounts.get("p1"))?.status).toBe("prospecto");
   });
 
-  it("el alta es de un solo uso, vence y separa modos", async () => {
+  it("el borrador se activa una sola vez, separa modos y se borra", async () => {
     const accounts = await openAccountStore(db, "live");
     const preview = await openAccountStore(db, "preview");
     await accounts.touch("p2", "5215522223333", now);
-    await accounts.startSignup(
-      "p2",
-      "h".repeat(64),
-      new Date(now.getTime() + 60_000),
-    );
+    await accounts.saveDraft("p2", profile);
+    expect((await accounts.get("p2"))?.draft).toEqual(profile);
     expect(
-      await preview.completeSignup(
-        "h".repeat(64),
-        profile,
-        "c00000000000000000001",
-        now,
-      ),
-    ).toBe("expired");
-    const later = new Date(now.getTime() + 120_000);
-    expect(
-      await accounts.completeSignup(
-        "h".repeat(64),
-        profile,
-        "c00000000000000000001",
-        later,
-      ),
-    ).toBe("expired");
-    await accounts.startSignup(
-      "p2",
-      "k".repeat(64),
-      new Date(now.getTime() + 60_000),
-    );
+      await preview.completeSignup("p2", profile, "c00000000000000000001", now),
+    ).toBeNull();
     const done = await accounts.completeSignup(
-      "k".repeat(64),
+      "p2",
       profile,
       "c00000000000000000002",
       now,
@@ -87,14 +65,15 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
       channel: "en-corto",
       bank: { status: "por-registrar" },
     });
+    expect(done && "draft" in done).toBe(false);
     expect(
       await accounts.completeSignup(
-        "k".repeat(64),
+        "p2",
         profile,
         "c00000000000000000003",
         now,
       ),
-    ).toBe("expired");
+    ).toBeNull();
     expect((await accounts.active()).map((a) => a.operatorId)).toContain("p2");
     expect((await accounts.pendingBanks()).map((a) => a.operatorId)).toContain(
       "p2",

@@ -1,12 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
-import {
-  type Account,
-  type AccountProfile,
-  type AccountStore,
-  SIGNUP_LINK_MS,
+import { randomBytes } from "node:crypto";
+import type {
+  Account,
+  AccountProfile,
+  AccountStore,
 } from "../ports/account-store.js";
 
-// Alta de cuentas (ADR 0017): una sola validación para el portal y el chat.
+// Alta de cuentas por chat (ADR 0017): el agente arma el borrador y la persona confirma.
 
 /** CLABE de 18 dígitos con dígito verificador (pesos 3, 7, 1). */
 export function validClabe(clabe: string): boolean {
@@ -71,47 +70,30 @@ export function parseSignup(
   };
 }
 
-export const hashSignupToken = (token: string) =>
-  createHash("sha256").update(`encorto.signup.v1:${token}`).digest("hex");
-
-/** Token del enlace (43 caracteres base64url); solo se guarda su hash. */
-export async function createSignupLink(
-  accounts: AccountStore,
-  operatorId: string,
-  origin: string,
-  now: Date,
-): Promise<string> {
-  const token = randomBytes(32).toString("base64url");
-  await accounts.startSignup(
-    operatorId,
-    hashSignupToken(token),
-    new Date(now.getTime() + SIGNUP_LINK_MS),
-  );
-  return `${origin}/alta#t=${token}`;
-}
-
 export const newBusinessId = () => `c${randomBytes(10).toString("hex")}`;
 
 /**
- * Alta desde el portal (token) o desde el chat (operatorId ya autenticado por la
- * firma de Kapso). Devuelve la cuenta, el error para la usuaria o "expired".
+ * Activa la cuenta con el borrador que la persona confirmó con «Sí» por chat
+ * (el `operatorId` ya viene autenticado por la firma de Kapso). null si no hay
+ * borrador o ya no es prospecto.
  */
-export async function completeSignup(
+export async function confirmSignup(
   accounts: AccountStore,
-  via: { token: string } | { operatorId: string },
-  input: Record<string, unknown>,
+  operatorId: string,
   now: Date,
-): Promise<Account | "expired" | { error: string }> {
-  if ("token" in via && !/^[A-Za-z0-9_-]{43}$/.test(via.token))
-    return "expired";
-  const profile = parseSignup(input);
-  if (typeof profile === "string") return { error: profile };
-  return accounts.completeSignup(
-    "token" in via
-      ? hashSignupToken(via.token)
-      : { operatorId: via.operatorId },
-    profile,
-    newBusinessId(),
-    now,
-  );
+): Promise<Account | null> {
+  const draft = (await accounts.get(operatorId))?.draft;
+  if (!draft || typeof parseSignup(toInput(draft)) === "string") return null;
+  return accounts.completeSignup(operatorId, draft, newBusinessId(), now);
 }
+
+/** Perfil → la forma de entrada de `parseSignup` (revalida antes de activar). */
+const toInput = (p: AccountProfile): Record<string, unknown> => ({
+  nombre: p.name,
+  consultorio: p.clinic,
+  especialidad: p.specialty,
+  precio: p.priceMinor / 100,
+  anticipo: p.depositMinor / 100,
+  clabe: p.clabe,
+  titular: p.holder,
+});

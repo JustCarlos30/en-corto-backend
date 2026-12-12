@@ -6,9 +6,9 @@ import {
   type ChatTask,
   type Planner,
   answerProspect,
-  completeSignup,
+  confirmSignup,
   createOperatorRegistry,
-  hashSignupToken,
+  isPlanPrompt,
   parseSignup,
   processNextOperatorCommand,
   validClabe,
@@ -32,8 +32,8 @@ function accountsDouble(over: Partial<AccountStore> = {}) {
     get: vi.fn(async () => null),
     active: vi.fn(async () => [] as Account[]),
     saveLead: vi.fn(async () => {}),
-    startSignup: vi.fn(async () => {}),
-    completeSignup: vi.fn(async () => "expired" as const),
+    saveDraft: vi.fn(async () => {}),
+    completeSignup: vi.fn(async () => null),
     setChannel: vi.fn(async () => {}),
     setBank: vi.fn(async () => {}),
     pendingBanks: vi.fn(async () => [] as Account[]),
@@ -79,17 +79,26 @@ describe("alta", () => {
     expect(parseSignup({ ...form, clabe: "123" })).toBe("Revisa tu CLABE.");
   });
 
-  it("solo consulta el store con un token bien formado y guarda su hash", async () => {
-    const accounts = accountsDouble();
-    expect(await completeSignup(accounts, { token: "corto" }, form, now)).toBe(
-      "expired",
-    );
-    expect(accounts.completeSignup).not.toHaveBeenCalled();
-    const token = "a".repeat(43);
-    await completeSignup(accounts, { token }, form, now);
-    const [via, , businessId] =
+  it("activa solo con un borrador válido y le da su propio consultorio", async () => {
+    const profile = parseSignup(form);
+    if (typeof profile === "string") throw new Error(profile);
+    const none = accountsDouble();
+    expect(await confirmSignup(none, "prospect-op", now)).toBeNull();
+    expect(none.completeSignup).not.toHaveBeenCalled();
+    const accounts = accountsDouble({
+      get: vi.fn(async () => ({
+        operatorId: "prospect-op",
+        phone: "5215500000000",
+        status: "prospecto" as const,
+        draft: profile,
+        createdAt: now.toISOString(),
+      })),
+    });
+    await confirmSignup(accounts, "prospect-op", now);
+    const [op, saved, businessId] =
       vi.mocked(accounts.completeSignup).mock.calls[0] ?? [];
-    expect(via).toBe(hashSignupToken(token));
+    expect(op).toBe("prospect-op");
+    expect(saved).toEqual(profile);
     expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
   });
 });
@@ -117,40 +126,91 @@ describe("registro de operadoras", () => {
 });
 
 describe("agente prospecto", () => {
-  it("crea el enlace con la herramienta y el sistema lo agrega, no el modelo", async () => {
+  it("valida en el servidor, guarda el borrador y el sistema agrega el resumen", async () => {
     const accounts = accountsDouble();
     const assistant = assistantDouble();
+    const seen: string[] = [];
     const planner: Planner = async (req) => {
-      await req.runSkill("crear_enlace_alta", {
-        nombre: "Ana",
-        consultorio: "Nutri Ana",
-      });
-      return { reply: "¡Listo, Ana! Tu enlace va abajo.", steps: [] };
+      seen.push(await req.runSkill("preparar_alta", { ...form, clabe: "123" }));
+      seen.push(
+        await req.runSkill("preparar_alta", { ...form, precio: "$650 MXN" }),
+      );
+      return { reply: "Revisa tus datos, Ana.", steps: [] };
     };
     const reply = await answerProspect({
-      task: proposal("Soy Ana de Nutri Ana"),
+      task: proposal("mi clabe es 0020 1007 7777 7777 71"),
       accounts,
       assistant,
       planner,
-      origin: "https://encorto.test",
       now,
     });
-    expect(reply).toMatch(/^¡Listo, Ana!/);
-    expect(reply).toMatch(/https:\/\/encorto\.test\/alta#t=[A-Za-z0-9_-]{43}$/);
-    expect(accounts.saveLead).toHaveBeenCalledWith("prospect-op", {
-      name: "Ana",
-      clinic: "Nutri Ana",
+    expect(seen[0]).toMatch(/Dato inválido: Revisa tu CLABE/);
+    expect(accounts.saveDraft).toHaveBeenCalledTimes(1);
+    expect(reply).toMatch(/^Revisa tus datos, Ana\./);
+    expect(reply).toContain("*Nutri Ana*");
+    expect(reply).toContain("Consulta *$650.00* · anticipo *$200.50*");
+    expect(reply).toContain("CLABE ··7771 (Ana López)");
+    expect(reply).not.toContain(CLABE);
+    expect(reply).toMatch(/Responde \*Sí\* o \*No\*$/);
+    expect(isPlanPrompt(reply)).toBe(true);
+  });
+
+  it("con Sí al resumen activa la cuenta; con No borra el borrador", async () => {
+    const profile = parseSignup(form);
+    if (typeof profile === "string") throw new Error(profile);
+    const prospect: Account = {
+      operatorId: "prospect-op",
+      phone: "5215500000000",
+      status: "prospecto",
+      draft: profile,
+      createdAt: now.toISOString(),
+    };
+    const activated: Account = {
+      ...prospect,
+      status: "activa",
+      businessId: "c0123456789abcdef0123",
+    };
+    const accounts = accountsDouble({
+      get: vi.fn(async () => prospect),
+      completeSignup: vi.fn(async () => activated),
     });
-    // El enlace es de un solo uso: no queda en la conversación guardada.
-    const saved = JSON.stringify(assistant.appendConversation.mock.calls);
-    expect(saved).not.toContain("/alta#t=");
+    const onActivated = vi.fn();
+    const yes: ChatTask = {
+      ...proposal(""),
+      operation: { kind: "approvePlan", items: "all", text: "Sí" },
+    };
+    const planner = vi.fn<Planner>();
+    expect(
+      await answerProspect({
+        task: yes,
+        accounts,
+        assistant: assistantDouble(),
+        planner,
+        now,
+        onActivated,
+      }),
+    ).toMatch(/cuenta ya está lista/);
+    expect(onActivated).toHaveBeenCalledWith(activated);
+    expect(planner).not.toHaveBeenCalled();
+    const no: ChatTask = {
+      ...proposal(""),
+      operation: { kind: "discardPlan", text: "No" },
+    };
+    expect(
+      await answerProspect({
+        task: no,
+        accounts,
+        assistant: assistantDouble(),
+        now,
+      }),
+    ).toMatch(/qué dato corrijo/);
+    expect(accounts.saveDraft).toHaveBeenCalledWith("prospect-op", null);
   });
 
   it("sin modelo o sin texto da la bienvenida; un medio pide texto", async () => {
     const base = {
       accounts: accountsDouble(),
       assistant: assistantDouble(),
-      origin: "https://encorto.test",
       now,
     };
     expect(await answerProspect({ ...base, task: proposal("hola") })).toMatch(

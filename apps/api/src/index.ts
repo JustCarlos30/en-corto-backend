@@ -13,8 +13,6 @@ import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
 import { panelRoute } from "./http/routes/panel.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
-import { signupPageRoute } from "./http/routes/signup-page.js";
-import { signupRoute } from "./http/routes/signup.js";
 import { type ApiDependencies, type Route, createClock } from "./http/types.js";
 
 export type { BusinessApiAccess } from "./business-access.js";
@@ -47,8 +45,6 @@ export function createApi(deps: ApiDependencies) {
       accessPageRoute(deps.business, Boolean(deps.panel)),
       authRoute(deps.business, sessions, clock),
     );
-    if (deps.business.accounts)
-      routes.push(signupPageRoute(), signupRoute(deps.business, clock));
     if (deps.panel)
       routes.push(
         panelRoute(deps.panel, sessions, clock, {
