@@ -8,6 +8,7 @@ import {
   type AccountStore,
   type IdentityDeps,
   type TestMode,
+  canonicalWhatsAppPhone,
   normalizePhone,
   validOtpSecret,
 } from "@encorto/application";
@@ -53,10 +54,12 @@ export function createOperatorResolver(
   business: V1AuthInput["business"],
   accounts?: AccountStore,
 ): V1Dependencies["operators"] {
+  // Mismo id canónico que la entrada de WhatsApp con API_V1=on.
   const fixed = operatorDirectory(
     business.businessId,
     business.phoneNumberId,
     business.phones,
+    { canonical: true },
   );
   return {
     async resolve(operatorId) {
@@ -74,21 +77,23 @@ export function createOperatorResolver(
 }
 
 /**
- * operatorIds posibles de un teléfono de 10 dígitos: WhatsApp de México llega
- * como `52…` o `521…`, y el id es el hash del número tal cual (ADR 0017).
+ * operatorId de un teléfono de 10 dígitos: uno solo, sobre la forma canónica
+ * (`52` + 10 dígitos, `canonicalWhatsAppPhone`). WhatsApp de México llega como
+ * `52…` o `521…`; con API_V1=on la entrada de Kapso calcula el mismo id.
  */
 export function phoneCandidates(
   business: V1AuthInput["business"],
 ): IdentityDeps["candidates"] {
-  return (phone) =>
-    [`52${phone}`, `521${phone}`].flatMap((waPhone) => {
-      const [entry] = operatorDirectory(
-        business.businessId,
-        business.phoneNumberId,
-        [waPhone],
-      );
-      return entry ? [{ operatorId: entry[0], waPhone }] : [];
-    });
+  return (phone) => {
+    const waPhone = canonicalWhatsAppPhone(phone);
+    const [entry] = operatorDirectory(
+      business.businessId,
+      business.phoneNumberId,
+      [waPhone],
+      { canonical: true },
+    );
+    return entry ? [{ operatorId: entry[0], waPhone }] : [];
+  };
 }
 
 /** Lee APP_OTP_SECRET, APP_RATE_SECRET y KAPSO_TEMPLATE_OTP. */

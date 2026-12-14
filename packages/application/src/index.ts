@@ -277,6 +277,7 @@ export {
   PANEL_IMPORT_LIMIT,
   type PanelStore,
   listPanelPatients,
+  canonicalWhatsAppPhone,
   normalizePhone,
   panelAgenda,
   panelPatient,

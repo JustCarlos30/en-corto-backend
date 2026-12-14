@@ -28,7 +28,8 @@ const business = {
   phones: ["5215599990000"],
   secret: "k".repeat(32),
 };
-const [fixedId] = phoneCandidates(business)("5599990000").slice(1);
+// Configurada como 521…: el id canónico es el mismo que entra con 10 dígitos.
+const [fixedId] = phoneCandidates(business)("5599990000");
 
 const store: TemplateStore = {
   async insert() {},
