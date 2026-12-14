@@ -58,11 +58,20 @@ const READS = new Set<PropertyKey>(["get", "list", "patients", "allPatients"]);
  * PaymentStore de solo lectura: cualquier método que no sea de lectura falla
  * aquí, antes de llegar a Mongo (defensa además del rol de Atlas).
  */
-export function readOnlyPayments(store: PaymentStore): PaymentStore {
+export function readOnlyPayments(
+  store: PaymentStore,
+  /** Escrituras permitidas que no tocan payment_charges (p. ej. `savePatient`). */
+  allow: readonly (keyof PaymentStore)[] = [],
+): PaymentStore {
   return new Proxy(store, {
     get(target, key, receiver) {
       const value = Reflect.get(target, key, receiver);
-      if (typeof value !== "function" || READS.has(key)) return value;
+      if (
+        typeof value !== "function" ||
+        READS.has(key) ||
+        allow.includes(key as keyof PaymentStore)
+      )
+        return value;
       return () => {
         throw new Error(`api: payment_charges is read-only (${String(key)})`);
       };

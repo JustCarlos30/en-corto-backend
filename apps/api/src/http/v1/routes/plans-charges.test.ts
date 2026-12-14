@@ -485,6 +485,18 @@ describe("/v1/charges y /v1/agenda", () => {
     expect(() => ro.approve("a000000000000001", "op-1", NOW)).toThrow(
       /read-only/,
     );
+    // Recursos (/v1/patients): además solo puede dar de alta pacientes.
+    const patients = readOnlyPayments(memoryPayments([ana], charges()), [
+      "savePatient",
+    ]);
+    await patients.savePatient(
+      { ...ana, phone: "5544445555", alias: "Beto" },
+      "op-1",
+      NOW,
+    );
+    expect(() => patients.cancel("a000000000000001", "op-1")).toThrow(
+      /read-only/,
+    );
   });
 
   it("agenda del día en orden de hora", async () => {

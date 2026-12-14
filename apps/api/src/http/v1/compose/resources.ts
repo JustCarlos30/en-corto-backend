@@ -20,6 +20,7 @@ import type { MeDeps } from "../routes/me.js";
 import type { MemoryDeps } from "../routes/memory.js";
 import type { PatientsDeps } from "../routes/patients.js";
 import type { PaymentsDeps } from "../routes/payments.js";
+import { readOnlyPayments } from "./plans.js";
 
 type ConnectionsConfig = NonNullable<
   ReturnType<typeof readApiConfig>["connections"]
@@ -78,7 +79,9 @@ export function composeV1Resources(d: {
       d.connections ? stores.openConnectionStore() : undefined,
     ]);
     return {
-      store,
+      // Solo lecturas y altas de pacientes (payment_patients): el api nunca
+      // escribe payment_charges (DECISIONS.md, D11).
+      store: readOnlyPayments(store, ["savePatient"]),
       directory,
       history,
       ...(memory ? { memory } : {}),

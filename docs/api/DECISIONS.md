@@ -80,6 +80,15 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
 el mismo contador por ventana que `reserveExchange`. Las llaves de IP se guardan
 como HMAC (como hoy).
 
+**IP del cliente detrás del ALB.** `remoteAddress` es el balanceador, así que
+todas las apps compartirían un solo tope por IP. `TRUST_PROXY_HOPS` (0 en local,
+1 en AWS) dice cuántos proxies de confianza hay delante; `clientIp` toma de
+`X-Forwarded-For` la entrada más a la derecha que no puso un proxy de confianza
+(la que agregó el ALB), la valida como IP y, si falta o no es válida, usa el
+socket. Las entradas a la izquierda las controla el cliente y nunca se usan. Se
+aplica a todas las llaves por IP: `otp.ip` de `/v1` y `reserveExchange` de
+`/auth/exchange`.
+
 | Bucket | Llave | Tope |
 | --- | --- | --- |
 | `otp.phone` | teléfono | 1/min, 5/h |
@@ -125,6 +134,22 @@ manda por la Expo Push API (lotes de 100). Un ticket o recibo
 `DeviceNotRegistered` borra el token (`invalidate`). El api solo registra
 dispositivos. El texto del push no lleva el teléfono del paciente; «¡Ya cayó!»
 lleva alias e importe.
+
+**Qué dispara push** (cada uno con su preferencia, todas en
+`app_notification_preferences`):
+
+| Evento | Preferencia (omisión) | Título · cuerpo | `data` |
+| --- | --- | --- | --- |
+| `payment.verified` | `paymentVerified` (sí) | «¡Ya cayó!» · «<alias> pagó $X» | `{type, chargeId}` |
+| `plan.created` | `planCreated` (sí) | «En Corto» · «Tienes un plan por aprobar» | `{type, planId}` |
+| `chat.message` (solo respuestas del asistente) | `chatMessage` (sí) | «En Corto» · inicio de la respuesta | `{type, messageId}` |
+
+`charge.updated` y `plan.updated` no mandan push (la app abierta los recibe por
+SSE); `chargeUpdated` queda reservada. El esquema `PushData` del spec fija el
+`data`: la app móvil navega con `chargeId`/`planId` y nunca recibe teléfonos ni
+CLABE. El worker manda a los dispositivos de `app_devices` (el `DeviceStore` de
+Mongo, a nivel plataforma), y cerrar sesión borra los de esa sesión
+(`removeForSession`).
 
 ## D6 · Chat durable
 
@@ -263,9 +288,57 @@ dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
   alcance sale `pending` y la app lo ve con `GET /v1/plans/{id}`.
 - `POST /v1/plans` usa `buildPlanSteps`, la misma validación del asistente
   (`parseOperation` + lista permitida); un paso inválido rechaza todo (422).
-  Los cobros quedan como borradores hasta la aprobación.
-- El id del paciente en `Charge` es un HMAC del teléfono por consultorio
-  (`appPatientId`): un hash simple se revierte con fuerza bruta.
+  El api **solo escribe `assistant_plans`**: los cobros de pacientes conocidos
+  quedan como pasos `chargeNew` y el borrador lo crea el worker al ejecutar el
+  paso aprobado, como con WhatsApp (D11).
+- El id del paciente en `Charge` es el mismo `publicId` de D9 (`null` si el
+  paciente ya no está en el directorio). No hay un segundo id derivado del
+  teléfono.
+- **`plan.updated`.** Aprobar, rechazar o vencer un plan (desde la app, desde
+  WhatsApp o al terminar de ejecutar en el worker) publica
+  `plan.updated {planId, status}` para que la app y el dashboard se actualicen
+  sin recargar. Los vencidos se detectan en el ciclo del worker
+  (`claimExpiredPlans`: una marca `expiryWatch` que se reclama una vez).
+
+## D11 · El api nunca escribe cobros
+
+**Decisión.** El rol de Atlas del api no tiene INSERT ni UPDATE en
+`payment_charges` y `contract.test.ts` lo exige: un webhook o un api
+comprometido no puede acreditar ni alterar cobros. El api los lee.
+
+- Crear un plan escribe solo `assistant_plans` (D10).
+- `POST /v1/charges/{id}/cancel` deja un pedido en `app_charge_requests`
+  (uno abierto por cobro, índice único parcial). El worker lo reclama con
+  arrendamiento de 60 s, cancela con el mismo `cancel` de WhatsApp, publica
+  `charge.updated` y marca el pedido. El api espera hasta 4 s: si terminó
+  responde 200 con el cobro; si no, **202** con el estado actual. Un cobro que
+  ya no se puede cancelar responde 409.
+- En código, el `PaymentStore` que reciben las rutas de `/v1` pasa por
+  `readOnlyPayments`: cualquier método que no sea de lectura falla antes de
+  llegar a Mongo (en `/v1/patients` solo se permite además `savePatient`, que
+  escribe `payment_patients`).
+
+## D12 · Un solo teléfono por operadora
+
+Los números de México llegan como `52XXXXXXXXXX` o `521XXXXXXXXXX` según el
+origen (Kapso, el código, el alta, la configuración). Con `API_V1=on`, todos los
+bordes (código y alta de la app, `operators.resolve`, el webhook de Kapso y el
+directorio de operadoras fijas) pasan por `canonicalWhatsAppPhone`, que reutiliza
+`normalizePhone` y devuelve `52` + 10 dígitos; el `operatorId` se calcula sobre
+esa forma. El número tal cual se conserva para enviar por WhatsApp.
+
+**Migración.** Una operadora fija configurada como `521…` (o una cuenta cuyo id
+se calculó con esa forma) cambia de `operatorId` al encender `API_V1`; antes de
+encenderla en producción hay que normalizar `BUSINESS_OPERATOR_PHONES` y migrar
+los ids existentes.
+
+## D13 · Registro de CLABE sin carreras
+
+Si la operadora cambia la CLABE (`PATCH /v1/me`) mientras el worker registra la
+anterior en pey, `finishBank` solo aplica el resultado si `profile.clabe` y
+`profile.holder` siguen siendo los que se registraron; si no, lo descarta y la
+cuenta queda `por-registrar` con la CLABE nueva. El `PATCH` además limpia el
+reclamo en curso (`bank.claim`, intentos y motivo).
 
 ## Variables de entorno nuevas
 
@@ -274,12 +347,19 @@ dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
 | `API_V1` | api | `on` monta `/v1` (sin esto no existe). |
 | `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
 | `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
-| `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (puede reutilizar el de `reserveExchange`). |
+| `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
 | `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. El worker la manda; el api solo mira si está para responder 503 en live sin ella. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» fuera de la sesión de WhatsApp; opcional. |
+| `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0, 1 detrás del ALB). Define la IP de los topes (D3). |
+| `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
+| `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
+
+Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
+variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`, que por omisión dejan el
+comportamiento de hoy) y se comportan igual que antes.
 
 ## Costuras en el código
 
@@ -290,5 +370,6 @@ dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
   fakes en memoria en `src/testing/memory.ts`.
 - HTTP: `apps/api/src/http/v1/`. Un archivo por recurso en `routes/`, cada uno con
   su tipo `XDeps` (`deps.v1.<recurso>`) y sus operaciones; `registry.ts` las
-  junta; `router.ts` autentica y da forma a los errores. Hoy todo responde 501.
+  junta; `router.ts` autentica y da forma a los errores. `compose/index.ts`
+  arma todas las `deps.v1` para `main.ts`.
   `contract.test.ts` falla si el spec y el registro no coinciden.
