@@ -47,4 +47,11 @@ export type PushTicket =
 /** Expo Push API desde el worker (DECISIONS.md, D5). */
 export interface PushSender {
   send(messages: PushMessage[]): Promise<PushTicket[]>;
+  /**
+   * Recibos de tickets ya aceptados (Expo los tiene ~15 min después). Solo
+   * importan los `invalid_token`; los ids que falten siguen pendientes.
+   */
+  receipts?(
+    ticketIds: string[],
+  ): Promise<{ ticketId: string; status: "ok" | "invalid_token" | "error" }[]>;
 }

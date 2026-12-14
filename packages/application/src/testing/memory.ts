@@ -126,6 +126,12 @@ export function memoryEventOutbox(): EventOutbox & { events: AppEvent[] } {
         .slice(0, limit);
       return { events: page, cursor: page.at(-1)?.id ?? cursor };
     },
+    async tail(cursor, limit) {
+      if (cursor === null)
+        return { events: [], cursor: cursorOf(events.length) };
+      const page = events.filter((e) => e.id > cursor).slice(0, limit);
+      return { events: page, cursor: page.at(-1)?.id ?? cursor };
+    },
     async claimForPush(_now, limit) {
       const page = events.filter((e) => !pushed.has(e.id)).slice(0, limit);
       for (const e of page) pushed.add(e.id);

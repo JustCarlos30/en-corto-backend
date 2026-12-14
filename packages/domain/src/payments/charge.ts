@@ -35,7 +35,8 @@ export type Charge = {
   verifiedAt?: string;
   reminderAt?: string;
   reminderState?: "queued" | "sending" | "accepted" | "unknown";
-  notification?: "queued" | "sending" | "accepted" | "unknown";
+  /** «¡Ya cayó!» por WhatsApp; `pending` = espera el próximo «Entrar». */
+  notification?: "queued" | "sending" | "pending" | "accepted" | "unknown";
   evidence?: { sha256: string; cdaSha256: string; checkedAt: string };
   /** Precio total cuando la operadora ofrece anticipo; amountMinor es lo que se cobra. */
   totalMinor?: number;

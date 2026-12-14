@@ -25,3 +25,4 @@ export { createPatientOptOutDecoder } from "./patient-opt-out.js";
 export { createPatientDecoder } from "./patient-decoder.js";
 export { createKapsoPatientSender } from "./patient-sender.js";
 export { createMediaDownloader } from "./media.js";
+export { createKapsoYaCayoSender } from "./ya-cayo.js";

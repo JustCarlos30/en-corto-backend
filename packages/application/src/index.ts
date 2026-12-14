@@ -77,6 +77,26 @@ export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
+export {
+  type PaymentEvents,
+  type YaCayoTemplate,
+  deliverPaymentNotices,
+  publishChargeUpdate,
+  yaCayoText,
+} from "./use-cases/payment-notices.js";
+export {
+  EVENT_GAP_MS,
+  type EventFanout,
+  type EventSubscriber,
+  createEventFanout,
+  eventCursor,
+} from "./use-cases/event-fanout.js";
+export {
+  type PushDeliveryDeps,
+  RECEIPT_DELAY_MS,
+  createPushDelivery,
+  pushContent,
+} from "./use-cases/deliver-push.js";
 
 // Operaciones de pagos por chat.
 export { executeOperation } from "./operations/execute.js";
@@ -299,6 +319,7 @@ export {
   validExpoPushToken,
   validOtpCode,
 } from "@encorto/domain";
+export { formatPesos } from "@encorto/domain";
 // Fakes en memoria de los puertos v1, solo para pruebas.
 export {
   memoryAppSessions,
