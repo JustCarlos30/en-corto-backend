@@ -1,8 +1,8 @@
 import {
+  processNextOperatorCommand,
   type TemplateSender,
   type TestMode,
   type TestReplyStore,
-  processNextOperatorCommand,
 } from "@encorto/application";
 
 type CommandDeps = Parameters<typeof processNextOperatorCommand>[0];

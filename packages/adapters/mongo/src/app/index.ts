@@ -6,7 +6,7 @@ import type {
 } from "@encorto/application";
 import type { Db } from "mongodb";
 import { openDeviceStore } from "./devices.js";
-import { type RateRule, openAppLimiter } from "./limiter.js";
+import { openAppLimiter, type RateRule } from "./limiter.js";
 import { openOtpStore } from "./otp.js";
 import { openAppSessionStore } from "./sessions.js";
 

@@ -16,7 +16,7 @@ import {
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
-import { type V1Composition, composeV1 } from "./http/v1/compose/index.js";
+import { composeV1, type V1Composition } from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";

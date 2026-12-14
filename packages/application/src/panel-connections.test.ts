@@ -1,19 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  accessToken,
   type ConnectionCloseQueue,
   type ConnectionStore,
-  type OAuthProvider,
-  type PanelMemoryStore,
-  type StoredConnection,
-  type TokenCipher,
-  accessToken,
   completeConnection,
   connectFromSession,
   forgetPanelFact,
   listPanelMemory,
+  type OAuthProvider,
+  type PanelMemoryStore,
   panelConnections,
   processPanelDisconnects,
   requestPanelDisconnect,
+  type StoredConnection,
+  type TokenCipher,
 } from "./index.js";
 
 const now = new Date("2026-12-11T15:00:00Z");

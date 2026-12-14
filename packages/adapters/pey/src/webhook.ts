@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { PaymentEvent } from "@encorto/application";
 import { toPaymentEvent } from "./mapping.js";
-import { MAX_JSON_BYTES, idPattern, obj, strictUtf8 } from "./shared.js";
+import { idPattern, MAX_JSON_BYTES, obj, strictUtf8 } from "./shared.js";
 
 // Webhooks de PEY con firma Standard Webhooks (HMAC-SHA256, v1).
 

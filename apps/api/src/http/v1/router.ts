@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "../respond.js";
 import type { Clock, Route } from "../types.js";
 import { authenticate } from "./authenticate.js";
-import { V1Error, codeForStatus } from "./errors.js";
+import { codeForStatus, V1Error } from "./errors.js";
 import { send } from "./http.js";
 import type {
   PanelCookieSessions,

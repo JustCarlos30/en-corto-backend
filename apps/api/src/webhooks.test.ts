@@ -7,8 +7,8 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type ApiDependencies,
-  type TestReplyReceiver,
   createApi,
+  type TestReplyReceiver,
 } from "./index.js";
 
 const servers: ReturnType<typeof createApi>[] = [];

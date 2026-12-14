@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { verdict } from "./banxico-html.js";
 import { BANXICO } from "./banxico.js";
-import { type ExpectedCep, createCepVerifier } from "./index.js";
+import { verdict } from "./banxico-html.js";
+import { createCepVerifier, type ExpectedCep } from "./index.js";
 import { MAX_XML_BYTES, parseCep } from "./xml.js";
 
 const expected: ExpectedCep = {
@@ -73,7 +73,9 @@ describe("CEP: evidence, never payment authorization", () => {
     const request = fetch.mock.calls[1]?.[1];
     expect(request?.redirect).toBe("error");
     expect(request?.headers).toEqual({ cookie: "JSESSIONID=synthetic" });
-    expect((request?.body as FormData).get("file[0]")).toMatchObject({
+    expect(
+      (request?.body as FormData | undefined)?.get("file[0]"),
+    ).toMatchObject({
       name: filename,
     });
     expect(JSON.stringify(result)).not.toContain(expected.beneficiaryAccount);

@@ -121,9 +121,7 @@ export function parseCep(xml: string): ParsedCep {
   const date = root.FechaOperacion ?? "";
   const dateParts = date.split("-");
   const signedFields = [
-    dateParts
-      .reverse()
-      .join(""), // 3: fecha de operación
+    dateParts.reverse().join(""), // 3: fecha de operación
     chain[4], // fecha de abono: puede ser distinta de operación
     (root.Hora ?? "").replaceAll(":", ""),
     root.ClaveSPEI,

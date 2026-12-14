@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type TestReplyStore, recordTestReply } from "./index.js";
+import { recordTestReply, type TestReplyStore } from "./index.js";
 
 const input = {
   scope: "scope-pseudonym",

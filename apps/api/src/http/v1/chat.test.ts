@@ -2,11 +2,11 @@ import type { AddressInfo } from "node:net";
 import {
   APP_ACCESS_MS,
   APP_REFRESH_MS,
-  type TemplateStore,
   memoryAppChatQueue,
   memoryAppSessions,
   memoryChatHistory,
   memoryEventOutbox,
+  type TemplateStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApi } from "../../index.js";

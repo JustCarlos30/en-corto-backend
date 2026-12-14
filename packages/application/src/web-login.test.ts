@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ChatTask,
-  GOOGLE_LINK_ANSWER,
-  type GoogleLoginProvider,
-  type WebLoginStore,
   completeGoogleLogin,
   connectFromSession,
+  GOOGLE_LINK_ANSWER,
+  type GoogleLoginProvider,
   googleIdentity,
   handleWebLogin,
   isGoogleLinkPrompt,
@@ -15,6 +14,7 @@ import {
   requestGoogleLink,
   sendNextGoogleLinkPrompt,
   startGoogleLogin,
+  type WebLoginStore,
 } from "./index.js";
 
 const now = new Date("2026-12-11T15:00:00Z");

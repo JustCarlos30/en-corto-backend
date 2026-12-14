@@ -40,9 +40,9 @@ describe("pey POST /bank-account", () => {
     expect(url).toBe("https://api.pey.mx/bank-account");
     expect(init?.method).toBe("POST");
     expect(init?.redirect).toBe("error");
-    expect((init?.headers as Record<string, string>).authorization).toBe(
-      "Bearer sk_test",
-    );
+    expect(
+      (init?.headers as Record<string, string> | undefined)?.authorization,
+    ).toBe("Bearer sk_test");
     expect(JSON.parse(String(init?.body))).toEqual({
       alias: "Nutri Ana",
       name: "Ana López",

@@ -1,5 +1,5 @@
 import type { OAuthProvider } from "@encorto/application";
-import { type Transport, call, text } from "./http.js";
+import { call, type Transport, text } from "./http.js";
 
 // OAuth de Google Calendar con PKCE S256 (ADR 0015). Los scopes son los que
 // documenta el servidor MCP de Calendar (ADR 0018): leer y crear eventos, y

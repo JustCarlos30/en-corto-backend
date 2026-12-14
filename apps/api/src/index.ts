@@ -1,7 +1,7 @@
 import {
+  createServer,
   type IncomingMessage,
   type ServerResponse,
-  createServer,
 } from "node:http";
 import { businessSessions } from "./business-access.js";
 import { HttpError, replyFailure } from "./http/respond.js";
@@ -16,24 +16,24 @@ import { portalAssetsRoute } from "./http/routes/portal-assets.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
 import {
   type ApiDependencies,
+  createClock,
   type PanelTenant,
   type Route,
-  createClock,
 } from "./http/types.js";
 import { V1_OPERATIONS } from "./http/v1/registry.js";
 import { v1Route } from "./http/v1/router.js";
 
 export type { BusinessApiAccess } from "./business-access.js";
 export type {
-  OperatorCaller,
-  V1Caller,
-  V1Dependencies,
-} from "./http/v1/types.js";
-export type {
   ApiDependencies,
   PanelTenant,
   TestReplyReceiver,
 } from "./http/types.js";
+export type {
+  OperatorCaller,
+  V1Caller,
+  V1Dependencies,
+} from "./http/v1/types.js";
 
 // Crea el servidor HTTP y monta las rutas en orden; la primera que responde gana.
 export function createApi(deps: ApiDependencies) {

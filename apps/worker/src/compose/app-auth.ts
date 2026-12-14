@@ -4,10 +4,10 @@
 import { createKapsoOtpSender } from "@encorto/adapter-kapso";
 import type { AppStores } from "@encorto/adapter-mongo";
 import {
+  deliverNextOtp,
   type OtpSender,
   type OtpStore,
   type TestMode,
-  deliverNextOtp,
   validOtpSecret,
 } from "@encorto/application";
 

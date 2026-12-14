@@ -1,5 +1,5 @@
 // Panel web de la operadora: pacientes y agenda. Misma validación que WhatsApp.
-import { type Charge, type Patient, formatPesos } from "@encorto/domain";
+import { type Charge, formatPesos, type Patient } from "@encorto/domain";
 import type { PaymentStore } from "../ports/payment-store.js";
 
 export const PANEL_IMPORT_LIMIT = 200;

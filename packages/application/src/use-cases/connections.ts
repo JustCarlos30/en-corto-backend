@@ -5,8 +5,8 @@ import {
   type ConnectionProvider,
   type ConnectionStore,
   type ConnectionSummary,
-  type TokenCipher,
   providerLabel,
+  type TokenCipher,
 } from "../ports/connection-store.js";
 import type { OAuthProvider } from "../ports/oauth-provider.js";
 

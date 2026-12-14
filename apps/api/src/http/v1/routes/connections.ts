@@ -7,7 +7,7 @@ import { isPanelProvider } from "@encorto/application";
 import type { PanelTenant } from "../../types.js";
 import { V1Error } from "../errors.js";
 import { need, send, throttle } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 type TenantConnections = NonNullable<PanelTenant["connections"]>;
 

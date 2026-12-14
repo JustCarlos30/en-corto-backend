@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createPushDelivery,
   DEFAULT_NOTIFICATION_PREFERENCES,
   type Device,
   type DeviceStore,
+  memoryEventOutbox,
   type NotificationPreferences,
   type PushSender,
-  RECEIPT_DELAY_MS,
-  createPushDelivery,
-  memoryEventOutbox,
   pushContent,
+  RECEIPT_DELAY_MS,
 } from "./index.js";
 
 const t0 = new Date("2026-12-14T18:00:00Z");

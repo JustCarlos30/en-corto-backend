@@ -1,8 +1,8 @@
 import {
+  processNextTemplate,
   type TemplateSender,
   type TemplateStore,
   type TestMode,
-  processNextTemplate,
 } from "@encorto/application";
 
 // Las pruebas de plantillas solo corren sin empresa y con envío posible (o en preview).

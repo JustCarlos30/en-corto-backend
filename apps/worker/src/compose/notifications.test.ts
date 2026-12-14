@@ -1,8 +1,8 @@
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type DeviceStore,
-  type PushSender,
   memoryEventOutbox,
+  type PushSender,
 } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import {

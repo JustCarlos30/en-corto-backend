@@ -6,10 +6,10 @@ import type { AppStores } from "@encorto/adapter-mongo";
 import {
   type Account,
   type AccountStore,
-  type IdentityDeps,
-  type TestMode,
   canonicalWhatsAppPhone,
+  type IdentityDeps,
   normalizePhone,
+  type TestMode,
   validOtpSecret,
 } from "@encorto/application";
 import type { V1Dependencies } from "../types.js";

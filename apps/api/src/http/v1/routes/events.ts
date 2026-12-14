@@ -6,7 +6,7 @@
 import type { AppEvent, EventFanout } from "@encorto/application";
 import { V1Error } from "../errors.js";
 import { need } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 export const EVENTS_PING_MS = 25_000;
 export const EVENTS_MAX_MS = 10 * 60_000;

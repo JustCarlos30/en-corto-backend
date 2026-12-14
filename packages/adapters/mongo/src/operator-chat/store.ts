@@ -8,10 +8,10 @@ import { type Db, MongoServerError } from "mongodb";
 import type { LoginRequest } from "../business-access/records.js";
 import { ensureChatIndexes } from "./indexes.js";
 import {
-  CLAIM_MS,
   type ChatRecord,
-  RETENTION_MS,
+  CLAIM_MS,
   commands,
+  RETENTION_MS,
   timeoutMS,
   writeOptions,
 } from "./records.js";

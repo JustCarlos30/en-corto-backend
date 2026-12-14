@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createExpoPushSender,
   EXPO_PUSH_URL,
   EXPO_RECEIPTS_URL,
-  createExpoPushSender,
 } from "./index.js";
 
 const token = (n: number) => `ExponentPushToken[device-token-${n}]`;

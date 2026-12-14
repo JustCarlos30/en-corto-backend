@@ -6,7 +6,7 @@ import type {
   TestMode,
 } from "@encorto/application";
 import type { Collection } from "mongodb";
-import { type StoredJob, type Tenant, publicJob } from "./documents.js";
+import { publicJob, type StoredJob, type Tenant } from "./documents.js";
 
 // Clave de persistencia: con negocio se aísla por negocio, modo e id.
 const tenantKey = (tenant: Tenant, id: string) =>

@@ -15,11 +15,11 @@ import {
 } from "@encorto/adapter-pey";
 import type { ChatTask } from "@encorto/application";
 import {
-  type PaymentStore,
   answerProspect,
   createOperatorRegistry,
   handleWebLogin,
   isWebLoginOperation,
+  type PaymentStore,
   requestGoogleLink,
   sendNextGoogleLinkPrompt,
 } from "@encorto/application";

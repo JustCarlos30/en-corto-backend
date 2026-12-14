@@ -62,7 +62,9 @@ describe("cliente MCP", () => {
     }
     // La sesión que devuelve initialize viaja en las siguientes peticiones.
     expect(
-      (s.calls[2]?.init.headers as Record<string, string>)["mcp-session-id"],
+      (s.calls[2]?.init.headers as Record<string, string> | undefined)?.[
+        "mcp-session-id"
+      ],
     ).toBe("sesion-1");
   });
 

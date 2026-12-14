@@ -4,12 +4,12 @@ import {
   type ConnectionCloseQueue,
   type ConnectionStore,
   type ConnectionTenant,
-  type TestMode,
   completeConnection,
   connectFromSession,
   panelConnections,
   requestPanelDisconnect,
   startConnection,
+  type TestMode,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
 import type { ApiDependencies } from "./http/types.js";

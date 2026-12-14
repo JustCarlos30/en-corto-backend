@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  enqueueTemplateTest,
   type JobOutcome,
+  processNextTemplate,
   type TemplateJob,
   type TemplateSender,
   type TemplateStore,
   type TestMode,
-  enqueueTemplateTest,
-  processNextTemplate,
   templates,
 } from "./index.js";
 

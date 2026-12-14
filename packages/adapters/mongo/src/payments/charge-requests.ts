@@ -6,7 +6,7 @@ import type {
   ChargeRequestWorker,
 } from "@encorto/application";
 import type { Db } from "mongodb";
-import { type Scope, duplicate, options } from "./documents.js";
+import { duplicate, options, type Scope } from "./documents.js";
 
 // Pedidos de la app sobre cobros (`app_charge_requests`, API v1). El api solo
 // encola y consulta; el worker reclama, ejecuta en `payment_charges` y cierra.
