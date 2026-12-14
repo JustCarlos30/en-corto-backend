@@ -199,6 +199,27 @@ describe.skipIf(!uri)("stores de la app contra Mongo real", () => {
     });
     await devices.removeForSession("s9");
     expect(await devices.forEvent("c1")).toEqual([]);
+    // Sin REMOVE en Atlas: quitar marca y el TTL purga; reactivar con register.
+    const raw = await db
+      .collection("app_devices")
+      .findOne({ _id: one.id } as never);
+    expect(raw?.removedAt).toBeInstanceOf(Date);
+    expect(raw?.purgeAt).toBeInstanceOf(Date);
+    expect(await devices.remove("op-1", one.id)).toBe("none");
+    await devices.register({
+      operatorId: "op-1",
+      businessId: "c1",
+      platform: "android",
+      expoToken: token,
+      now,
+    });
+    expect((await devices.forEvent("c1", "op-1")).length).toBe(1);
+    await devices.invalidate(token);
+    expect(await devices.forEvent("c1")).toEqual([]);
+    const indexes = await db.collection("app_devices").indexes();
+    expect(indexes.find((i) => i.key.purgeAt === 1)?.expireAfterSeconds).toBe(
+      0,
+    );
 
     expect(await devices.preferences("op-1")).toEqual({
       paymentVerified: true,

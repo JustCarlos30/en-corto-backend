@@ -12,6 +12,8 @@ import { type Db, MongoServerError } from "mongodb";
 // Dispositivos con push de Expo y preferencias (docs/api/DECISIONS.md, D5).
 // A nivel plataforma con `businessId` en cada documento: el worker reparte
 // eventos de todos los consultorios y un token puede cambiar de operadora.
+// Nadie borra (los roles de Atlas no tienen REMOVE): quitar un dispositivo lo
+// marca con `removedAt` y el índice TTL de `purgeAt` lo purga después.
 
 type DeviceDoc = {
   _id: string;
@@ -23,6 +25,10 @@ type DeviceDoc = {
   sessionId?: string;
   createdAt: Date;
   updatedAt: Date;
+  /** Quitado (cierre de sesión, baja o token inválido); ya no recibe push. */
+  removedAt?: Date;
+  /** TTL: el servidor purga el documento a esta hora. */
+  purgeAt?: Date;
 };
 
 type PreferencesDoc = Partial<NotificationPreferences> & {
@@ -34,6 +40,9 @@ type PreferencesDoc = Partial<NotificationPreferences> & {
 const timeoutMS = 2_000;
 const options = { writeConcern: { w: "majority" as const }, timeoutMS };
 const MAX_DEVICES = 500;
+/** Un dispositivo quitado se purga a los 7 días (TTL). */
+const PURGE_MS = 7 * 24 * 60 * 60 * 1000;
+const active = { removedAt: { $exists: false } };
 
 const toDevice = (d: DeviceDoc): Device => ({
   id: d._id,
@@ -77,7 +86,19 @@ export async function openDeviceStore(
         timeoutMS,
       },
     ),
+    devices.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
   ]);
+  /** Marca como quitados los dispositivos del filtro (sin REMOVE). */
+  const retire = (filter: Record<string, unknown>) => {
+    const now = new Date();
+    return devices.updateMany(
+      { ...filter, ...active },
+      {
+        $set: { removedAt: now, purgeAt: new Date(now.getTime() + PURGE_MS) },
+      },
+      options,
+    );
+  };
   const prefId = (operatorId: string) => `${mode}:${operatorId}`;
 
   const upsert = (d: Parameters<DeviceStore["register"]>[0]) =>
@@ -91,7 +112,12 @@ export async function openDeviceStore(
           updatedAt: d.now,
           ...(d.sessionId ? { sessionId: d.sessionId } : {}),
         },
-        ...(d.sessionId ? {} : { $unset: { sessionId: "" } }),
+        // Volver a registrar un token quitado lo reactiva.
+        $unset: {
+          removedAt: "",
+          purgeAt: "",
+          ...(d.sessionId ? {} : { sessionId: "" }),
+        },
         $setOnInsert: { _id: randomUUID(), createdAt: d.now },
       },
       { ...options, upsert: true, returnDocument: "after" },
@@ -112,19 +138,21 @@ export async function openDeviceStore(
       return toDevice(doc);
     },
     async remove(operatorId, deviceId) {
-      const result = await devices.deleteOne(
-        { _id: deviceId, mode, operatorId },
-        options,
-      );
-      return result.deletedCount === 1 ? "removed" : "none";
+      const result = await retire({ _id: deviceId, mode, operatorId });
+      return result.modifiedCount === 1 ? "removed" : "none";
     },
     async removeForSession(sessionId) {
-      await devices.deleteMany({ mode, sessionId }, options);
+      await retire({ mode, sessionId });
     },
     async forEvent(businessId, operatorId) {
       const docs = await devices
         .find(
-          { mode, businessId, ...(operatorId ? { operatorId } : {}) },
+          {
+            mode,
+            businessId,
+            ...(operatorId ? { operatorId } : {}),
+            ...active,
+          },
           { timeoutMS },
         )
         .limit(MAX_DEVICES)
@@ -132,7 +160,7 @@ export async function openDeviceStore(
       return docs.map(toDevice);
     },
     async invalidate(expoToken) {
-      await devices.deleteOne({ mode, expoToken }, options);
+      await retire({ mode, expoToken });
     },
     async preferences(operatorId) {
       return withDefaults(
