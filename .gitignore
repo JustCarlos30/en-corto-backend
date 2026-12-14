@@ -1,5 +1,4 @@
 node_modules
-/.gitmodules
 dist
 .turbo
 .env

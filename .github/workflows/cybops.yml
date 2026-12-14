@@ -20,30 +20,6 @@ defaults:
     shell: bash
 
 jobs:
-  impact:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      codeql: ${{ steps.impact.outputs.codeql }}
-      mongo: ${{ steps.impact.outputs.mongo }}
-      supply: ${{ steps.impact.outputs.supply }}
-      targets: ${{ steps.impact.outputs.targets }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: node --test scripts/cybops/impact.test.mjs
-      - id: impact
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [[ "$EVENT" == pull_request ]]; then
-            node scripts/cybops/impact.mjs --base "$BASE"
-          else
-            node scripts/cybops/impact.mjs --all
-          fi
 
   secrets:
     # Unconditional: docs-only PRs and commits adding then deleting a secret count.
@@ -84,8 +60,6 @@ jobs:
           fi
 
   codeql:
-    needs: impact
-    if: needs.impact.outputs.codeql == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -106,10 +80,6 @@ jobs:
           dependency-caching: false
           # Extended is the standard security suite plus additional defensive queries.
           queries: security-extended
-          # The standalone Archify viewers are generated, not deployed by api/worker.
-          config: |
-            paths-ignore:
-              - docs/archify/**
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:javascript-typescript
@@ -117,14 +87,12 @@ jobs:
           upload-database: false
 
   supply-chain:
-    needs: impact
-    if: needs.impact.outputs.supply == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(needs.impact.outputs.targets) }}
+        target: [lockfile, api, worker]
     env:
       TARGET: ${{ matrix.target }}
       TRIVY_DISABLE_TELEMETRY: 'true'
@@ -171,8 +139,6 @@ jobs:
           esac
 
   mongo-auth:
-    needs: impact
-    if: needs.impact.outputs.mongo == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -216,22 +182,16 @@ jobs:
   required:
     name: CybOps / resultado
     if: always()
-    needs: [impact, secrets, codeql, supply-chain, mongo-auth]
+    needs: [secrets, codeql, supply-chain, mongo-auth]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
     steps:
-      - name: Comprobar todos los controles seleccionados
+      - name: Comprobar todos los controles
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           node --input-type=module -e '
             import assert from "node:assert/strict";
-            const n = JSON.parse(process.env.NEEDS);
-            assert.equal(n.impact.result, "success");
-            assert.equal(n.secrets.result, "success");
-            for (const [flag, job] of [["codeql","codeql"],["supply","supply-chain"],["mongo","mongo-auth"]]) {
-              const selected = n.impact.outputs[flag];
-              assert.ok(["true","false"].includes(selected), flag);
-              assert.equal(n[job].result, selected === "true" ? "success" : "skipped", job);
-            }'
+            for (const [job, n] of Object.entries(JSON.parse(process.env.NEEDS)))
+              assert.equal(n.result, "success", job);'

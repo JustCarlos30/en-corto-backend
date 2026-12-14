@@ -1,15 +1,11 @@
 name: release
-# Despliegue al mergear a main, con credenciales temporales (OIDC). Solo
-# release-runtime (y release-infra si cambia Terraform) piden aprobación;
-# publicar imágenes y la landing no. Cada job asume su propio rol: publicar
-# imágenes no permite desplegar y desplegar no permite publicar. La landing
-# (site) solo escribe en su bucket. Si foundation o site cambian, primero se
-# muestran sus cambios (solo lectura) y luego se aplican con aprobación.
+# Al mergear a main: construye api y worker, los sube a ECR (environment
+# release-images, OIDC) y avisa a en-corto-infra con sus digests
+# (repository_dispatch images-published), que aplica runtime con aprobación.
 on:
   push:
     branches: [main]
     paths-ignore:
-      - 'docs/**'
       - '**/*.md'
   workflow_dispatch:
 
@@ -21,91 +17,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  infra-check:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: infra-plan
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      foundation: ${{ steps.plan.outputs.foundation }}
-      site: ${{ steps.plan.outputs.site }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash scripts/setup-terraform.sh
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: infra-check-${{ github.run_id }}
-      - run: bash scripts/aws/assert-temporary-credentials.sh
-      - id: plan
-        env:
-          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
-          STACK_NAME: ${{ vars.STACK_NAME }}
-        run: |
-          for stack in foundation site; do
-            bash scripts/aws/ci-infra-config.sh "$stack"
-            GITHUB_OUTPUT=/dev/null bash scripts/aws/plan-summary.sh "$stack" | tee "$RUNNER_TEMP/$stack.txt"
-            changed=$(grep -q ': sin cambios$' "$RUNNER_TEMP/$stack.txt" && echo false || echo true)
-            echo "$stack=$changed" >> "$GITHUB_OUTPUT"
-          done
-
-  # Solo corre si hay cambios; el resumen de infra-check dice cuáles aprobar.
-  infra:
-    needs: infra-check
-    if: needs.infra-check.outputs.foundation == 'true' || needs.infra-check.outputs.site == 'true'
-    runs-on: ubuntu-latest
-    environment: release-infra
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash scripts/setup-terraform.sh
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: infra-${{ github.run_id }}
-      - run: bash scripts/aws/assert-temporary-credentials.sh
-      - name: Apply
-        env:
-          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
-          STACK_NAME: ${{ vars.STACK_NAME }}
-          FOUNDATION: ${{ needs.infra-check.outputs.foundation }}
-          SITE: ${{ needs.infra-check.outputs.site }}
-        run: |
-          for stack in foundation site; do
-            flag=$([ "$stack" = foundation ] && echo "$FOUNDATION" || echo "$SITE")
-            [ "$flag" = true ] || continue
-            bash scripts/aws/ci-infra-config.sh "$stack"
-            .tools/bin/terraform -chdir="infra/aws/$stack" init -input=false -lockfile=readonly -backend-config=backend.tfbackend -no-color > /dev/null
-            # Salida mínima: el log es público. Si falla, solo la línea del error.
-            log="$RUNNER_TEMP/apply-$stack.log"
-            if ! .tools/bin/terraform -chdir="infra/aws/$stack" apply -input=false -auto-approve -no-color > "$log" 2>&1; then
-              grep -E '^(│ )?Error: ' "$log" | head -5
-              exit 1
-            fi
-            grep '^Apply complete' "$log"
-          done
-
   images:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release-images
     permissions:
       contents: read
       id-token: write
-    outputs:
-      images: ${{ steps.publish.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,79 +32,17 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: images-${{ github.run_id }}
-      - id: publish
+      - name: Publicar imágenes
         env:
           IMAGE_REPOSITORIES: ${{ vars.IMAGE_REPOSITORIES }}
-        run: |
-          bash scripts/aws/publish-images.sh
-          echo "images=$(python3 -c 'import json; print(json.dumps(json.load(open("infra/aws/runtime/release.auto.tfvars.json"))))')" >> "$GITHUB_OUTPUT"
-
-  runtime:
-    needs: [images, infra]
-    # Sigue si infra no hizo falta (skipped), nunca si falló.
-    if: ${{ !failure() && !cancelled() && needs.images.result == 'success' }}
-    runs-on: ubuntu-latest
-    environment: release-runtime
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash scripts/setup-terraform.sh
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: runtime-${{ github.run_id }}
-      - env:
-          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          TF_STATE_PREFIX: ${{ vars.TF_STATE_PREFIX }}
-          RUNTIME_TFVARS_JSON: ${{ vars.RUNTIME_TFVARS_JSON }}
-          RELEASE_IMAGES: ${{ needs.images.outputs.images }}
-        run: bash scripts/aws/ci-runtime-config.sh
-      - run: bash scripts/aws/assert-temporary-credentials.sh
-      - run: .tools/bin/terraform -chdir=infra/aws/runtime init -input=false -lockfile=readonly -backend-config=backend.tfbackend
-      - run: .tools/bin/terraform -chdir=infra/aws/runtime apply -input=false -auto-approve
-      - run: bash scripts/aws/verify.sh
-
-  site:
-    needs: infra
-    if: ${{ !failure() && !cancelled() && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    environment: release-site
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @yacayo/landing...
-      - name: Build
+        run: bash scripts/aws/publish-images.sh
+      - name: Avisar a en-corto-infra
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
-          PUBLIC_WHATSAPP: ${{ vars.PUBLIC_WHATSAPP }}
-          PUBLIC_AUTHOR: ${{ vars.PUBLIC_AUTHOR }}
-          PUBLIC_REPO_URL: ${{ vars.PUBLIC_REPO_URL }}
-          PUBLIC_PROOF_AMOUNT: ${{ vars.PUBLIC_PROOF_AMOUNT }}
-          PUBLIC_PROOF_FOLIO: ${{ vars.PUBLIC_PROOF_FOLIO }}
-          PUBLIC_PROOF_DATE: ${{ vars.PUBLIC_PROOF_DATE }}
-          PUBLIC_PROOF_CEP_URL: ${{ vars.PUBLIC_PROOF_CEP_URL }}
-        run: pnpm --filter @yacayo/landing build
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: site-${{ github.run_id }}
-      - run: bash scripts/aws/assert-temporary-credentials.sh
-      - env:
-          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
-          SITE_DISTRIBUTION_ID: ${{ vars.SITE_DISTRIBUTION_ID }}
-        run: bash scripts/aws/publish-site.sh
+          GH_TOKEN: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+        run: |
+          payload=$(python3 -c 'import json; print(json.dumps({"event_type":"images-published","client_payload":{"images":json.load(open(".tools/releases/latest.json"))}}))')
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Sin INFRA_DISPATCH_TOKEN: corre release en en-corto-infra a mano con images=$(python3 -c 'import json; print(json.dumps(json.load(open(".tools/releases/latest.json"))))')"
+            exit 0
+          fi
+          gh api repos/${{ github.repository_owner }}/en-corto-infra/dispatches --input - <<<"$payload"

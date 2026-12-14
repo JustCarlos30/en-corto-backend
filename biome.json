@@ -6,16 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignore": [
-      "dist",
-      "node_modules",
-      ".turbo",
-      "docs/archify",
-      "infra",
-      "apps/landing/dist",
-      "apps/landing/.astro",
-      "**/*.astro"
-    ]
+    "ignore": ["dist", "node_modules", ".turbo"]
   },
   "organizeImports": {
     "enabled": true

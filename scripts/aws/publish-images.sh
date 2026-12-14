@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Construye y sube api y worker a ECR, y fija sus digests para runtime.
+# Construye y sube api y worker a ECR y escribe sus digests en
+# .tools/releases/latest.json ({"images":{"api":…,"worker":…}}), que
+# en-corto-infra aplica en runtime (repository_dispatch images-published).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 for tool in aws docker git python3; do command -v "$tool" >/dev/null; done
+: "${IMAGE_REPOSITORIES:?Falta IMAGE_REPOSITORIES (output image_repositories del stack foundation de en-corto-infra)}"
 bash scripts/aws/assert-temporary-credentials.sh
 if [[ -n "$(git status --porcelain)" ]]; then
   echo 'Publica desde un checkout limpio y con los cambios comprometidos para identificar la versión.' >&2
   exit 1
 fi
-# En CI el rol de imágenes no lee estado: recibe los repositorios por entorno.
-repos="${IMAGE_REPOSITORIES:-$(.tools/bin/terraform -chdir=infra/aws/foundation output -json image_repositories)}"
+repos="$IMAGE_REPOSITORIES"
 release=$(git rev-parse HEAD)
 registry=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["api"].split("/")[0])' "$repos")
 if [[ ! "$registry" =~ ^[0-9]{12}\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]]; then
@@ -40,9 +42,9 @@ payload = json.dumps({'images': {'api': api, 'worker': worker}}, indent=2) + '\n
 manifest = hashlib.sha256(payload.encode()).hexdigest()[:12]
 archive = pathlib.Path(f'.tools/releases/{release}-{manifest}.tfvars.json')
 archive.write_text(payload)
-target = pathlib.Path('infra/aws/runtime/release.auto.tfvars.json')
+target = pathlib.Path('.tools/releases/latest.json')
 temporary = target.with_suffix('.tmp')
 temporary.write_text(payload)
 temporary.replace(target)
-print(f'Release {release}: imágenes publicadas; manifiesto {archive}; falta plan/apply de runtime.')
+print(f'Release {release}: imágenes publicadas; manifiesto {target}; falta aplicar runtime en en-corto-infra.')
 PY
