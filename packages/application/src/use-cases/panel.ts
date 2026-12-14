@@ -17,6 +17,22 @@ export function normalizePhone(raw: string): string | null {
   return /^\d{10}$/.test(local) ? local : null;
 }
 
+/**
+ * Forma canónica del número de WhatsApp de una operadora: un celular de
+ * México llega como `52…` o `521…` (y la app manda 10 dígitos); los tres dan
+ * `52` + 10 dígitos, así un mismo teléfono tiene un solo operatorId. Otros
+ * países quedan con sus dígitos tal cual. Se usa en cada frontera (código,
+ * alta, operators.resolve, entrada de Kapso) con API_V1=on.
+ */
+export function canonicalWhatsAppPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  const local =
+    /^(52|521)\d{10}$/.test(digits) || /^\d{10}$/.test(digits)
+      ? normalizePhone(digits)
+      : null;
+  return local ? `52${local}` : digits;
+}
+
 export type PanelPatientInput = {
   alias: string;
   phone: string;

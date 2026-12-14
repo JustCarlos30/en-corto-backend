@@ -1,4 +1,5 @@
 import type { PaymentStore } from "@encorto/application";
+import { ObjectId } from "mongodb";
 import { normalize, options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
@@ -29,6 +30,8 @@ export function patientOperations({
             operatorId,
             updatedAt: now,
           },
+          // Id opaco para la API v1, fijo desde el alta.
+          $setOnInsert: { publicId: new ObjectId().toHexString() },
         },
         { ...options, upsert: true },
       );

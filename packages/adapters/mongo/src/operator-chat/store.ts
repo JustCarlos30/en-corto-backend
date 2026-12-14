@@ -100,6 +100,9 @@ export async function openOperatorChatStore(
       const record = await collection.findOneAndUpdate(
         {
           ...scope,
+          // Los mensajes de la app los atiende su propio procesador: nunca
+          // se contestan por WhatsApp (chat/app-queue.ts).
+          channel: { $ne: "app" },
           status: "queued",
           createdAt: { $gt: new Date(now.getTime() - CLAIM_MS), $lte: now },
           sentAt: { $gt: new Date(now.getTime() - CLAIM_MS), $lte: now },

@@ -4,6 +4,7 @@ import { executeOperation } from "../operations/execute.js";
 import { prepareDrafts } from "../operations/handlers/drafts.js";
 import { memoryProblem } from "../operations/memory.js";
 import type { AssistantOperation, Operation } from "../operations/operation.js";
+import type { PlanStep, PlanStepResult } from "../ports/assistant-store.js";
 import type { AssistantDeps } from "./assistant-skills.js";
 import { stepNumber } from "./conversation.js";
 
@@ -13,21 +14,12 @@ export async function executeAssistantOperation(
     operation: AssistantOperation;
     /** Sin plan vigente, un «Sí» o «No» suelto contesta una pregunta del asistente. */
     converse?: (text: string) => Promise<string>;
+    /** Tras aprobar o rechazar: avisar `plan.updated` a la app (best effort). */
+    planChanged?: () => Promise<void>;
   },
 ): Promise<string> {
   const op = d.operation;
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
-  const run = (operation: Operation) =>
-    executeOperation({
-      operation,
-      task: d.task,
-      store: d.store,
-      gateway: d.gateway,
-      allowed: d.allowed,
-      now: d.now,
-      simulated: d.simulated,
-      ...(d.offer ? { offer: d.offer } : {}),
-    });
   switch (op.kind) {
     case "remember": {
       const problem = memoryProblem(op.subject, op.fact);
@@ -47,15 +39,14 @@ export async function executeAssistantOperation(
             .join("\n")}\nPara borrar: Olvida ID`;
     }
     case "discardPlan": {
-      // Reclamar sin ejecutar: el plan queda sin pasos pendientes, de forma atómica.
-      const steps = await d.assistant.claimPlanSteps(
+      // Descartar sin ejecutar: el plan queda sin pasos pendientes, de forma atómica.
+      const discarded = await d.assistant.rejectPlan(
         d.task.operatorId,
-        "all",
         d.now(),
       );
-      if (steps.length === 0 && op.text && d.converse)
-        return d.converse(op.text);
-      return steps.length === 0
+      if (discarded === 0 && op.text && d.converse) return d.converse(op.text);
+      if (discarded > 0) await d.planChanged?.().catch(() => undefined);
+      return discarded === 0
         ? "No hay un plan pendiente."
         : "👌 Listo, no envié nada.";
     }
@@ -69,69 +60,109 @@ export async function executeAssistantOperation(
         return d.converse(op.text);
       if (steps.length === 0)
         return "No hay un plan vigente con esos pasos pendientes. Pide uno nuevo.";
-      const lines: string[] = [];
-      for (const step of steps) {
-        if (!(await d.allowed())) {
-          lines.push("⚠️ Sesión vencida; los pasos restantes no se ejecutaron.");
-          break;
-        }
-        let result: string;
-        if (step.kind === "charge")
-          result = await run({ kind: "approve", ids: [step.chargeId] });
-        else if (step.kind === "chargeNew") {
-          // El alta va antes en el mismo plan; si no se guardó, esto lo dice.
-          const prepared = await prepareDrafts({
-            entries: [step.entry],
-            task: d.task,
-            store: d.store,
-            allowed: d.allowed,
-            now: d.now,
-          });
-          result =
-            "error" in prepared
-              ? `⚠️ No cobré a *${step.entry.query}*: ${prepared.error}`
-              : await run({
-                  kind: "approve",
-                  ids: prepared.charges.map((c) => c.id),
-                });
-        } else if (step.kind === "remind")
-          result = await run({ kind: "remind", id: step.id, at: step.at });
-        else if (step.kind === "attendance")
-          result = await run({
-            kind: "attendance",
-            id: step.id,
-            value: step.value,
-          });
-        else if (step.kind === "patient")
-          result = await run({
-            kind: "patient",
-            alias: step.alias,
-            phone: step.phone,
-            consent: step.consent,
-          });
-        else if (step.kind === "move")
-          result = d.move
-            ? await d.move(step)
-            : "⚠️ No puedo mover citas en este consultorio.";
-        else if (step.kind === "event")
-          result = d.calendar
-            ? await d.calendar.createEvent(step)
-            : `📅 El calendario ya no está conectado; no agendé *${step.title}*.`;
-        else {
-          const problem = memoryProblem(step.subject, step.fact);
-          result = problem ?? (await saveMemory(d, step.subject, step.fact));
-        }
-        lines.push(
-          steps.length === 1 ? result : `${stepNumber(step.n)} ${result}`,
-        );
-      }
+      const results = await runPlanSteps(d, steps);
+      // El historial del plan (GET /v1/plans) no debe tumbar la respuesta.
+      await d.assistant
+        .recordPlanResults(d.task.operatorId, results)
+        .catch(() => undefined);
+      await d.planChanged?.().catch(() => undefined);
+      const lines = results.map((r) =>
+        steps.length === 1 ? r.result : `${stepNumber(r.n)} ${r.result}`,
+      );
+      if (results.length < steps.length)
+        lines.push("⚠️ Sesión vencida; los pasos restantes no se ejecutaron.");
       return lines.join("\n");
     }
   }
 }
 
+/** Un resultado que empieza con aviso es un paso que no se hizo. */
+const failed = (text: string) =>
+  /^(SIMULACIÓN\. )?⚠️/.test(text) ||
+  text.startsWith("📅 El calendario ya no está conectado");
+
+/**
+ * Ejecuta pasos ya reclamados de un plan aprobado, en orden. Es lo que hace el
+ * «Sí» de WhatsApp y lo mismo que corre el worker para una aprobación desde la
+ * app. Si la sesión vence, para y no devuelve los pasos que faltaban.
+ */
+export async function runPlanSteps(
+  d: Omit<AssistantDeps, "sources" | "connect" | "linkGoogle">,
+  steps: readonly PlanStep[],
+): Promise<PlanStepResult[]> {
+  const run = (operation: Operation) =>
+    executeOperation({
+      operation,
+      task: d.task,
+      store: d.store,
+      gateway: d.gateway,
+      allowed: d.allowed,
+      now: d.now,
+      simulated: d.simulated,
+      ...(d.offer ? { offer: d.offer } : {}),
+    });
+  const results: PlanStepResult[] = [];
+  for (const step of steps) {
+    if (!(await d.allowed())) break;
+    let result: string;
+    if (step.kind === "charge")
+      result = await run({ kind: "approve", ids: [step.chargeId] });
+    else if (step.kind === "chargeNew") {
+      // El alta va antes en el mismo plan; si no se guardó, esto lo dice.
+      // Un id por paso: dos altas con cobro en el mismo plan no comparten borrador.
+      // Un id por paso: `chargeNewDraftId(task.id, n)`.
+      const prepared = await prepareDrafts({
+        entries: [step.entry],
+        task: { ...d.task, id: `${d.task.id}:${step.n}` },
+        store: d.store,
+        allowed: d.allowed,
+        now: d.now,
+      });
+      result =
+        "error" in prepared
+          ? `⚠️ No cobré a *${step.entry.query}*: ${prepared.error}`
+          : await run({
+              kind: "approve",
+              ids: prepared.charges.map((c) => c.id),
+            });
+    } else if (step.kind === "remind")
+      result = await run({ kind: "remind", id: step.id, at: step.at });
+    else if (step.kind === "attendance")
+      result = await run({
+        kind: "attendance",
+        id: step.id,
+        value: step.value,
+      });
+    else if (step.kind === "patient")
+      result = await run({
+        kind: "patient",
+        alias: step.alias,
+        phone: step.phone,
+        consent: step.consent,
+      });
+    else if (step.kind === "move")
+      result = d.move
+        ? await d.move(step)
+        : "⚠️ No puedo mover citas en este consultorio.";
+    else if (step.kind === "event")
+      result = d.calendar
+        ? await d.calendar.createEvent(step)
+        : `📅 El calendario ya no está conectado; no agendé *${step.title}*.`;
+    else {
+      const problem = memoryProblem(step.subject, step.fact);
+      result = problem ?? (await saveMemory(d, step.subject, step.fact));
+    }
+    results.push({
+      n: step.n,
+      state: failed(result) ? "failed" : "done",
+      result,
+    });
+  }
+  return results;
+}
+
 async function saveMemory(
-  d: AssistantDeps,
+  d: Pick<AssistantDeps, "now" | "task" | "assistant">,
   subject: string,
   fact: string,
 ): Promise<string> {

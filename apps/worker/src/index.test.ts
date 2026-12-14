@@ -4,6 +4,37 @@ import { describe, expect, it, vi } from "vitest";
 import { runWorker } from "./index.js";
 
 describe("worker loop", () => {
+  it("corre las tareas de la API v1 (chat de la app, push, códigos, banco)", async () => {
+    const controller = new AbortController();
+    const store: TemplateStore = {
+      insert: vi.fn(),
+      get: vi.fn(),
+      claim: vi.fn(),
+      finish: vi.fn(),
+    };
+    const processAppChat = vi.fn(async () => true);
+    const processPush = vi.fn(async () => {});
+    const processBanks = vi.fn(async () => false);
+    const processOtp = vi.fn(async () => {
+      controller.abort();
+      return true;
+    });
+    await runWorker({
+      store,
+      mode: "preview",
+      sender: null,
+      processAppChat,
+      processPush,
+      processBanks,
+      processOtp,
+      templatesEnabled: false,
+      pollMs: 1,
+      signal: controller.signal,
+    });
+    for (const task of [processAppChat, processPush, processBanks, processOtp])
+      expect(task).toHaveBeenCalledTimes(1);
+  });
+
   it("runs chat independently of login without claiming generic template jobs", async () => {
     const controller = new AbortController();
     const store: TemplateStore = {
