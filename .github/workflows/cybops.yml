@@ -163,7 +163,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@9.15.0 --activate
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @yacayo/adapter-mongo... build
+          pnpm --filter @encorto/adapter-mongo... build
       - name: Require real Mongo and run persistent access, exchange and chat contracts
         env:
           MONGO_AUTH_TEST_URI: mongodb://127.0.0.1:${{ job.services.mongo.ports['27017'] }}/cybops_auth
@@ -177,7 +177,7 @@ jobs:
           # Don't silently pass with only the mocked suite if an integration file is missing.
           suites=(src/business-access.test.ts src/business-exchange-limit.test.ts src/operator-chat.test.ts)
           for suite in "${suites[@]}"; do test -s "packages/adapters/mongo/$suite"; done
-          pnpm --filter @yacayo/adapter-mongo exec vitest run "${suites[@]}"
+          pnpm --filter @encorto/adapter-mongo exec vitest run "${suites[@]}"
 
   required:
     name: CybOps / resultado

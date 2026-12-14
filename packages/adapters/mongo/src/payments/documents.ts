@@ -3,7 +3,7 @@ import type {
   Patient,
   PaymentEvent,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { MongoServerError } from "mongodb";
 
 // Documentos persistidos de pagos y utilidades compartidas por las operaciones.

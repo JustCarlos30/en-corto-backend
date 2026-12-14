@@ -3,7 +3,7 @@ import {
   type OperatorChatStore,
   type TestMode,
   WA_MESSAGE_ID,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
 import type { LoginRequest } from "../business-access/records.js";
 import { ensureChatIndexes } from "./indexes.js";

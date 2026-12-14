@@ -1,4 +1,4 @@
-import type { TemplateName } from "@yacayo/domain";
+import type { TemplateName } from "@encorto/domain";
 
 export interface TemplateSender {
   /** The adapter owns the single configured destination. */

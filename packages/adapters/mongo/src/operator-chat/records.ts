@@ -1,4 +1,8 @@
-import type { Operation, OperatorCommand, TestMode } from "@yacayo/application";
+import type {
+  Operation,
+  OperatorCommand,
+  TestMode,
+} from "@encorto/application";
 
 // Comando de chat del operador persistido y parámetros de reclamo/retención.
 export type ChatRecord = {

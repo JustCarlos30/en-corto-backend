@@ -7,8 +7,8 @@ RUN pnpm fetch --frozen-lockfile --ignore-scripts
 FROM deps AS build
 COPY . .
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts
-RUN pnpm --filter @yacayo/worker... build
-RUN npm_config_ignore_scripts=true pnpm --filter @yacayo/worker deploy --prod /out
+RUN pnpm --filter @encorto/worker... build
+RUN npm_config_ignore_scripts=true pnpm --filter @encorto/worker deploy --prod /out
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 RUN apk add --no-cache libstdc++ ca-certificates && addgroup -g 1000 node && adduser -D -H -u 1000 -G node node

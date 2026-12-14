@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { Charge } from "@yacayo/application";
+import type { Charge } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import { createPeyGateway, createPeyReceiver } from "./index.js";
 const now = new Date("2026-12-08T12:00:00Z");

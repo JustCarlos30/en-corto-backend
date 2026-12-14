@@ -2,7 +2,7 @@
 // pago CoDi, recibir el comprobante, confirmar asistencia o reagendar.
 // El paciente solo elige entre opciones que fijó la operadora (monto total o
 // anticipo, horarios libres); mover una cita siempre lo aprueba ella con «Sí».
-import { type Charge, type FlowStep, formatPesos } from "@yacayo/domain";
+import { type Charge, type FlowStep, formatPesos } from "@encorto/domain";
 import { formatPhone, formatWhen } from "../operations/handlers/drafts.js";
 import type {
   PatientInboxMessage,

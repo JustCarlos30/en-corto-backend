@@ -1,4 +1,4 @@
-import type { BusinessAuthStore } from "@yacayo/application";
+import type { BusinessAuthStore } from "@encorto/application";
 import type { Db } from "mongodb";
 import { openBusinessExchangeLimit } from "./exchange-limit.js";
 import { ensureLoginIndexes } from "./indexes.js";

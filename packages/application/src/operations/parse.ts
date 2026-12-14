@@ -3,7 +3,7 @@ import {
   moneyMinor,
   validDay,
   validInstant,
-} from "@yacayo/domain";
+} from "@encorto/domain";
 import { CONNECTION_PROVIDERS } from "../ports/connection-store.js";
 import { memoryProblem } from "./memory.js";
 import {

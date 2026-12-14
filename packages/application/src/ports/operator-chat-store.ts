@@ -1,4 +1,4 @@
-import type { JobOutcome, TemplateJob, TemplateName } from "@yacayo/domain";
+import type { JobOutcome, TemplateJob, TemplateName } from "@encorto/domain";
 import type { Operation } from "../operations/operation.js";
 
 export type OperatorCommand =

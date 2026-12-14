@@ -4,12 +4,12 @@ import type {
   ChatTurn,
   PlanStep,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import {
   CONVERSATION_MS,
   CONVERSATION_TURNS,
   TURN_CHARS,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Db } from "mongodb";
 import { memoryIndexes, memoryStore } from "./memory.js";
 

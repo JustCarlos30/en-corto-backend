@@ -1,4 +1,4 @@
-import type { McpServerSpec } from "@yacayo/application";
+import type { McpServerSpec } from "@encorto/application";
 import { field, text } from "./http.js";
 
 // Google Calendar por su servidor MCP oficial (ADR 0018). Dos herramientas

@@ -1,4 +1,4 @@
-import type { BusinessAuthStore } from "@yacayo/application";
+import type { BusinessAuthStore } from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
 
 type ExchangeWindow = {

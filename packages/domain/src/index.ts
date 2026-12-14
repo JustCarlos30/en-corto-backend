@@ -1,4 +1,4 @@
-export const packageName = "@yacayo/domain";
+export const packageName = "@encorto/domain";
 
 export {
   type JobOutcome,

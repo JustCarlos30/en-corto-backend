@@ -6,7 +6,7 @@ import {
   listPanelPatients,
   panelAgenda,
   savePanelPatients,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { businessSessions } from "../../business-access.js";
 import { panelPage, panelScript, panelStyle } from "../../panel-page.js";
 import { readRawBody } from "../body.js";

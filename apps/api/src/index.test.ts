@@ -1,5 +1,5 @@
 import type { AddressInfo } from "node:net";
-import type { TemplateJob, TemplateStore } from "@yacayo/application";
+import type { TemplateJob, TemplateStore } from "@encorto/application";
 import { afterEach, describe, expect, it } from "vitest";
 import { type ApiDependencies, createApi } from "./index.js";
 

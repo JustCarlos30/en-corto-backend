@@ -3,7 +3,7 @@ import {
   enqueueTemplateTest,
   isTemplateName,
   templates,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { authorized } from "../bearer.js";
 import { readBody } from "../body.js";
 import { HttpError, reply } from "../respond.js";

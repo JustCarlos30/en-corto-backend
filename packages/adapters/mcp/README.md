@@ -1,8 +1,8 @@
-# @yacayo/adapter-mcp
+# @encorto/adapter-mcp
 
 > Cliente MCP mínimo sobre Streamable HTTP para llamar herramientas de servidores remotos con el token de cada consultorio. Sin SDK.
 
-**Capa:** adaptador · **Depende de:** `@yacayo/application` (puerto `McpCaller`) · **Decisión:** [0018](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0018-conexiones-mcp.md)
+**Capa:** adaptador · **Depende de:** `@encorto/application` (puerto `McpCaller`) · **Decisión:** [0018](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0018-conexiones-mcp.md)
 
 | Export | Qué hace |
 | --- | --- |

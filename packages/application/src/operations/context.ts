@@ -1,4 +1,4 @@
-import type { Charge } from "@yacayo/domain";
+import type { Charge } from "@encorto/domain";
 import type { ChatTask } from "../ports/operator-chat-store.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";

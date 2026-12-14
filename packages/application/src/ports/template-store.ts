@@ -1,4 +1,4 @@
-import type { JobOutcome, TemplateJob, TestMode } from "@yacayo/domain";
+import type { JobOutcome, TemplateJob, TestMode } from "@encorto/domain";
 
 export interface TemplateStore {
   insert(job: TemplateJob): Promise<void>;

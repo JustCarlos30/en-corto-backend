@@ -4,7 +4,7 @@ import type {
   TemplateJob,
   TemplateStore,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Collection } from "mongodb";
 import { type StoredJob, type Tenant, publicJob } from "./documents.js";
 

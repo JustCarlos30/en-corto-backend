@@ -1,4 +1,4 @@
-import type { Attendance } from "@yacayo/domain";
+import type { Attendance } from "@encorto/domain";
 import type { ConnectionProvider } from "../ports/connection-store.js";
 
 /** Operación de pagos ya validada a partir de un mensaje de la operadora. */

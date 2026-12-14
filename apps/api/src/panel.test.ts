@@ -4,8 +4,8 @@ import type {
   PanelConnection,
   PanelMemoryStore,
   PanelStore,
-} from "@yacayo/application";
-import type { Charge } from "@yacayo/application";
+} from "@encorto/application";
+import type { Charge } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createExchangeGate } from "./business-access.js";
 import { createApi } from "./index.js";

@@ -3,7 +3,7 @@ import type {
   IncomingTestReply,
   TemplateStore,
   TestReplyStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type ApiDependencies,

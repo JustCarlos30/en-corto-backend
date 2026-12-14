@@ -1,8 +1,8 @@
-# @yacayo/adapter-google
+# @encorto/adapter-google
 
 > OAuth de Google Calendar y la lista de herramientas permitidas de su servidor MCP (leer, y crear citas solo tras aprobación). OAuth por REST directo, sin SDK. El cifrado de tokens vive en [`adapter-cipher`](../cipher/README.md).
 
-**Capa:** adaptador · **Depende de:** `@yacayo/application` (puertos `OAuthProvider`, `ConnectedSkill`) · **Contrato:** [Google](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/integrations/google.md) · **Decisión:** [0015](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0015-conexiones-oauth.md)
+**Capa:** adaptador · **Depende de:** `@encorto/application` (puertos `OAuthProvider`, `ConnectedSkill`) · **Contrato:** [Google](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/integrations/google.md) · **Decisión:** [0015](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0015-conexiones-oauth.md)
 
 | Export | Qué hace |
 | --- | --- |

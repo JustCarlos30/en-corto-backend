@@ -1,4 +1,4 @@
-import type { TemplateJob, TemplateName, TestMode } from "@yacayo/domain";
+import type { TemplateJob, TemplateName, TestMode } from "@encorto/domain";
 import type { TemplateStore } from "../ports/template-store.js";
 
 export async function enqueueTemplateTest(

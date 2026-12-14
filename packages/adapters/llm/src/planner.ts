@@ -3,7 +3,7 @@ import {
   MAX_PLAN_STEPS,
   type PlannerRequest,
   type PlannerResult,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 // Planner del asistente (ADR 0014) con Claude: un loop corto de consultas de
 // solo lectura que termina en la herramienta `responder`. Pensado para un

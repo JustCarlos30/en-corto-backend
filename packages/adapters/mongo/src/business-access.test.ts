@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BUSINESS_SESSION_MS, LOGIN_LINK_MS } from "@yacayo/application";
+import { BUSINESS_SESSION_MS, LOGIN_LINK_MS } from "@encorto/application";
 import { type Db, MongoClient, MongoServerError } from "mongodb";
 import {
   afterAll,

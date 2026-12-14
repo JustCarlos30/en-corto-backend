@@ -2,7 +2,7 @@ import type {
   TestMode,
   TestReplyStore,
   TestReplySummary,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
 
 type StoredReply = Omit<

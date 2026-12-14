@@ -1,10 +1,10 @@
-import { createGoogleLogin } from "@yacayo/adapter-google";
+import { createGoogleLogin } from "@encorto/adapter-google";
 import {
   type WebLoginStore,
   completeGoogleLogin,
   startGoogleLogin,
-} from "@yacayo/application";
-import type { readApiConfig } from "@yacayo/config";
+} from "@encorto/application";
+import type { readApiConfig } from "@encorto/config";
 import type { ApiDependencies } from "./http/types.js";
 
 type Config = NonNullable<ReturnType<typeof readApiConfig>["connections"]>;

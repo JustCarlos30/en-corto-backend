@@ -1,4 +1,4 @@
-import type { PaymentStore } from "@yacayo/application";
+import type { PaymentStore } from "@encorto/application";
 import type { Db } from "mongodb";
 import { chargeOperations } from "./charges.js";
 import type { Scope } from "./documents.js";

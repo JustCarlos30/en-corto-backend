@@ -3,7 +3,7 @@ import type {
   TemplateSender,
   TemplateStore,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { processTemplates } from "./tasks/templates.js";
 
 export interface WorkerDependencies {

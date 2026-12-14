@@ -2,7 +2,7 @@ import type {
   PatientInbox,
   PatientInboxMessage,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Db } from "mongodb";
 import { duplicate, options } from "./payments/documents.js";
 

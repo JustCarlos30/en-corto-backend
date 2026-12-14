@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import type { GoogleLoginResult } from "@yacayo/application";
+import type { GoogleLoginResult } from "@encorto/application";
 import type {
   BusinessApiAccess,
   businessSessions,

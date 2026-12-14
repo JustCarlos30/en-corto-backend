@@ -1,4 +1,4 @@
-import { PATIENT_BUTTON_ID, type PatientInput } from "@yacayo/application";
+import { PATIENT_BUTTON_ID, type PatientInput } from "@encorto/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { createKapsoReceiver } from "./receiver.js";
 import { validKapsoSignature } from "./signature.js";

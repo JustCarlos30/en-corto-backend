@@ -1,5 +1,5 @@
 {
-  "name": "@yacayo/adapter-cipher",
+  "name": "@encorto/adapter-cipher",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@yacayo/application": "workspace:*"
+    "@encorto/application": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

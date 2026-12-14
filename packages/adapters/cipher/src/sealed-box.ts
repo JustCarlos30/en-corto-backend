@@ -16,7 +16,7 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import type { Sealed, TokenCipher } from "@yacayo/application";
+import type { Sealed, TokenCipher } from "@encorto/application";
 
 const INFO = Buffer.from("encorto.oauth.sealed-box.v1");
 const SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex");

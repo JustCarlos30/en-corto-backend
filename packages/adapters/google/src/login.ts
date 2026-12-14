@@ -1,4 +1,4 @@
-import type { GoogleLoginProvider } from "@yacayo/application";
+import type { GoogleLoginProvider } from "@encorto/application";
 import { type Transport, call, text } from "./http.js";
 
 // Entrar con Google (ADR 0020): OpenID Connect, code flow con PKCE S256,

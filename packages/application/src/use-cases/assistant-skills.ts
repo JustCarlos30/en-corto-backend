@@ -2,7 +2,7 @@
 //
 // - Persona: ASSISTANT_PERSONA, versionada aquí y probada; no la cambia el modelo.
 // - Skills: ASSISTANT_SKILLS, catálogo cerrado de consultas de solo lectura.
-import type { Charge } from "@yacayo/domain";
+import type { Charge } from "@encorto/domain";
 import { executeOperation } from "../operations/execute.js";
 import { formatPhone } from "../operations/handlers/drafts.js";
 import {

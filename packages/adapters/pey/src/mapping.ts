@@ -2,7 +2,7 @@ import {
   type PaymentEvent,
   type PaymentTransaction,
   moneyMinor,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { idPattern, obj } from "./shared.js";
 
 // Traducción de payloads de PEY a los tipos del puerto de pagos.

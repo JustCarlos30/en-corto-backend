@@ -1,5 +1,5 @@
-import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
-import { createGoogleCalendarOAuth } from "@yacayo/adapter-google";
+import { createSealedBoxCipher } from "@encorto/adapter-cipher";
+import { createGoogleCalendarOAuth } from "@encorto/adapter-google";
 import {
   type ConnectionCloseQueue,
   type ConnectionStore,
@@ -10,8 +10,8 @@ import {
   panelConnections,
   requestPanelDisconnect,
   startConnection,
-} from "@yacayo/application";
-import type { readApiConfig } from "@yacayo/config";
+} from "@encorto/application";
+import type { readApiConfig } from "@encorto/config";
 import type { ApiDependencies } from "./http/types.js";
 
 type Config = NonNullable<ReturnType<typeof readApiConfig>["connections"]>;

@@ -1,4 +1,4 @@
-import type { ChatTask } from "@yacayo/application";
+import type { ChatTask } from "@encorto/application";
 import { expect, it, vi } from "vitest";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";

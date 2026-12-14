@@ -1,4 +1,4 @@
-import type { TemplateName, TemplateSender } from "@yacayo/application";
+import type { TemplateName, TemplateSender } from "@encorto/application";
 import { KAPSO_API } from "./http.js";
 
 // Envío de plantillas aprobadas al chat de prueba configurado.

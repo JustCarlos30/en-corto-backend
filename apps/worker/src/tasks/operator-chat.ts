@@ -3,7 +3,7 @@ import {
   type TestMode,
   type TestReplyStore,
   processNextOperatorCommand,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 type CommandDeps = Parameters<typeof processNextOperatorCommand>[0];
 

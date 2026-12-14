@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isTemplateName, templates } from "./index.js";
 
-describe("@yacayo/domain", () => {
+describe("@encorto/domain", () => {
   it("solo acepta los dos nombres exactos de plantilla", () => {
     expect(isTemplateName("recordatorio")).toBe(true);
     expect(isTemplateName("confirmacion")).toBe(true);

@@ -1,4 +1,4 @@
-import { paymentMatches } from "@yacayo/domain";
+import { paymentMatches } from "@encorto/domain";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 

@@ -1,6 +1,6 @@
 // Mensaje libre → plan numerado. Lo que escribe queda pendiente de aprobación.
 import { createHash } from "node:crypto";
-import { type Attendance, formatPesos } from "@yacayo/domain";
+import { type Attendance, formatPesos } from "@encorto/domain";
 import {
   type SkippedDraft,
   formatPhone,

@@ -4,7 +4,7 @@ import {
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
   type TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Db } from "mongodb";
 
 // Cuentas de la plataforma (ADR 0017): no van por consultorio, van por número del bot.

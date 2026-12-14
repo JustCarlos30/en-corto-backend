@@ -1,4 +1,4 @@
-import { formatPesos } from "@yacayo/domain";
+import { formatPesos } from "@encorto/domain";
 import type {
   Account,
   AccountProfile,

@@ -1,5 +1,5 @@
 // Aprobación, cancelación, reconciliación y estado de cobros existentes.
-import { type Charge, formatPesos } from "@yacayo/domain";
+import { type Charge, formatPesos } from "@encorto/domain";
 import type { CreationResult } from "../../ports/payment-gateway.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";

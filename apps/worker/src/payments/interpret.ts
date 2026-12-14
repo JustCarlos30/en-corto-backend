@@ -3,7 +3,7 @@ import {
   type ConnectionProvider,
   executeOperation,
   planFromMessage,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { attachCepEvidence } from "./cep-evidence.js";
 import type { InterpretInput, PaymentPorts } from "./ports.js";
 

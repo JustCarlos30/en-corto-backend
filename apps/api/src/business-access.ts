@@ -7,7 +7,7 @@ import {
   type OperatorChatStore,
   type OperatorMessage,
   type OperatorRegistry,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 export interface BusinessApiAccess {
   businessId: string;

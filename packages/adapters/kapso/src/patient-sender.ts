@@ -2,7 +2,7 @@ import type {
   PatientMessage,
   PatientSender,
   PatientTemplate,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { KAPSO_API } from "./http.js";
 import { postKapso } from "./text-sender.js";
 

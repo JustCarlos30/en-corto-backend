@@ -1,5 +1,5 @@
 import type { AddressInfo } from "node:net";
-import type { TemplateStore, WebLoginStore } from "@yacayo/application";
+import type { TemplateStore, WebLoginStore } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import { createApi } from "./index.js";
 import { openOptionalWebLogin } from "./web-login.js";

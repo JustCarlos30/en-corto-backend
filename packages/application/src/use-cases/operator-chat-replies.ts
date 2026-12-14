@@ -1,5 +1,5 @@
 // Textos fijos del chat de operadora.
-import type { TemplateName } from "@yacayo/domain";
+import type { TemplateName } from "@encorto/domain";
 import type { ChatTemplateResult } from "../ports/operator-chat-store.js";
 
 export const promptLogin =
