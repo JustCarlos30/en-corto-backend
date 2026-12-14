@@ -305,3 +305,40 @@ export {
   memoryChatHistory,
   memoryEventOutbox,
 } from "./testing/memory.js";
+// Entrar, alta y push desde la app (API v1, D1-D3 y D5).
+export {
+  type AppIdentity,
+  type IdentityDeps,
+  type RequestOtpDeps,
+  type RequestOtpResult,
+  type TokenPair,
+  type VerifyOtpDeps,
+  type VerifyOtpResult,
+  appTokenDigest,
+  deliverNextOtp,
+  identifyAppPhone,
+  maskPhone,
+  newAppToken,
+  newOtpCode,
+  otpDigest,
+  refreshAppSession,
+  requestAppOtp,
+  revokeAppSession,
+  validOtpSecret,
+  verifyAppOtp,
+} from "./use-cases/app-auth.js";
+export {
+  type AppProfile,
+  appMe,
+  appProfile,
+  confirmAppSignup,
+  maskClabe,
+  saveSignupDraft,
+  signupDraft,
+} from "./use-cases/app-signup.js";
+export {
+  appDevice,
+  parseNotificationPatch,
+  registerAppDevice,
+} from "./use-cases/app-devices.js";
+export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";

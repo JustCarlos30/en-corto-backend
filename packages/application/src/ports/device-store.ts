@@ -16,7 +16,10 @@ export interface DeviceStore {
     sessionId?: string;
     now: Date;
   }): Promise<Device>;
-  remove(operatorId: string, expoToken: string): Promise<"removed" | "none">;
+  /** Borra un dispositivo por su `id` (DELETE /v1/devices/{id}), solo si es de esa operadora. */
+  remove(operatorId: string, deviceId: string): Promise<"removed" | "none">;
+  /** Sesión cerrada o revocada: sus dispositivos dejan de recibir push. */
+  removeForSession(sessionId: string): Promise<void>;
   /** Destinatarias de un evento: una operadora o todo el consultorio. */
   forEvent(businessId: string, operatorId?: string): Promise<Device[]>;
   /** Expo dijo DeviceNotRegistered: el token deja de usarse. */
