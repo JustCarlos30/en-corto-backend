@@ -186,7 +186,10 @@ export async function processNextBankRegistration(deps: {
     deps.log?.("registro de banco: error interno");
     return true;
   }
-  const saved = await deps.store.finishBank(account.operatorId, claim, bank);
+  const saved = await deps.store.finishBank(account.operatorId, claim, bank, {
+    clabe: account.profile?.clabe ?? "",
+    holder: account.profile?.holder ?? "",
+  });
   // Solo el ID opaco de la operadora y códigos; nada de CLABE ni nombres.
   deps.log?.(
     `registro de banco ${account.operatorId}: ${account.bank.status} → ${bank.status}${bank.reason ? ` (${bank.reason})` : ""}${saved ? "" : " [descartado: cambió la CLABE]"}`,

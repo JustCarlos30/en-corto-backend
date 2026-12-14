@@ -39,9 +39,10 @@ function storeWith(claim: Omit<BankClaim, "claim"> | null) {
   const finished: AccountBank[] = [];
   const store: BankRegistrationStore = {
     claimBank: vi.fn(async () => (claim ? { ...claim, claim: "tok" } : null)),
-    finishBank: vi.fn(async (_id, token, bank) => {
+    finishBank: vi.fn(async (_id, token, bank, registered) => {
       finished.push(bank);
-      return token === "tok";
+      // Solo el resultado de la CLABE que se registró.
+      return token === "tok" && registered.clabe === CLABE;
     }),
   };
   return { store, finished };
@@ -109,6 +110,30 @@ describe("registro de CLABE en pey", () => {
     });
     // Nunca datos personales en logs.
     expect(lines.join("\n")).not.toMatch(/0020100|Ana|5215511/);
+  });
+
+  it("escribe el resultado atado a la CLABE y el titular registrados", async () => {
+    const { store } = storeWith({
+      account: account({ status: "registrando" }),
+      stale: false,
+    });
+    await processNextBankRegistration({
+      store,
+      registrar: registrar({
+        register: vi.fn(async () => ({
+          status: "registered" as const,
+          peyId: PEY_ID,
+          codiStatus: "PENDING" as const,
+        })),
+      }),
+      now,
+    });
+    expect(store.finishBank).toHaveBeenCalledWith(
+      "op1",
+      "tok",
+      expect.objectContaining({ status: "pendiente" }),
+      { clabe: CLABE, holder: "Ana López" },
+    );
   });
 
   it("si pey la activa al momento, queda activa", async () => {

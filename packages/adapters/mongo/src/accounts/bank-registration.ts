@@ -8,9 +8,10 @@ import type {
 import type { Db, Filter } from "mongodb";
 
 // Cola del registro de CLABE en pey sobre la colección `accounts` (ADR 0017).
-// El reclamo vive dentro de `bank` (`claim`, `claimUntil`): cuando la API
-// cambia la CLABE, `setBank` reemplaza `bank` completo y el reclamo en curso
-// deja de valer, así que el resultado viejo nunca pisa el registro nuevo.
+// El reclamo vive dentro de `bank` (`claim`, `claimUntil`). Cuando la API
+// cambia la CLABE (PATCH /v1/me) el reclamo se borra y, además, `finishBank`
+// filtra por la CLABE y el titular que se registraron: el resultado viejo
+// nunca pisa el registro nuevo.
 
 /** `bank` como se guarda: el público más el reclamo del worker. */
 export type StoredBank = AccountBank & { claim?: string; claimUntil?: Date };
@@ -103,9 +104,18 @@ export async function openBankRegistrationStore(
         },
       };
     },
-    async finishBank(operatorId, claim, bank) {
+    async finishBank(operatorId, claim, bank, registered) {
       const result = await accounts.updateOne(
-        { _id: operatorId, mode, status: "activa", "bank.claim": claim },
+        {
+          _id: operatorId,
+          mode,
+          status: "activa",
+          "bank.claim": claim,
+          // Solo el resultado de la CLABE que se registró (PATCH /v1/me pudo
+          // cambiarla a media petición).
+          "profile.clabe": registered.clabe,
+          "profile.holder": registered.holder,
+        },
         { $set: { bank: publicBank(bank) } },
         options,
       );

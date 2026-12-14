@@ -61,12 +61,15 @@ export interface BankRegistrationStore {
    */
   claimBank(now: Date, leaseMs: number): Promise<BankClaim | null>;
   /**
-   * Escribe el resultado solo si el reclamo sigue vigente (si la CLABE cambió
-   * mientras tanto, `setBank` borró el reclamo y esto no hace nada).
+   * Escribe el resultado solo si el reclamo sigue vigente **y** la cuenta
+   * todavía tiene la CLABE y el titular que se registraron. Si la API los
+   * cambió mientras tanto (PATCH /v1/me o `setBank`), no hace nada: el
+   * resultado de la CLABE vieja nunca pisa el registro de la nueva.
    */
   finishBank(
     operatorId: string,
     claim: string,
     bank: AccountBank,
+    registered: { clabe: string; holder: string },
   ): Promise<boolean>;
 }

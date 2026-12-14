@@ -32,6 +32,20 @@ export function accountProfileWriter(
             // Cuenta nueva o titular nuevo: pey vuelve a registrarla.
             ...(resetBank ? { "bank.status": "por-registrar" } : {}),
           },
+          // Un registro en curso de la CLABE vieja deja de valer (el worker
+          // además filtra por CLABE al escribir el resultado).
+          ...(resetBank
+            ? {
+                $unset: {
+                  "bank.claim": "",
+                  "bank.claimUntil": "",
+                  "bank.nextAt": "",
+                  "bank.attempts": "",
+                  "bank.reason": "",
+                  "bank.codiStatus": "",
+                },
+              }
+            : {}),
         },
         { writeConcern: { w: "majority" }, timeoutMS: 2000 },
       );

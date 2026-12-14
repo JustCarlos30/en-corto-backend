@@ -3,6 +3,7 @@ import type { AccountProfile } from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openBankRegistrationStore } from "./accounts/bank-registration.js";
+import { accountProfileWriter } from "./accounts/profile.js";
 import { openAccountStore } from "./accounts/store.js";
 
 const profile: AccountProfile = {
@@ -14,6 +15,8 @@ const profile: AccountProfile = {
   holder: "Ana López",
 };
 const PEY_ID = "01JBAVWE4NS5TGXHWGMX3KH23Q";
+/** La CLABE y el titular que el worker mandó a pey. */
+const REG = { clabe: profile.clabe, holder: profile.holder };
 const LEASE = 120_000;
 
 const uri = process.env.MONGO_AUTH_TEST_URI;
@@ -62,16 +65,21 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
     expect(await banks.claimBank(now, LEASE)).toBeNull();
     expect((await accounts.get("b1"))?.bank).toEqual({ status: "registrando" });
 
-    expect(await banks.finishBank("b1", "otro", { status: "activa" })).toBe(
-      false,
-    );
     expect(
-      await banks.finishBank("b1", claimed?.claim as string, {
-        status: "pendiente",
-        peyId: PEY_ID,
-        nextAt: later(600_000).toISOString(),
-        registeredAt: now.toISOString(),
-      }),
+      await banks.finishBank("b1", "otro", { status: "activa" }, REG),
+    ).toBe(false);
+    expect(
+      await banks.finishBank(
+        "b1",
+        claimed?.claim as string,
+        {
+          status: "pendiente",
+          peyId: PEY_ID,
+          nextAt: later(600_000).toISOString(),
+          registeredAt: now.toISOString(),
+        },
+        REG,
+      ),
     ).toBe(true);
     expect((await accounts.get("b1"))?.bank).toMatchObject({
       status: "pendiente",
@@ -81,10 +89,15 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
     expect(await banks.claimBank(later(60_000), LEASE)).toBeNull();
     const poll = await banks.claimBank(later(600_000), LEASE);
     expect(poll?.account.bank).toMatchObject({ status: "pendiente" });
-    await banks.finishBank("b1", poll?.claim as string, {
-      status: "activa",
-      peyId: PEY_ID,
-    });
+    await banks.finishBank(
+      "b1",
+      poll?.claim as string,
+      {
+        status: "activa",
+        peyId: PEY_ID,
+      },
+      REG,
+    );
     expect((await accounts.get("b1"))?.bank).toEqual({
       status: "activa",
       peyId: PEY_ID,
@@ -103,14 +116,24 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
     });
     // El reclamo viejo ya no puede escribir.
     expect(
-      await banks.finishBank("b2", first?.claim as string, {
-        status: "activa",
-      }),
+      await banks.finishBank(
+        "b2",
+        first?.claim as string,
+        {
+          status: "activa",
+        },
+        REG,
+      ),
     ).toBe(false);
-    await banks.finishBank("b2", again?.claim as string, {
-      status: "pendiente-manual",
-      reason: "INCIERTO",
-    });
+    await banks.finishBank(
+      "b2",
+      again?.claim as string,
+      {
+        status: "pendiente-manual",
+        reason: "INCIERTO",
+      },
+      REG,
+    );
   });
 
   it("si la CLABE cambia a media petición, el resultado viejo se descarta", async () => {
@@ -120,10 +143,15 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
     expect(claimed?.account.operatorId).toBe("b3");
     await accounts.setBank("b3", { status: "por-registrar" });
     expect(
-      await banks.finishBank("b3", claimed?.claim as string, {
-        status: "activa",
-        peyId: PEY_ID,
-      }),
+      await banks.finishBank(
+        "b3",
+        claimed?.claim as string,
+        {
+          status: "activa",
+          peyId: PEY_ID,
+        },
+        REG,
+      ),
     ).toBe(false);
     expect((await accounts.get("b3"))?.bank).toEqual({
       status: "por-registrar",
@@ -142,5 +170,41 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
     expect(
       (await banks.claimBank(later(120_000), LEASE))?.account.bank,
     ).toMatchObject({ status: "registrando", attempts: 2 });
+  });
+
+  it("PATCH /me cambia la CLABE a media petición: el resultado viejo se descarta", async () => {
+    const accounts = await signup("b5");
+    const banks = await openBankRegistrationStore(db, "live");
+    // Otras cuentas de pruebas anteriores pueden estar en la cola.
+    let claimed = await banks.claimBank(later(LEASE * 20), LEASE);
+    for (let i = 0; i < 5 && claimed?.account.operatorId !== "b5"; i++)
+      claimed = await banks.claimBank(later(LEASE * 20), LEASE);
+    expect(claimed?.account.operatorId).toBe("b5");
+    const writer = accountProfileWriter(db, "live", accounts.get);
+    const changed = await writer.updateProfile(
+      "b5",
+      REG,
+      { ...profile, clabe: "002010077777777788" },
+      true,
+      later(LEASE * 20),
+    );
+    expect(changed?.bank).toEqual({ status: "por-registrar" });
+    // El worker termina con la CLABE vieja: no se aplica.
+    expect(
+      await banks.finishBank(
+        "b5",
+        claimed?.claim as string,
+        { status: "pendiente", peyId: PEY_ID },
+        REG,
+      ),
+    ).toBe(false);
+    expect((await accounts.get("b5"))?.bank).toEqual({
+      status: "por-registrar",
+    });
+    // La CLABE nueva se vuelve a registrar.
+    let next = await banks.claimBank(later(LEASE * 20), LEASE);
+    for (let i = 0; i < 5 && next?.account.operatorId !== "b5"; i++)
+      next = await banks.claimBank(later(LEASE * 20), LEASE);
+    expect(next?.account.profile?.clabe).toBe("002010077777777788");
   });
 });
