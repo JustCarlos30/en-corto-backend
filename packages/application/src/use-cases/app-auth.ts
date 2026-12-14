@@ -1,0 +1,292 @@
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
+import {
+  APP_ACCESS_MS,
+  APP_REFRESH_MS,
+  type AppSessionScope,
+  OTP_LENGTH,
+  OTP_MS,
+  OTP_RESEND_MS,
+  validAppToken,
+  validOtpCode,
+} from "@encorto/domain";
+import type { AccountStore } from "../ports/account-store.js";
+import type { AppSessionStore } from "../ports/app-session-store.js";
+import type { DeviceStore } from "../ports/device-store.js";
+import type { OtpSender, OtpStore } from "../ports/otp-store.js";
+
+// Entrar a la app con el teléfono (docs/api/DECISIONS.md, D1 y D2): código de
+// WhatsApp → par de tokens opacos. El store solo ve digests; el código viaja
+// una sola vez (plantilla de autenticación o `testCode` en preview).
+
+/** Digest SHA-256 (hex) con el que se guardan access y refresh. */
+export const appTokenDigest = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+
+/** Token opaco nuevo: 32 bytes en base64url (43 caracteres). */
+export const newAppToken = () => randomBytes(32).toString("base64url");
+
+/**
+ * HMAC del código atado al teléfono: el mismo código para otro teléfono no
+ * coincide, y un volcado de la colección no permite probar los 10^6 códigos
+ * sin el secreto.
+ */
+export function otpDigest(secret: string, phone: string, code: string) {
+  return createHmac("sha256", secret)
+    .update(JSON.stringify(["encorto.app.otp.v1", phone, code]))
+    .digest("hex");
+}
+
+/** Código de 6 dígitos con un generador criptográfico. */
+export const newOtpCode = () =>
+  String(randomInt(0, 10 ** OTP_LENGTH)).padStart(OTP_LENGTH, "0");
+
+/** «•••• 5678»: el teléfono nunca entra completo al log. */
+export const maskPhone = (phone: string) => `•••• ${phone.slice(-4)}`;
+
+/** Secreto del HMAC del código: 32+ bytes (APP_OTP_SECRET). */
+export const validOtpSecret = (secret: unknown): secret is string =>
+  typeof secret === "string" && Buffer.byteLength(secret.trim()) >= 32;
+
+export type TokenPair = {
+  accessToken: string;
+  accessExpiresAt: string;
+  refreshToken: string;
+  refreshExpiresAt: string;
+  scope: AppSessionScope;
+};
+
+function nextPair(now: Date) {
+  const accessToken = newAppToken();
+  const refreshToken = newAppToken();
+  const accessExpiresAt = new Date(now.getTime() + APP_ACCESS_MS);
+  const refreshExpiresAt = new Date(now.getTime() + APP_REFRESH_MS);
+  return {
+    tokens: { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt },
+    hashes: {
+      accessHash: appTokenDigest(accessToken),
+      refreshHash: appTokenDigest(refreshToken),
+      accessExpiresAt,
+      refreshExpiresAt,
+    },
+  };
+}
+
+const view = (
+  t: ReturnType<typeof nextPair>["tokens"],
+  scope: AppSessionScope,
+): TokenPair => ({
+  accessToken: t.accessToken,
+  accessExpiresAt: t.accessExpiresAt.toISOString(),
+  refreshToken: t.refreshToken,
+  refreshExpiresAt: t.refreshExpiresAt.toISOString(),
+  scope,
+});
+
+// ── Pedir código ────────────────────────────────────────────────────────────
+
+export type RequestOtpDeps = {
+  otp: OtpStore;
+  secret: string;
+  /** TEMPLATE_TEST_MODE=preview: el api genera el código y lo devuelve. */
+  preview: boolean;
+  /** Live: hay plantilla de autenticación aprobada (KAPSO_TEMPLATE_OTP). */
+  canSend: boolean;
+  /**
+   * ¿Vale la pena mandarle un código? (operadora o alta abierta). false = se
+   * descarta en silencio con la misma respuesta 202.
+   */
+  eligible: (phone: string, now: Date) => Promise<boolean>;
+  log?: (line: string) => void;
+};
+
+export type RequestOtpResult =
+  | {
+      status: "accepted";
+      expiresAt: string;
+      resendAfterSeconds: number;
+      testCode?: string;
+    }
+  | { status: "throttled"; retryAfterSeconds: number }
+  | { status: "unavailable" };
+
+export async function requestAppOtp(
+  deps: RequestOtpDeps,
+  phone: string,
+  now: Date,
+): Promise<RequestOtpResult> {
+  if (!deps.preview && !deps.canSend) return { status: "unavailable" };
+  const accepted = {
+    status: "accepted" as const,
+    expiresAt: new Date(now.getTime() + OTP_MS).toISOString(),
+    resendAfterSeconds: Math.ceil(OTP_RESEND_MS / 1000),
+  };
+  if (!(await deps.eligible(phone, now))) return accepted;
+  const request = await deps.otp.request(phone, now);
+  if (request.status === "throttled") return request;
+  if (!deps.preview) return accepted;
+  // Preview: nadie manda WhatsApp; el código sale en log y respuesta.
+  const code = newOtpCode();
+  const issued = await deps.otp.issue(
+    request.requestId,
+    otpDigest(deps.secret, phone, code),
+    now,
+    new Date(now.getTime() + OTP_MS),
+  );
+  if (!issued) return { status: "unavailable" };
+  (deps.log ?? console.info)(`OTP preview ${maskPhone(phone)}: ${code}`);
+  return { ...accepted, testCode: code };
+}
+
+// ── worker: mandar el código ────────────────────────────────────────────────
+
+/**
+ * Reclama un pedido, guarda el digest y manda el código. El digest se guarda
+ * antes de enviar: si WhatsApp lo entrega, el código ya sirve. Devuelve true
+ * si hubo trabajo (para que el bucle siga sin esperar).
+ */
+export async function deliverNextOtp(deps: {
+  otp: OtpStore;
+  sender: OtpSender;
+  secret: string;
+  now: () => Date;
+}): Promise<boolean> {
+  const now = deps.now();
+  const claimed = await deps.otp.claim(now);
+  if (!claimed) return false;
+  const code = newOtpCode();
+  const issued = await deps.otp.issue(
+    claimed.requestId,
+    otpDigest(deps.secret, claimed.phone, code),
+    now,
+    new Date(now.getTime() + OTP_MS),
+  );
+  if (issued) await deps.sender.send(claimed.phone, code);
+  return true;
+}
+
+// ── Verificar código ────────────────────────────────────────────────────────
+
+export type AppIdentity =
+  | { status: "operator"; operatorId: string }
+  | { status: "signup"; operatorId: string }
+  /** Prospecto que pasó el tope diario (ADR 0017). */
+  | { status: "limit" }
+  | { status: "none" };
+
+export type IdentityDeps = {
+  /**
+   * operatorIds posibles para el teléfono (10 dígitos), con el número tal
+   * como lo guarda WhatsApp (`52…`, `521…`). El primero es el canónico.
+   */
+  candidates: (phone: string) => { operatorId: string; waPhone: string }[];
+  /** Operadora activa (fija o cuenta), revalidada contra el registro. */
+  isOperator: (operatorId: string) => Promise<boolean>;
+  /** Alta abierta (BUSINESS_SIGNUP=on); sin esto solo entran operadoras. */
+  accounts?: AccountStore;
+};
+
+/** Teléfono → operadora activa, prospecto (alta) o nadie. */
+export async function identifyAppPhone(
+  deps: IdentityDeps,
+  phone: string,
+  now: Date,
+  options: { touch: boolean },
+): Promise<AppIdentity> {
+  const candidates = deps.candidates(phone);
+  for (const c of candidates)
+    if (await deps.isOperator(c.operatorId))
+      return { status: "operator", operatorId: c.operatorId };
+  const accounts = deps.accounts;
+  const first = candidates[0];
+  if (!accounts || !first) return { status: "none" };
+  // Prospecto que ya escribió por WhatsApp con otra forma del número.
+  let chosen = first;
+  for (const c of candidates) {
+    const found = await accounts.get(c.operatorId);
+    if (found?.status === "prospecto") {
+      chosen = c;
+      break;
+    }
+  }
+  if (!options.touch)
+    return { status: "signup", operatorId: chosen.operatorId };
+  // Mismo tope que el alta por chat: cuenta como un mensaje del prospecto.
+  const gate = await accounts.touch(chosen.operatorId, chosen.waPhone, now);
+  return gate === "limit"
+    ? { status: "limit" }
+    : { status: "signup", operatorId: chosen.operatorId };
+}
+
+export type VerifyOtpDeps = {
+  otp: OtpStore;
+  sessions: AppSessionStore;
+  secret: string;
+  identity: IdentityDeps;
+};
+
+export type VerifyOtpResult =
+  | { status: "ok"; pair: TokenPair }
+  | { status: "invalid" }
+  | { status: "limit" };
+
+export async function verifyAppOtp(
+  deps: VerifyOtpDeps,
+  input: { phone: string; code: string; label?: string },
+  now: Date,
+): Promise<VerifyOtpResult> {
+  if (!validOtpCode(input.code)) return { status: "invalid" };
+  const check = await deps.otp.verify(
+    input.phone,
+    otpDigest(deps.secret, input.phone, input.code),
+    now,
+  );
+  if (check.status !== "ok") return { status: "invalid" };
+  const who = await identifyAppPhone(deps.identity, input.phone, now, {
+    touch: true,
+  });
+  if (who.status === "none") return { status: "invalid" };
+  if (who.status === "limit") return { status: "limit" };
+  const scope: AppSessionScope = who.status;
+  const { tokens, hashes } = nextPair(now);
+  const label = input.label?.trim().slice(0, 60);
+  await deps.sessions.open({
+    operatorId: who.operatorId,
+    phone: input.phone,
+    scope,
+    ...(label ? { label } : {}),
+    ...hashes,
+    now,
+  });
+  return { status: "ok", pair: view(tokens, scope) };
+}
+
+// ── Renovar, salir y revocar ────────────────────────────────────────────────
+
+export async function refreshAppSession(
+  sessions: AppSessionStore,
+  refreshToken: string,
+  now: Date,
+): Promise<{ status: "ok"; pair: TokenPair } | { status: "invalid" }> {
+  if (!validAppToken(refreshToken)) return { status: "invalid" };
+  const { tokens, hashes } = nextPair(now);
+  const result = await sessions.rotate(
+    appTokenDigest(refreshToken),
+    hashes,
+    now,
+  );
+  // `reused` ya revocó la familia: para el cliente es lo mismo que inválido.
+  if (result.status !== "rotated") return { status: "invalid" };
+  return { status: "ok", pair: view(tokens, result.session.scope) };
+}
+
+/** Cierra una sesión propia y borra los dispositivos de push que registró. */
+export async function revokeAppSession(
+  deps: { sessions: AppSessionStore; devices?: DeviceStore },
+  sessionId: string,
+  operatorId: string,
+  now: Date,
+): Promise<"revoked" | "none"> {
+  const result = await deps.sessions.revoke(sessionId, operatorId, now);
+  if (result === "revoked") await deps.devices?.removeForSession(sessionId);
+  return result;
+}

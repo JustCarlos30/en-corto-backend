@@ -20,8 +20,15 @@ import {
   type Route,
   createClock,
 } from "./http/types.js";
+import { V1_OPERATIONS } from "./http/v1/registry.js";
+import { v1Route } from "./http/v1/router.js";
 
 export type { BusinessApiAccess } from "./business-access.js";
+export type {
+  OperatorCaller,
+  V1Caller,
+  V1Dependencies,
+} from "./http/v1/types.js";
 export type {
   ApiDependencies,
   PanelTenant,
@@ -55,14 +62,15 @@ export function createApi(deps: ApiDependencies) {
   }
   const clock = createClock(deps);
   const routes: Route[] = [peyWebhookRoute(deps, clock)];
-  if (deps.business) {
-    // Sin login con Google no hay forma de validar una sesión abierta con
-    // Google: businessSessions la rechaza (ADR 0020).
-    const sessions = businessSessions(
-      deps.business,
-      deps.mode,
-      deps.webLogin?.owner,
-    );
+  // Sin login con Google no hay forma de validar una sesión abierta con
+  // Google: businessSessions la rechaza (ADR 0020).
+  const sessions = deps.business
+    ? businessSessions(deps.business, deps.mode, deps.webLogin?.owner)
+    : undefined;
+  // /v1 solo existe si la composición lo pide; acepta la cookie del panel
+  // cuando hay business, y siempre el bearer de la app.
+  if (deps.v1) routes.push(v1Route(deps.v1, V1_OPERATIONS, clock, sessions));
+  if (deps.business && sessions) {
     routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
     if (deps.panel) {
       const platform: PanelTenant = {
@@ -81,7 +89,15 @@ export function createApi(deps: ApiDependencies) {
         ),
       );
       if (deps.webLogin)
-        routes.push(loginRoute(deps.business, deps.webLogin, sessions, clock));
+        routes.push(
+          loginRoute(
+            deps.business,
+            deps.webLogin,
+            sessions,
+            clock,
+            deps.trustProxyHops ?? 0,
+          ),
+        );
     }
     if (deps.connections)
       routes.push(

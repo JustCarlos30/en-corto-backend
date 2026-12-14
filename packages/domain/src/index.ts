@@ -21,3 +21,4 @@ export type {
 export type { PaymentEvent, PaymentTransaction } from "./payments/event.js";
 export { formatPesos, moneyMinor } from "./payments/money.js";
 export { paymentMatches } from "./payments/match.js";
+export * from "./app/index.js";

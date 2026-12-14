@@ -17,7 +17,8 @@
     "secrets:scan": ".tools/bin/gitleaks git . --config .gitleaks.toml --ignore-gitleaks-allow --redact=100 --no-banner",
     "setup:tools": "bash scripts/setup-gitleaks.sh",
     "prepare": "lefthook install",
-    "oauth:keys": "node scripts/oauth-keys.mjs"
+    "oauth:keys": "node scripts/oauth-keys.mjs",
+    "migrate:phones": "node scripts/migrate-phones.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

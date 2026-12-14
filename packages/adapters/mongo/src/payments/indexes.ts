@@ -51,6 +51,8 @@ export async function ensurePaymentIndexes({
       reminderAt: 1,
     }),
     charges.createIndex({ businessId: 1, mode: 1, notification: 1 }),
+    // Lista de cobros de la API v1 (más reciente primero, por cursor).
+    charges.createIndex({ businessId: 1, mode: 1, appointmentAt: -1, _id: 1 }),
     events.createIndex({ businessId: 1, mode: 1, status: 1, dueAt: 1 }),
     events.createIndex({ businessId: 1, mode: 1, transactionId: 1 }),
     patients.createIndex({ businessId: 1, mode: 1, aliasKey: 1 }),

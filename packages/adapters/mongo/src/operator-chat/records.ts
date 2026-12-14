@@ -15,6 +15,8 @@ export type ChatRecord = {
   operation?: Operation;
   waMessageId?: string;
   grantId: string | null;
+  /** `app`: mensaje desde la app (chat/app-queue.ts); ausente = WhatsApp. */
+  channel?: "app";
   status: "queued" | "processing" | "done" | "denied" | "unknown";
   sentAt: Date;
   createdAt: Date;

@@ -1,0 +1,111 @@
+import { createExpoPushSender } from "@encorto/adapter-expo";
+import { createKapsoYaCayoSender } from "@encorto/adapter-kapso";
+import {
+  type DeviceStore,
+  type EventOutbox,
+  type PaymentEvents,
+  type PushSender,
+  type YaCayoTemplate,
+  createPushDelivery,
+  formatPesos,
+} from "@encorto/application";
+import type { readAppPushConfig } from "@encorto/config";
+import type { PaymentPorts } from "../payments/ports.js";
+
+// Composición de eventos, push y «¡Ya cayó!» del worker (DECISIONS.md, D4,
+// D5 y D7). main.ts solo llama a estas fábricas; ver el PR para el cableado.
+
+type AppPushConfig = ReturnType<typeof readAppPushConfig>;
+
+/**
+ * «¡Ya cayó!» por plantilla aprobada para quien no tiene sesión de WhatsApp.
+ * undefined (sin KAPSO_TEMPLATE_YA_CAYO, en preview o sin llave de Kapso):
+ * el aviso queda pendiente hasta su próximo «Entrar».
+ */
+export function createYaCayoTemplate(options: {
+  config: AppPushConfig;
+  mode: "preview" | "live";
+  apiKey?: string;
+  phoneNumberId: string;
+  /** Teléfono de WhatsApp de la operadora (registro o cuenta). */
+  phoneOf: (operatorId: string) => Promise<string | undefined>;
+}): YaCayoTemplate | undefined {
+  const template = options.config.yaCayoTemplate;
+  if (!template || options.mode !== "live" || !options.apiKey?.trim())
+    return undefined;
+  const send = createKapsoYaCayoSender({
+    apiKey: options.apiKey,
+    phoneNumberId: options.phoneNumberId,
+    name: template.name,
+    language: template.language,
+  });
+  return async (operatorId, charge) => {
+    const phone = await options.phoneOf(operatorId).catch(() => undefined);
+    if (!phone) return "failed";
+    return send(phone, {
+      alias: charge.patient.alias,
+      amount: `$${formatPesos(charge.amountMinor)}`,
+    });
+  };
+}
+
+/**
+ * Puertos opcionales de PaymentPorts para el consultorio `businessId`:
+ * publicar `charge.updated`/`payment.verified` y la plantilla «¡Ya cayó!».
+ */
+export function paymentNoticePorts(options: {
+  outbox?: EventOutbox;
+  businessId: string;
+  template?: YaCayoTemplate;
+}): Pick<PaymentPorts, "events" | "yaCayoTemplate"> {
+  const events: PaymentEvents | undefined = options.outbox
+    ? { outbox: options.outbox, businessId: options.businessId }
+    : undefined;
+  return {
+    ...(events ? { events } : {}),
+    ...(options.template ? { yaCayoTemplate: options.template } : {}),
+  };
+}
+
+/**
+ * Paso de push para `runWorker({ processPush })`: corre como mucho cada
+ * APP_PUSH_POLL_MS aunque el bucle del worker gire más rápido.
+ */
+export function createPushStep(options: {
+  config: AppPushConfig;
+  outbox: EventOutbox;
+  devices: (businessId: string) => DeviceStore | Promise<DeviceStore>;
+  sender?: PushSender;
+  now?: () => Date;
+  onError?: () => void;
+}): () => Promise<void> {
+  const now = options.now ?? (() => new Date());
+  const delivery = createPushDelivery({
+    outbox: options.outbox,
+    devices: options.devices,
+    sender:
+      options.sender ??
+      createExpoPushSender(
+        options.config.accessToken
+          ? { accessToken: options.config.accessToken }
+          : {},
+      ),
+    now,
+    ...(options.onError ? { onError: options.onError } : {}),
+  });
+  let last = Number.NEGATIVE_INFINITY;
+  let running: Promise<void> | null = null;
+  return () => {
+    const t = now().getTime();
+    if (running || t - last < options.config.pollMs)
+      return running ?? Promise.resolve();
+    last = t;
+    running = delivery
+      .run()
+      .then(() => undefined)
+      .finally(() => {
+        running = null;
+      });
+    return running;
+  };
+}

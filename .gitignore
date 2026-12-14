@@ -23,3 +23,4 @@ crash.log
 crash.*.log
 # Estado local de herramientas de diseño (capturas y críticas).
 .impeccable/
+migrate-phones-*.json

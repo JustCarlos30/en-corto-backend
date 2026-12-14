@@ -90,6 +90,9 @@ importers:
       '@encorto/adapter-cipher':
         specifier: workspace:*
         version: link:../../packages/adapters/cipher
+      '@encorto/adapter-expo':
+        specifier: workspace:*
+        version: link:../../packages/adapters/expo
       '@encorto/adapter-google':
         specifier: workspace:*
         version: link:../../packages/adapters/google
@@ -145,6 +148,22 @@ importers:
         version: 2.1.8(@types/node@22.20.7)(lightningcss@1.33.0)
 
   packages/adapters/cipher:
+    dependencies:
+      '@encorto/application':
+        specifier: workspace:*
+        version: link:../../application
+    devDependencies:
+      '@biomejs/biome':
+        specifier: 'catalog:'
+        version: 1.9.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.7.2
+      vitest:
+        specifier: 'catalog:'
+        version: 2.1.8(@types/node@22.20.7)(lightningcss@1.33.0)
+
+  packages/adapters/expo:
     dependencies:
       '@encorto/application':
         specifier: workspace:*
