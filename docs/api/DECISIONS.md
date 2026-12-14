@@ -160,7 +160,7 @@ la ventana de 24 h de WhatsApp. Con la app:
 | `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
 | `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (puede reutilizar el de `reserveExchange`). |
-| `KAPSO_TEMPLATE_OTP` | worker | Nombre de la plantilla de autenticación aprobada por Meta. |
+| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. El worker la manda; el api solo mira si está para responder 503 en live sin ella. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
