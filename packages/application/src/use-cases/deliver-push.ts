@@ -22,50 +22,43 @@ const CLAIM_LIMIT = 100;
 export const RECEIPT_DELAY_MS = 15 * 60_000;
 const MAX_PENDING_RECEIPTS = 10_000;
 
+/**
+ * `data` del push (contrato: `PushData` en docs/api/openapi.yaml). Solo el
+ * tipo y el id que la app necesita para abrir la pantalla correcta.
+ */
+export type PushData =
+  | { type: "payment.verified"; chargeId: string }
+  | { type: "plan.created"; planId: string }
+  | { type: "chat.message"; messageId: string };
+
 type Content = {
   pref: keyof NotificationPreferences;
   title: string;
   body: string;
-  data: Record<string, string>;
+  data: PushData;
 };
 
-const STATUS_TEXT: Partial<Record<string, string>> = {
-  offered: "enviado al paciente",
-  pending: "esperando el pago",
-  expired: "venció sin pago",
-  rejected: "rechazado",
-  cancelled: "cancelado",
-  unknown: "en revisión",
-};
-
-/** Texto del push de un evento, o null si ese evento no avisa. */
+/**
+ * Texto del push de un evento, o null si ese evento no avisa. Solo
+ * «¡Ya cayó!», plan por aprobar y respuestas del asistente, cada uno con su
+ * preferencia. Nada de teléfonos ni CLABE: alias e importe ya los muestra la
+ * app. `charge.updated` y `plan.updated` llegan solo por SSE.
+ */
 export function pushContent(event: AppEvent): Content | null {
-  const base = { type: event.type, eventId: event.id };
   switch (event.type) {
     case "payment.verified":
       return {
         pref: "paymentVerified",
         title: "¡Ya cayó!",
-        body: `${event.data.alias} · $${formatPesos(event.data.amountMinor)} MXN verificado.`,
-        data: { ...base, chargeId: event.data.chargeId },
+        body: `${event.data.alias} pagó $${formatPesos(event.data.amountMinor)}`,
+        data: { type: "payment.verified", chargeId: event.data.chargeId },
       };
-    case "charge.updated": {
-      // El verificado ya avisa con «¡Ya cayó!».
-      const text = STATUS_TEXT[event.data.status];
-      if (!text) return null;
-      return {
-        pref: "chargeUpdated",
-        title: "Cobro actualizado",
-        body: `Cobro ${event.data.chargeId}: ${text}.`,
-        data: { ...base, chargeId: event.data.chargeId },
-      };
-    }
     case "plan.created":
       return {
         pref: "planCreated",
-        title: "Plan por aprobar",
-        body: `Tienes un plan con ${event.data.steps} ${event.data.steps === 1 ? "paso" : "pasos"} esperando tu «Sí».`,
-        data: { ...base, planId: event.data.planId },
+        title: "En Corto",
+        body: "Tienes un plan por aprobar",
+        data: { type: "plan.created", planId: event.data.planId },
       };
     case "chat.message":
       // Lo que ella misma escribió no se le avisa.
@@ -74,7 +67,7 @@ export function pushContent(event: AppEvent): Content | null {
         pref: "chatMessage",
         title: "En Corto",
         body: "Te respondió el asistente.",
-        data: { ...base, messageId: event.data.messageId },
+        data: { type: "chat.message", messageId: event.data.messageId },
       };
     default:
       return null;

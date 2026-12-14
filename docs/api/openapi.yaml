@@ -358,11 +358,21 @@ paths:
       operationId: cancelCharge
       tags: [charges]
       summary: Cancela un cobro que aún no se paga (igual que el comando Cancelar).
+      description: |
+        Solo borradores y solo quien lo preparó. El api no escribe cobros: el
+        pedido se encola y lo ejecuta el worker. Se espera hasta ~4 s; si el
+        worker no alcanza, responde 202 con el estado actual y el cambio llega
+        después como `charge.updated` en /events.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
           description: Cobro cancelado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Charge" }
+        "202":
+          description: Cancelación en cola; el cobro tal como está ahora.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Charge" }
@@ -409,7 +419,9 @@ paths:
         asistente y pasa por el mismo `parseOperation` y la misma lista
         permitida; los pasos inválidos se rechazan con 422 (no se descartan en
         silencio). Reemplaza al plan pendiente anterior, igual que en WhatsApp.
-        Queda pendiente hasta POST /plans/{id}/approve.
+        Queda pendiente hasta POST /plans/{id}/approve. Solo escribe el plan:
+        cada cobro queda como paso `chargeNew` y el borrador se crea al
+        ejecutar el paso aprobado (el api no escribe cobros).
       requestBody:
         required: true
         content:
@@ -1116,7 +1128,12 @@ components:
           type: object
           required: [id, alias, phoneLast4]
           properties:
-            id: { type: string }
+            id:
+              type: [string, "null"]
+              pattern: "^[0-9a-f]{24}$"
+              description: |
+                El mismo `Patient.id` (publicId opaco) de /patients; null si el
+                paciente ya no está en el directorio.
             alias: { type: string }
             phoneLast4: { type: string, pattern: "^\\d{4}$" }
         amountMinor: { $ref: "#/components/schemas/Money" }
@@ -1258,7 +1275,25 @@ components:
         paymentVerified: { type: boolean, default: true }
         planCreated: { type: boolean, default: true }
         chatMessage: { type: boolean, default: true }
-        chargeUpdated: { type: boolean, default: false }
+        chargeUpdated:
+          type: boolean
+          default: false
+          description: Reservada; `charge.updated` hoy llega solo por /events (sin push).
+    PushData:
+      description: |
+        `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).
+        Cada tipo respeta su preferencia: `payment.verified` →
+        `paymentVerified` («¡Ya cayó!» · «<alias> pagó $X»), `plan.created` →
+        `planCreated` («Tienes un plan por aprobar»), `chat.message` →
+        `chatMessage` (solo respuestas del asistente).
+      type: object
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: { type: string, enum: [payment.verified, plan.created, chat.message] }
+        chargeId: { type: string, description: "Con payment.verified." }
+        planId: { type: string, description: "Con plan.created." }
+        messageId: { type: string, description: "Con chat.message." }
     AppEvent:
       type: object
       required: [id, type, at, data]
@@ -1266,7 +1301,7 @@ components:
         id: { type: string, description: "Cursor (Last-Event-ID)." }
         type:
           type: string
-          enum: [charge.updated, payment.verified, plan.created, chat.message]
+          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message]
         at: { type: string, format: date-time }
         data:
           oneOf:
@@ -1292,6 +1327,13 @@ components:
                 planId: { type: string }
                 steps: { type: integer }
                 expiresAt: { type: string, format: date-time }
+            - title: plan.updated
+              description: Aprobado (y ejecutado), rechazado o vencido; la app recarga el plan.
+              type: object
+              required: [planId, status]
+              properties:
+                planId: { type: string }
+                status: { type: string, enum: [pending, done, rejected, expired] }
             - title: chat.message
               type: object
               required: [messageId, role]

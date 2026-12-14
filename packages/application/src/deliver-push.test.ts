@@ -100,12 +100,9 @@ describe("push con Expo (D5)", () => {
       {
         to: token(1),
         title: "¡Ya cayó!",
-        body: "Ana · $650.00 MXN verificado.",
-        data: {
-          type: "payment.verified",
-          eventId: "000000000001",
-          chargeId: "abcdef0123456789",
-        },
+        body: "Ana pagó $650.00",
+        // Contrato `PushData`: solo tipo e id.
+        data: { type: "payment.verified", chargeId: "abcdef0123456789" },
       },
     ]);
     // Reclamado: no se vuelve a mandar.
@@ -132,7 +129,7 @@ describe("push con Expo (D5)", () => {
       },
       t0,
     );
-    // charge.updated viene apagado por omisión.
+    // charge.updated no avisa por push (solo SSE).
     await outbox.publish(
       {
         businessId: "b1",
@@ -227,6 +224,42 @@ describe("push con Expo (D5)", () => {
         type: "charge.updated",
         at: t0.toISOString(),
         data: { chargeId: "c", status: "verified" },
+      }),
+    ).toBeNull();
+  });
+
+  it("data del push según el contrato y textos sin datos de más", () => {
+    const at = t0.toISOString();
+    expect(
+      pushContent({
+        id: "3",
+        businessId: "b1",
+        type: "plan.created",
+        at,
+        data: { planId: "p1", steps: 2, expiresAt: at },
+      }),
+    ).toEqual({
+      pref: "planCreated",
+      title: "En Corto",
+      body: "Tienes un plan por aprobar",
+      data: { type: "plan.created", planId: "p1" },
+    });
+    expect(
+      pushContent({
+        id: "4",
+        businessId: "b1",
+        type: "chat.message",
+        at,
+        data: { messageId: "m1", role: "asistente" },
+      })?.data,
+    ).toEqual({ type: "chat.message", messageId: "m1" });
+    expect(
+      pushContent({
+        id: "5",
+        businessId: "b1",
+        type: "plan.updated",
+        at,
+        data: { planId: "p1", status: "done" },
       }),
     ).toBeNull();
   });

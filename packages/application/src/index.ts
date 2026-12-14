@@ -96,6 +96,7 @@ export {
   eventCursor,
 } from "./use-cases/event-fanout.js";
 export {
+  type PushData,
   type PushDeliveryDeps,
   RECEIPT_DELAY_MS,
   createPushDelivery,
