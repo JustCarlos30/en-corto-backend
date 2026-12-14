@@ -6,13 +6,11 @@ import type {
 } from "../ports/account-store.js";
 import type { AppSessionStore } from "../ports/app-session-store.js";
 import { confirmSignup, parseSignup } from "./accounts.js";
+import { appMe, maskClabe } from "./app-profile.js";
 
 // Alta desde la app (ADR 0017 por otro canal): el formulario arma el borrador
 // con el mismo `parseSignup` del alta por chat y el «Sí» es POST /signup/confirm,
 // que pasa por el mismo `confirmSignup`. Nada de modelo.
-
-/** «•••• 1234»: la CLABE nunca sale completa por la API. */
-export const maskClabe = (clabe: string) => `•••• ${clabe.slice(-4)}`;
 
 /** Perfil para la app, con la CLABE enmascarada (SignupDraft / Me.profile). */
 export const appProfile = (p: AccountProfile) => ({
@@ -26,24 +24,6 @@ export const appProfile = (p: AccountProfile) => ({
 });
 
 export type AppProfile = ReturnType<typeof appProfile>;
-
-/** Teléfono de WhatsApp (`52…`/`521…`) → 10 dígitos. */
-const localPhone = (phone: string) =>
-  phone.replace(/^\+/, "").replace(/^52(1)?(?=\d{10}$)/, "");
-
-/** Cuenta activa → esquema `Me` de la API; null si no está activa. */
-export function appMe(account: Account) {
-  if (account.status !== "activa" || !account.businessId || !account.profile)
-    return null;
-  return {
-    operatorId: account.operatorId,
-    businessId: account.businessId,
-    phone: localPhone(account.phone),
-    profile: appProfile(account.profile),
-    bank: { status: account.bank?.status ?? "por-registrar" },
-    channel: account.channel ?? "en-corto",
-  };
-}
 
 export async function signupDraft(
   accounts: AccountStore,
@@ -122,10 +102,18 @@ export async function confirmAppSignup(
   },
   operatorId: string,
   now: Date,
-): Promise<NonNullable<ReturnType<typeof appMe>> | null> {
+): Promise<ReturnType<typeof appMe> | null> {
   const activated = await confirmSignup(deps.accounts, operatorId, now);
-  if (!activated) return null;
+  if (!activated?.businessId) return null;
   deps.onActivated?.(activated);
   await deps.sessions.promote(operatorId, now);
-  return appMe(activated);
+  // Mismo `Me` que GET /v1/me (un solo mapeador).
+  return appMe(
+    {
+      operatorId: activated.operatorId,
+      businessId: activated.businessId,
+      phone: activated.phone,
+    },
+    activated,
+  );
 }

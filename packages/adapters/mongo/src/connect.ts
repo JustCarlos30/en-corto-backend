@@ -1,4 +1,5 @@
 import type {
+  AccountProfileWriter,
   AccountStore,
   AssistantStore,
   BusinessAuthStore,
@@ -8,13 +9,16 @@ import type {
   ConnectionStore,
   EventOutbox,
   OperatorChatStore,
+  PatientDirectory,
   PatientInbox,
+  PaymentHistory,
   PaymentStore,
   TemplateStore,
   TestMode,
   TestReplyStore,
   WebLoginStore,
 } from "@encorto/application";
+import { accountProfileWriter } from "./accounts/profile.js";
 import { openAccountStore } from "./accounts/store.js";
 import { type AppStores, appStores } from "./app/index.js";
 import { type AppChatStores, openAppChat } from "./chat/index.js";
@@ -77,6 +81,12 @@ export async function connectTemplateStore(
     openEventOutbox: () => Promise<EventOutbox>;
     /** Chat de la app: historial durable, cola canal `app` y planes (D6). */
     openAppChat: () => Promise<AppChatStores>;
+    /** Cuentas con edición de perfil (API v1, PATCH /me). */
+    openAccountProfiles: () => Promise<AccountStore & AccountProfileWriter>;
+    /** Pacientes con id opaco del consultorio de la plataforma (API v1). */
+    openPatientDirectory: () => Promise<PatientDirectory>;
+    /** Pagos verificados del consultorio de la plataforma (API v1). */
+    openPaymentHistory: () => Promise<PaymentHistory>;
   } & AppStores
 > {
   // Snapshot server configuration: later caller mutations cannot change scope.
@@ -103,18 +113,30 @@ export async function connectTemplateStore(
     let patientInbox: Promise<PatientInbox> | undefined;
     let outbox: Promise<EventOutbox> | undefined;
     let appChat: Promise<AppChatStores> | undefined;
+    const openAccounts = () => {
+      if (!configuredTenant) throw new Error("Business required");
+      accounts ??= openAccountStore(db, configuredTenant.mode).catch(
+        (error: unknown) => {
+          accounts = undefined;
+          throw error;
+        },
+      );
+      return accounts;
+    };
     return {
       ...scopedStores(db, configuredTenant),
       ...appStores(db, configuredTenant),
-      openAccountStore: () => {
-        if (!configuredTenant) throw new Error("Business required");
-        accounts ??= openAccountStore(db, configuredTenant.mode).catch(
-          (error: unknown) => {
-            accounts = undefined;
-            throw error;
-          },
-        );
-        return accounts;
+      openAccountStore: openAccounts,
+      openAccountProfiles: async () => {
+        const store = await openAccounts();
+        return {
+          ...store,
+          ...accountProfileWriter(
+            db,
+            (configuredTenant as Tenant).mode,
+            store.get,
+          ),
+        };
       },
       openWebLoginStore: () => {
         if (!configuredTenant)

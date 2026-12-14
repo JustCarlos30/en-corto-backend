@@ -759,6 +759,10 @@ paths:
       operationId: connectProvider
       tags: [connections]
       summary: Empieza la autorización; la app abre `url` en el navegador.
+      description: |
+        Hoy solo con la cookie del panel: la respuesta pone la cookie de vínculo
+        que exige `/oauth/callback`. Con bearer (app móvil) responde 501 hasta
+        que exista el regreso sin cookie (DECISIONS.md, D8).
       parameters:
         - $ref: "#/components/parameters/Provider"
       responses:
@@ -775,6 +779,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: Ya está conectada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: Con bearer (app móvil); conectar desde el panel web.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1056,7 +1065,10 @@ components:
         holder: { type: string }
     Me:
       type: object
-      required: [operatorId, businessId, phone, profile, bank, channel]
+      description: |
+        `profile` y `bank` faltan para una operadora fija de la plataforma (sin
+        cuenta propia, ADR 0017): no tiene perfil editable ni cuenta en pey.
+      required: [operatorId, businessId, phone, channel]
       properties:
         operatorId: { type: string }
         businessId: { type: string }
@@ -1119,6 +1131,16 @@ components:
         amountMinor: { $ref: "#/components/schemas/Money" }
         concept: { type: string }
         verifiedAt: { type: string, format: date-time }
+        evidence:
+          type: object
+          description: |
+            CEP validado contra Banxico y adjunto por la operadora (evidencia
+            adicional; el pago ya estaba conciliado con pey). Solo se guardan las
+            huellas, no el documento: no hay enlace de descarga.
+          required: [sha256, checkedAt]
+          properties:
+            sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+            checkedAt: { type: string, format: date-time }
     PlanStep:
       type: object
       required: [n, kind, summary, state]
@@ -1176,7 +1198,10 @@ components:
       type: object
       required: [id, alias, phone, consent, reminders]
       properties:
-        id: { type: string }
+        id:
+          type: string
+          pattern: "^[0-9a-f]{24}$"
+          description: Opaco; nunca deriva del teléfono (D9).
         alias: { type: string }
         phone: { $ref: "#/components/schemas/Phone" }
         consent: { type: boolean }

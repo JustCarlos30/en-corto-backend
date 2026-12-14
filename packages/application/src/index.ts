@@ -374,10 +374,8 @@ export {
 } from "./use-cases/app-auth.js";
 export {
   type AppProfile,
-  appMe,
   appProfile,
   confirmAppSignup,
-  maskClabe,
   saveSignupDraft,
   signupDraft,
 } from "./use-cases/app-signup.js";
@@ -387,3 +385,34 @@ export {
   registerAppDevice,
 } from "./use-cases/app-devices.js";
 export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";
+
+// API v1: pacientes, pagos verificados y perfil (app y dashboard).
+export type {
+  DirectoryPatient,
+  PatientDirectory,
+  PatientPage,
+  PaymentHistory,
+  VerifiedPayment,
+} from "./ports/patient-directory.js";
+export type { AccountProfileWriter } from "./ports/account-profile.js";
+export {
+  APP_PATIENT_CHARGES,
+  appCharge,
+  appPatient,
+  appPatientDetail,
+  importAppPatients,
+  isPatientId,
+  listAppPatients,
+} from "./use-cases/app-patients.js";
+export {
+  listVerifiedPayments,
+  paymentCursor,
+  readPaymentCursor,
+} from "./use-cases/app-payments.js";
+export {
+  type AppProfileStore,
+  appMe,
+  maskClabe,
+  patchProfile,
+  updateAppProfile,
+} from "./use-cases/app-profile.js";

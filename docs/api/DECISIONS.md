@@ -180,6 +180,69 @@ la ventana de 24 h de WhatsApp. Con la app:
    nunca avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
    (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
 
+## D8 · Conectar desde la app sin cookie de vínculo
+
+**Hoy.** `POST /v1/connections/{provider}/connect` funciona con la cookie del
+panel (mismo flujo que `/panel/api/conexiones/conectar`: `state` + PKCE + cookie
+de vínculo `__Host-encorto-oauth`). Con bearer responde **501** con el mensaje
+«Conecta tu calendario desde el panel web por ahora.» Listar y desconectar
+funcionan con ambos.
+
+**Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
+comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
+Eso abre el ataque de «conecta tu calendario en mi cuenta»: cualquiera con una
+cuenta (el alta es abierta) pide un enlace y se lo manda a otra persona; si la
+víctima autoriza, el calendario de la víctima queda conectado al consultorio
+del atacante, que lo lee con el asistente. La cookie de vínculo lo impide hoy:
+el regreso solo vale en el navegador que empezó.
+
+**Diseño (pendiente).** El vínculo pasa de la cookie a la sesión de la app que
+empezó, y el código nunca se completa en el navegador:
+
+1. `connect` con bearer emite la solicitud de un uso (10 min) ligada a la
+   operadora **y** a su `sessionId`, y devuelve `url` + `binding` (32 bytes,
+   solo su digest en Mongo). La app guarda `binding` en memoria.
+2. `/oauth/callback` sin cookie y con un `state` de solicitud «app» no canjea
+   el código: lo guarda cifrado junto a la solicitud y redirige a un enlace
+   universal (`https://<origen>/app/oauth?state=…`, App Links / Universal Links;
+   no un esquema propio, que otra app podría registrar).
+3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
+   `state` y `binding`. El servidor exige: la misma sesión que empezó,
+   `binding` correcto, solicitud vigente y sin usar; entonces canjea el código
+   (PKCE) y publica el evento de conexión.
+
+Con esto, si la víctima autoriza un enlace ajeno, el regreso llega a *su*
+teléfono, cuya sesión no es la que empezó, y su app no tiene el `binding`: el
+código expira sin canjearse. Robar `state` del enlace universal no basta sin
+`binding` y la sesión. Riesgo residual: que la víctima le reenvíe a la
+atacante la URL de regreso y esta la abra en su propia app; se mitiga con la
+pantalla de Google (muestra la cuenta) y la vigencia de 10 min.
+
+Requiere: ruta nueva en el contrato (`complete`), almacenamiento del código
+cifrado con la llave pública (el api ya puede cifrar, no descifrar) y
+configurar los enlaces universales en la app. Por eso queda fuera de esta fase.
+
+## D9 · Pacientes con id opaco
+
+`payment_patients` usa como `_id` una llave que incluye el teléfono. La API v1
+no la expone: cada paciente lleva `publicId` (ObjectId en hex) que `savePatient`
+pone al insertar (`$setOnInsert`); los pacientes anteriores lo reciben la
+primera vez que se lista el consultorio (una pasada por proceso). El cursor de
+`/v1/patients` es ese id (el servidor busca su nombre para seguir el orden), así
+que ni el teléfono ni el nombre viajan en URLs ni quedan en logs.
+
+`/v1/payments` solo lista cobros `verified` (los marca la conciliación del aviso
+firmado de pey) con cursor `[verifiedAt, chargeId]` en base64url. `from`/`to` son
+días en hora de la Ciudad de México (UTC−6, sin horario de verano). Si la
+operadora adjuntó un CEP, sale `evidence` con sus huellas: el documento no se
+guarda, así que no hay enlace.
+
+`PATCH /v1/me` revalida el perfil completo con `parseSignup` (dígito verificador
+de la CLABE). Cambiar CLABE o titular pone `bank.status: por-registrar` en la
+misma escritura, que además exige que CLABE y titular sigan siendo los leídos
+(un cambio concurrente responde 409). `bank.peyId` se conserva para quien
+registre en pey.
+
 ## Variables de entorno nuevas
 
 | Variable | Dónde | Qué |
