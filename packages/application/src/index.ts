@@ -128,7 +128,10 @@ export {
   type AssistantDeps,
   runSkill,
 } from "./use-cases/assistant-skills.js";
-export { planFromMessage } from "./use-cases/plan-from-message.js";
+export {
+  planFromMessage,
+  planIdFor,
+} from "./use-cases/plan-from-message.js";
 
 // Conexiones OAuth de solo lectura (ADR 0015).
 export {
@@ -270,7 +273,24 @@ export type {
   PushTicket,
 } from "./ports/device-store.js";
 export type { EventOutbox, NewAppEvent } from "./ports/event-outbox.js";
-export type { ChatHistoryStore } from "./ports/chat-history-store.js";
+export {
+  type ChatHistoryStore,
+  InvalidChatCursor,
+} from "./ports/chat-history-store.js";
+export {
+  type AppChatQueue,
+  type AppChatTask,
+  appChatTaskId,
+} from "./ports/app-chat-queue.js";
+export {
+  type ChatOperation,
+  type ChatPlanInfo,
+  chatMessageWire,
+  historyText,
+  processNextAppChatMessage,
+  sendAppChatMessage,
+  withChatHistory,
+} from "./use-cases/app-chat.js";
 export {
   APP_ACCESS_MS,
   APP_EVENT_TYPES,
@@ -281,10 +301,13 @@ export {
   type AppPrincipal,
   type AppSession,
   type AppSessionScope,
+  CHAT_CLIENT_ID_MAX,
+  CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
   type ChatChannel,
   type ChatMessage,
   type ChatRole,
+  type ChatStatus,
   DEFAULT_NOTIFICATION_PREFERENCES,
   type Device,
   type DevicePlatform,
@@ -301,6 +324,7 @@ export {
 } from "@encorto/domain";
 // Fakes en memoria de los puertos v1, solo para pruebas.
 export {
+  memoryAppChatQueue,
   memoryAppSessions,
   memoryChatHistory,
   memoryEventOutbox,

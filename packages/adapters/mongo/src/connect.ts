@@ -15,6 +15,7 @@ import type {
   WebLoginStore,
 } from "@encorto/application";
 import { openAccountStore } from "./accounts/store.js";
+import { type AppChatStores, openAppChat } from "./chat/index.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";
 import { OPEN_STEPS } from "./payments/flow.js";
@@ -47,6 +48,8 @@ export async function connectTemplateStore(
   openAccountStore: () => Promise<AccountStore>;
   /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */
   openWebLoginStore: () => Promise<WebLoginStore>;
+  /** Chat de la app: historial durable, cola canal `app` y planes (D6). */
+  openAppChat: () => Promise<AppChatStores>;
   /**
    * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
    * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
@@ -89,6 +92,7 @@ export async function connectTemplateStore(
     let accounts: Promise<AccountStore> | undefined;
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
+    let appChat: Promise<AppChatStores> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
       openAccountStore: () => {
@@ -111,6 +115,17 @@ export async function connectTemplateStore(
           },
         );
         return webLogin;
+      },
+      openAppChat: () => {
+        if (!configuredTenant)
+          return Promise.reject(new Error("Business required"));
+        appChat ??= openAppChat(db, configuredTenant).catch(
+          (error: unknown) => {
+            appChat = undefined;
+            throw error;
+          },
+        );
+        return appChat;
       },
       chargeOwner: async (event) => {
         if (!configuredTenant) return undefined;

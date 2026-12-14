@@ -42,6 +42,13 @@ const normalize = (v: string) =>
 const clip = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
+/** ID del plan que propone una tarea del chat (determinista por tarea). */
+export const planIdFor = (taskId: string) =>
+  createHash("sha256")
+    .update(JSON.stringify(["plan", taskId]))
+    .digest("hex")
+    .slice(0, 16);
+
 /**
  * Convierte un mensaje libre (texto, audio transcrito o imagen) en un plan
  * numerado. Lo que escribe queda pendiente de `Aprobar todo` / `Aprobar 1,3`.
@@ -227,10 +234,7 @@ export async function planFromMessage(
   if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
   const now = d.now();
   await d.assistant.savePlan({
-    id: createHash("sha256")
-      .update(JSON.stringify(["plan", d.task.id]))
-      .digest("hex")
-      .slice(0, 16),
+    id: planIdFor(d.task.id),
     operatorId: d.task.operatorId,
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + 600_000).toISOString(),
