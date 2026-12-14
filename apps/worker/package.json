@@ -16,6 +16,7 @@
   "dependencies": {
     "@encorto/adapter-cep": "workspace:*",
     "@encorto/adapter-cipher": "workspace:*",
+    "@encorto/adapter-expo": "workspace:*",
     "@encorto/adapter-google": "workspace:*",
     "@encorto/adapter-mcp": "workspace:*",
     "@encorto/adapter-kapso": "workspace:*",

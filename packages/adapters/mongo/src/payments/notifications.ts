@@ -2,7 +2,9 @@ import type { PaymentStore } from "@encorto/application";
 import { options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
-// Aviso de pago verificado al operador, solo con sesión de negocio vigente.
+// «¡Ya cayó!» a la operadora (DECISIONS.md, D7). El aviso recién verificado
+// se reclama siempre (el evento y el push no dependen de WhatsApp); el que
+// quedó `pending` se reclama cuando su operadora tiene sesión «Entrar» vigente.
 export function notificationOperations({
   scope,
   charges,
@@ -10,36 +12,47 @@ export function notificationOperations({
   key,
 }: PaymentContext): Pick<
   PaymentStore,
-  "canNotify" | "notification" | "finishNotification"
+  "canNotify" | "notification" | "pendingNotification" | "finishNotification"
 > {
+  const session = (now: Date) => ({
+    ...scope,
+    status: "active",
+    sessionExpiresAt: { $gt: now },
+    purgeAt: { $gt: now },
+  });
   const canNotify: PaymentStore["canNotify"] = async (operatorId, now) =>
     !!(await grants.findOne(
-      {
-        ...scope,
-        operatorId,
-        status: "active",
-        sessionExpiresAt: { $gt: now },
-        purgeAt: { $gt: now },
-      },
+      { ...session(now), operatorId },
       { projection: { _id: 1 } },
     ));
+  const claim = (filter: Record<string, unknown>) =>
+    charges.findOneAndUpdate(
+      { ...scope, status: "verified", ...filter },
+      { $set: { notification: "sending" } },
+      { ...options, returnDocument: "after", includeResultMetadata: false },
+    );
   return {
     canNotify,
-    async notification(now) {
-      const candidates = await charges
-        .find({ ...scope, status: "verified", notification: "queued" })
-        .limit(20)
+    async notification() {
+      return claim({ notification: "queued" });
+    },
+    async pendingNotification(now) {
+      const open = await grants
+        .find(session(now), { projection: { _id: 0, operatorId: 1 } })
+        .limit(200)
         .toArray();
-      for (const charge of candidates) {
-        if (!(await canNotify(charge.operatorId, now))) continue;
-        const result = await charges.findOneAndUpdate(
-          { _id: charge._id, ...scope, notification: "queued" },
-          { $set: { notification: "sending" } },
-          { ...options, returnDocument: "after", includeResultMetadata: false },
-        );
-        if (result) return result;
-      }
-      return null;
+      const operatorIds = [
+        ...new Set(
+          open.flatMap((g) =>
+            typeof g.operatorId === "string" ? [g.operatorId] : [],
+          ),
+        ),
+      ];
+      if (operatorIds.length === 0) return null;
+      return claim({
+        notification: "pending",
+        operatorId: { $in: operatorIds },
+      });
     },
     async finishNotification(id, status) {
       await charges.updateOne(

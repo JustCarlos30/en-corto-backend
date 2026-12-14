@@ -6,6 +6,7 @@ import type {
 } from "../../business-access.js";
 import { linkPage, linkScript } from "../../login-page.js";
 import { readRawBody } from "../body.js";
+import { clientIp } from "../client-ip.js";
 import { HttpError, reply } from "../respond.js";
 import { throttledSignal } from "../throttle.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
@@ -86,6 +87,8 @@ export function loginRoute(
   login: WebLogin,
   sessions: Sessions,
   clock: Clock,
+  /** Proxies de confianza delante del api (TRUST_PROXY_HOPS). */
+  trustProxyHops = 0,
 ): Route {
   const signal = throttledSignal<Signal>();
   const binding = loginBinding(business.origin);
@@ -125,7 +128,7 @@ export function loginRoute(
       const body = await startToken(await readRawBody(req, START_BODY_LIMIT));
       if (!body) throw new HttpError(400);
       const at = clock.date();
-      const retry = await limited(req.socket.remoteAddress, at);
+      const retry = await limited(clientIp(req, trustProxyHops), at);
       if (retry > 0) {
         res.setHeader("retry-after", String(retry));
         reply(res, 429, { error: "Request rejected" });
@@ -140,7 +143,7 @@ export function loginRoute(
     if (req.method === "GET" && path === "/login/callback") {
       const clear = binding.cookie("", 0);
       const at = clock.date();
-      if ((await limited(req.socket.remoteAddress, at)) > 0) {
+      if ((await limited(clientIp(req, trustProxyHops), at)) > 0) {
         redirect(res, "/panel#login=limite", [clear]);
         return true;
       }

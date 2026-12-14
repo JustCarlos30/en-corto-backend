@@ -9,15 +9,26 @@ import {
 import { connectTemplateStore } from "@encorto/adapter-mongo";
 import { createPeyReceiver } from "@encorto/adapter-pey";
 import { createOperatorRegistry } from "@encorto/application";
-import { readApiConfig } from "@encorto/config";
+import {
+  readApiConfig,
+  readApiV1Config,
+  readTrustProxyHops,
+} from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
+import { type V1Composition, composeV1 } from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
 async function main() {
   const cfg = readApiConfig(process.env);
+  // API v1 (app y dashboard): sin API_V1=on no se lee ni se monta nada nuevo.
+  const v1Config = readApiV1Config(process.env);
+  // Proxies delante del api (1 detrás del ALB); 0 = remoteAddress, como hoy.
+  const trustProxyHops = readTrustProxyHops(process.env);
+  // Se aborta al apagar: detiene el sondeador de /v1/events.
+  const shutdownController = new AbortController();
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
   const business = cfg.business;
   const mongo = await connectTemplateStore(cfg.mongoUri, business);
@@ -27,12 +38,15 @@ async function main() {
   let connected = true;
   let api: ReturnType<typeof createApi>;
   try {
+    // Con API_V1=on, un mismo teléfono (52…/521…) da un solo operatorId.
+    const canonical = { canonical: Boolean(v1Config) };
     const operators =
       business &&
       operatorDirectory(
         business.businessId,
         business.phoneNumberId,
         business.phones,
+        canonical,
       );
     const authStore = business
       ? await mongo.openBusinessAuthStore()
@@ -52,9 +66,30 @@ async function main() {
         : undefined;
     // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
     const panel = business && operators && authStore && payments;
+    // /v1 para la app móvil y el dashboard (docs/api/DECISIONS.md).
+    const v1: V1Composition | undefined =
+      v1Config && business
+        ? await composeV1({
+            mongo,
+            mode: cfg.mode,
+            business,
+            config: v1Config,
+            ...(accountStore ? { accounts: accountStore } : {}),
+            ...(registry
+              ? { onActivated: (account) => registry.add(account) }
+              : {}),
+            ...(connectionsConfig && requests
+              ? { connections: { config: connectionsConfig, requests } }
+              : {}),
+            trustProxyHops,
+          })
+        : undefined;
+    v1?.start(shutdownController.signal);
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
+      ...(trustProxyHops > 0 ? { trustProxyHops } : {}),
+      ...(v1 ? { v1: v1.deps } : {}),
       ...(payments && decodePayment
         ? {
             payments: {
@@ -106,6 +141,7 @@ async function main() {
                   business.businessId,
                   business.phoneNumberId,
                   [`52${phone}`],
+                  canonical,
                 );
                 return entry ? (registry?.has(entry[0]) ?? false) : false;
               },
@@ -123,6 +159,7 @@ async function main() {
               decodeOperator: createOperatorDecoder({
                 ...business,
                 open: business.signup,
+                ...canonical,
               }),
               ...(accountStore && registry
                 ? { accounts: { store: accountStore, registry } }
@@ -251,6 +288,7 @@ async function main() {
       },
     });
   } catch {
+    shutdownController.abort();
     await mongo.close();
     throw new Error("API startup failed");
   }
@@ -259,6 +297,7 @@ async function main() {
     if (closing) return;
     closing = true;
     connected = false;
+    shutdownController.abort();
     const deadline = setTimeout(() => {
       api.closeAllConnections();
       process.exitCode = 1;

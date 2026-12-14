@@ -39,7 +39,11 @@ export type {
   PaymentGateway,
   QrResult,
 } from "./ports/payment-gateway.js";
-export type { FlowChange, PaymentStore } from "./ports/payment-store.js";
+export type {
+  ChargeListOptions,
+  FlowChange,
+  PaymentStore,
+} from "./ports/payment-store.js";
 export type {
   PatientButton,
   PatientInbox,
@@ -77,6 +81,27 @@ export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
+export {
+  type PaymentEvents,
+  type YaCayoTemplate,
+  deliverPaymentNotices,
+  publishChargeUpdate,
+  yaCayoText,
+} from "./use-cases/payment-notices.js";
+export {
+  EVENT_GAP_MS,
+  type EventFanout,
+  type EventSubscriber,
+  createEventFanout,
+  eventCursor,
+} from "./use-cases/event-fanout.js";
+export {
+  type PushData,
+  type PushDeliveryDeps,
+  RECEIPT_DELAY_MS,
+  createPushDelivery,
+  pushContent,
+} from "./use-cases/deliver-push.js";
 
 // Operaciones de pagos por chat.
 export { executeOperation } from "./operations/execute.js";
@@ -103,7 +128,14 @@ export type {
   AssistantStore,
   ChatTurn,
   MemoryFact,
+  PlanExecution,
+  PlanListFilter,
+  PlanMissing,
+  PlanRecord,
+  PlanSource,
+  PlanStatus,
   PlanStep,
+  PlanStepResult,
 } from "./ports/assistant-store.js";
 export {
   CONVERSATION_MS,
@@ -128,7 +160,61 @@ export {
   type AssistantDeps,
   runSkill,
 } from "./use-cases/assistant-skills.js";
-export { planFromMessage } from "./use-cases/plan-from-message.js";
+export {
+  PLAN_MS,
+  type PlanBuildDeps,
+  type PlanDraft,
+  buildPlanSteps,
+  planFromMessage,
+  planIdFor,
+} from "./use-cases/plan-from-message.js";
+export { runPlanSteps } from "./use-cases/assistant-commands.js";
+export { chargeNewDraftId } from "./operations/handlers/drafts.js";
+// API v1: planes, cobros y agenda de la app y el dashboard.
+export type {
+  ChargeRequest,
+  ChargeRequestQueue,
+  ChargeRequestResult,
+  ChargeRequestWorker,
+} from "./ports/charge-requests.js";
+export {
+  type AppPlan,
+  type AppPlanStatus,
+  type AppPlanStep,
+  type DecisionResult,
+  type ProposeResult,
+  appPlanStatus,
+  approveAppPlan,
+  decodePlanCursor,
+  encodePlanCursor,
+  getAppPlan,
+  listAppPlans,
+  planClaimable,
+  planStatus,
+  proposeAppPlan,
+  publishExpiredPlans,
+  publishLatestPlanUpdated,
+  publishPlanUpdated,
+  rejectAppPlan,
+  runQueuedPlan,
+  toAppPlan,
+} from "./use-cases/app-plans.js";
+export {
+  type AppCharge,
+  type CancelResult,
+  PAYMENT_STATUSES,
+  appAgenda,
+  cancelAppCharge,
+  decodeChargeCursor,
+  encodeChargeCursor,
+  isPaymentStatus,
+  listAppCharges,
+  runChargeRequests,
+  toAppCharge,
+  toAppCharges,
+  type PatientIds,
+  validDay,
+} from "./use-cases/app-charges.js";
 
 // Conexiones OAuth de solo lectura (ADR 0015).
 export {
@@ -192,6 +278,7 @@ export {
   PANEL_IMPORT_LIMIT,
   type PanelStore,
   listPanelPatients,
+  canonicalWhatsAppPhone,
   normalizePhone,
   panelAgenda,
   panelPatient,
@@ -199,6 +286,8 @@ export {
 } from "./use-cases/panel.js";
 export type {
   Account,
+  AccountBank,
+  BankStatus,
   AccountProfile,
   AccountStatus,
   AccountStore,
@@ -209,6 +298,25 @@ export {
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
 } from "./ports/account-store.js";
+export type {
+  BankClaim,
+  BankCodiStatus,
+  BankLookupResult,
+  BankRegisterResult,
+  BankRegistrar,
+  BankRegistration,
+  BankRegistrationStore,
+} from "./ports/bank-registration.js";
+export {
+  BANK_CLAIM_LEASE_MS,
+  BANK_POLL_DEADLINE_MS,
+  BANK_REGISTER_MAX_ATTEMPTS,
+  createManualBankRegistrar,
+  pollDelay,
+  processNextBankRegistration,
+  receivingBankAccount,
+  retryDelay,
+} from "./use-cases/bank-registration.js";
 export {
   confirmSignup,
   newBusinessId,
@@ -270,7 +378,24 @@ export type {
   PushTicket,
 } from "./ports/device-store.js";
 export type { EventOutbox, NewAppEvent } from "./ports/event-outbox.js";
-export type { ChatHistoryStore } from "./ports/chat-history-store.js";
+export {
+  type ChatHistoryStore,
+  InvalidChatCursor,
+} from "./ports/chat-history-store.js";
+export {
+  type AppChatQueue,
+  type AppChatTask,
+  appChatTaskId,
+} from "./ports/app-chat-queue.js";
+export {
+  type ChatOperation,
+  type ChatPlanInfo,
+  chatMessageWire,
+  historyText,
+  processNextAppChatMessage,
+  sendAppChatMessage,
+  withChatHistory,
+} from "./use-cases/app-chat.js";
 export {
   APP_ACCESS_MS,
   APP_EVENT_TYPES,
@@ -281,10 +406,13 @@ export {
   type AppPrincipal,
   type AppSession,
   type AppSessionScope,
+  CHAT_CLIENT_ID_MAX,
+  CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
   type ChatChannel,
   type ChatMessage,
   type ChatRole,
+  type ChatStatus,
   DEFAULT_NOTIFICATION_PREFERENCES,
   type Device,
   type DevicePlatform,
@@ -299,9 +427,79 @@ export {
   validExpoPushToken,
   validOtpCode,
 } from "@encorto/domain";
+export { formatPesos } from "@encorto/domain";
 // Fakes en memoria de los puertos v1, solo para pruebas.
 export {
+  memoryAppChatQueue,
   memoryAppSessions,
+  memoryAssistantStore,
+  memoryChargeRequests,
   memoryChatHistory,
   memoryEventOutbox,
+  memoryPayments,
 } from "./testing/memory.js";
+// Entrar, alta y push desde la app (API v1, D1-D3 y D5).
+export {
+  type AppIdentity,
+  type IdentityDeps,
+  type RequestOtpDeps,
+  type RequestOtpResult,
+  type TokenPair,
+  type VerifyOtpDeps,
+  type VerifyOtpResult,
+  appTokenDigest,
+  deliverNextOtp,
+  identifyAppPhone,
+  maskPhone,
+  newAppToken,
+  newOtpCode,
+  otpDigest,
+  refreshAppSession,
+  requestAppOtp,
+  revokeAppSession,
+  validOtpSecret,
+  verifyAppOtp,
+} from "./use-cases/app-auth.js";
+export {
+  type AppProfile,
+  appProfile,
+  confirmAppSignup,
+  saveSignupDraft,
+  signupDraft,
+} from "./use-cases/app-signup.js";
+export {
+  appDevice,
+  parseNotificationPatch,
+  registerAppDevice,
+} from "./use-cases/app-devices.js";
+export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";
+
+// API v1: pacientes, pagos verificados y perfil (app y dashboard).
+export type {
+  DirectoryPatient,
+  PatientDirectory,
+  PatientPage,
+  PaymentHistory,
+  VerifiedPayment,
+} from "./ports/patient-directory.js";
+export type { AccountProfileWriter } from "./ports/account-profile.js";
+export {
+  APP_PATIENT_CHARGES,
+  appPatient,
+  appPatientDetail,
+  importAppPatients,
+  isPatientId,
+  listAppPatients,
+} from "./use-cases/app-patients.js";
+export {
+  listVerifiedPayments,
+  paymentCursor,
+  readPaymentCursor,
+} from "./use-cases/app-payments.js";
+export {
+  type AppProfileStore,
+  appMe,
+  maskClabe,
+  patchProfile,
+  updateAppProfile,
+} from "./use-cases/app-profile.js";

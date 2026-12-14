@@ -6,12 +6,14 @@ export type AppEventType =
   | "charge.updated"
   | "payment.verified"
   | "plan.created"
+  | "plan.updated"
   | "chat.message";
 
 export const APP_EVENT_TYPES: readonly AppEventType[] = [
   "charge.updated",
   "payment.verified",
   "plan.created",
+  "plan.updated",
   "chat.message",
 ];
 
@@ -26,6 +28,11 @@ export type AppEventData = {
     verifiedAt: string;
   };
   "plan.created": { planId: string; steps: number; expiresAt: string };
+  /** Aprobado (y ejecutado), rechazado o vencido: la app recarga ese plan. */
+  "plan.updated": {
+    planId: string;
+    status: "pending" | "done" | "rejected" | "expired";
+  };
   "chat.message": { messageId: string; role: "operadora" | "asistente" };
 };
 

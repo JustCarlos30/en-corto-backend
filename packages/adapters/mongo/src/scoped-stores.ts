@@ -1,9 +1,13 @@
 import type {
   AssistantStore,
   BusinessAuthStore,
+  ChargeRequestQueue,
+  ChargeRequestWorker,
   ConnectionCloseQueue,
   ConnectionStore,
   OperatorChatStore,
+  PatientDirectory,
+  PaymentHistory,
   PaymentStore,
   TestReplyStore,
 } from "@encorto/application";
@@ -13,6 +17,11 @@ import { openAssistantStore } from "./assistant/store.js";
 import { openBusinessAuthStore } from "./business-access/store.js";
 import { openConnectionStore } from "./connections/store.js";
 import { openOperatorChatStore } from "./operator-chat/store.js";
+import { openChargeRequests } from "./payments/charge-requests.js";
+import {
+  openPatientDirectory,
+  openPaymentHistory,
+} from "./payments/directory.js";
 import { openPaymentStore } from "./payments/store.js";
 import type { Tenant } from "./templates/documents.js";
 import { openTestReplyStore } from "./test-replies.js";
@@ -26,6 +35,26 @@ export function scopedStores(db: Db, tenant?: Tenant) {
     openPaymentStore: (): Promise<PaymentStore> => {
       if (!tenant) throw new Error("Business required");
       return openPaymentStore(db, tenant);
+    },
+    /** Pacientes con id opaco (API v1). */
+    openPatientDirectory: (): Promise<PatientDirectory> => {
+      if (!tenant) throw new Error("Business required");
+      return openPatientDirectory(db, tenant);
+    },
+    /** Pagos verificados por pey (API v1). */
+    openPaymentHistory: (): Promise<PaymentHistory> => {
+      if (!tenant) throw new Error("Business required");
+      return openPaymentHistory(db, tenant);
+    },
+    /**
+     * Pedidos de la app sobre cobros (`app_charge_requests`): el api encola
+     * cancelar y el worker lo ejecuta (el api no escribe cobros).
+     */
+    openChargeRequests: (): Promise<
+      ChargeRequestQueue & ChargeRequestWorker
+    > => {
+      if (!tenant) throw new Error("Business required");
+      return openChargeRequests(db, tenant);
     },
     openAssistantStore: (): Promise<AssistantStore> => {
       if (!tenant) throw new Error("Business required");

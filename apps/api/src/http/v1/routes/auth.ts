@@ -1,10 +1,63 @@
 // /v1 · Entrar con el teléfono: código por WhatsApp, tokens opacos y sesiones (DECISIONS.md D1-D3).
-// Contrato: docs/api/openapi.yaml. Reutilizar OtpStore/OtpSender, AppSessionStore y `hashAppToken` (../authenticate.ts). Topes con `throttle` por teléfono e IP.
-import { notImplemented } from "../errors.js";
-import { type V1Operation, operation } from "../types.js";
+// Contrato: docs/api/openapi.yaml. Las reglas viven en los casos de uso de
+// @encorto/application (app-auth.ts); aquí solo se valida la forma y se responde.
+import {
+  type DeviceStore,
+  type IdentityDeps,
+  type OtpStore,
+  identifyAppPhone,
+  normalizePhone,
+  refreshAppSession,
+  requestAppOtp,
+  revokeAppSession,
+  validAppToken,
+  validOtpCode,
+  verifyAppOtp,
+} from "@encorto/application";
+import { clientIp } from "../../client-ip.js";
+import { V1Error } from "../errors.js";
+import { need, readJson, send, throttle } from "../http.js";
+import { type V1Context, type V1Operation, operation } from "../types.js";
 
-/** Deps de este recurso (`deps.v1.auth`); las define quien lo implemente. */
-export type AuthDeps = Record<string, never>;
+/** Deps de este recurso (`deps.v1.auth`). */
+export type AuthDeps = {
+  otp: OtpStore;
+  /** APP_OTP_SECRET (HMAC del código). */
+  otpSecret: string;
+  /** TEMPLATE_TEST_MODE=preview: el código vuelve en `testCode`. */
+  preview: boolean;
+  /** Live: KAPSO_TEMPLATE_OTP configurada; sin ella, 503. */
+  canSend: boolean;
+  /** Teléfono → operadora activa o prospecto (alta abierta). */
+  identity: IdentityDeps;
+  /** Para borrar el push de la sesión que se cierra. */
+  devices?: DeviceStore;
+  log?: (line: string) => void;
+};
+
+/** Cuerpo con exactamente esas llaves (additionalProperties: false). */
+function only(
+  body: Record<string, unknown>,
+  allowed: readonly string[],
+): Record<string, unknown> {
+  if (Object.keys(body).some((k) => !allowed.includes(k)))
+    throw new V1Error("bad_request");
+  return body;
+}
+
+/** Teléfono de 10 dígitos; acepta +52/521 y los quita. */
+export function bodyPhone(value: unknown): string {
+  const phone =
+    typeof value === "string" && /^\+?\d{10,13}$/.test(value)
+      ? normalizePhone(value)
+      : null;
+  if (!phone) throw new V1Error("bad_request", "Teléfono de 10 dígitos.");
+  return phone;
+}
+
+/** IP del cliente detrás del ALB (TRUST_PROXY_HOPS), para los topes. */
+const peer = (ctx: Pick<V1Context, "req" | "deps">) =>
+  clientIp(ctx.req, ctx.deps.trustProxyHops ?? 0);
 
 // POST /v1/auth/otp
 export const requestOtp = operation<"public">({
@@ -12,7 +65,35 @@ export const requestOtp = operation<"public">({
   method: "POST",
   path: "/auth/otp",
   auth: "public",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const auth = need(ctx.deps.auth);
+    const body = only(await readJson(ctx), ["phone"]);
+    const phone = bodyPhone(body.phone);
+    await throttle(ctx, "otp.ip", peer(ctx));
+    await throttle(ctx, "otp.phone", phone);
+    const now = ctx.clock.date();
+    const result = await requestAppOtp(
+      {
+        otp: auth.otp,
+        secret: auth.otpSecret,
+        preview: auth.preview,
+        canSend: auth.canSend,
+        eligible: async (p, at) =>
+          (await identifyAppPhone(auth.identity, p, at, { touch: false }))
+            .status !== "none",
+        ...(auth.log ? { log: auth.log } : {}),
+      },
+      phone,
+      now,
+    );
+    if (result.status === "unavailable") throw new V1Error("unavailable");
+    if (result.status === "throttled")
+      throw new V1Error("rate_limited", undefined, {
+        "retry-after": String(result.retryAfterSeconds),
+      });
+    const { status: _, ...payload } = result;
+    send(ctx, 202, payload);
+  },
 });
 
 // POST /v1/auth/otp/verify
@@ -21,7 +102,36 @@ export const verifyOtp = operation<"public">({
   method: "POST",
   path: "/auth/otp/verify",
   auth: "public",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const auth = need(ctx.deps.auth);
+    const body = only(await readJson(ctx), ["phone", "code", "deviceLabel"]);
+    const phone = bodyPhone(body.phone);
+    if (!validOtpCode(body.code))
+      throw new V1Error("bad_request", "El código tiene 6 dígitos.");
+    const label = body.deviceLabel;
+    if (label !== undefined && (typeof label !== "string" || label.length > 60))
+      throw new V1Error("bad_request");
+    await throttle(ctx, "otp.verify", phone);
+    const result = await verifyAppOtp(
+      {
+        otp: auth.otp,
+        sessions: ctx.deps.appSessions,
+        secret: auth.otpSecret,
+        identity: auth.identity,
+      },
+      { phone, code: body.code, ...(label ? { label } : {}) },
+      ctx.clock.date(),
+    );
+    if (result.status === "invalid")
+      throw new V1Error(
+        "unauthorized",
+        "Código incorrecto o vencido. Pide otro.",
+      );
+    // Prospecto que pasó el tope diario del alta (ADR 0017).
+    if (result.status === "limit")
+      throw new V1Error("rate_limited", undefined, { "retry-after": "3600" });
+    send(ctx, 200, result.pair);
+  },
 });
 
 // POST /v1/auth/refresh
@@ -30,7 +140,19 @@ export const refreshSession = operation<"public">({
   method: "POST",
   path: "/auth/refresh",
   auth: "public",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const body = only(await readJson(ctx), ["refreshToken"]);
+    if (!validAppToken(body.refreshToken)) throw new V1Error("unauthorized");
+    // El refresh es de un solo uso: el tope va por cliente (IP).
+    await throttle(ctx, "refresh", peer(ctx));
+    const result = await refreshAppSession(
+      ctx.deps.appSessions,
+      body.refreshToken,
+      ctx.clock.date(),
+    );
+    if (result.status !== "ok") throw new V1Error("unauthorized");
+    send(ctx, 200, result.pair);
+  },
 });
 
 // POST /v1/auth/logout
@@ -39,7 +161,20 @@ export const logout = operation<"phone">({
   method: "POST",
   path: "/auth/logout",
   auth: "phone",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    // Con la cookie del panel no hay sesión de la app que cerrar.
+    if (ctx.caller.sessionId)
+      await revokeAppSession(
+        {
+          sessions: ctx.deps.appSessions,
+          ...(ctx.deps.auth?.devices ? { devices: ctx.deps.auth.devices } : {}),
+        },
+        ctx.caller.sessionId,
+        ctx.caller.operatorId,
+        ctx.clock.date(),
+      );
+    send(ctx, 204);
+  },
 });
 
 // GET /v1/auth/sessions
@@ -48,7 +183,22 @@ export const listSessions = operation<"phone">({
   method: "GET",
   path: "/auth/sessions",
   auth: "phone",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const sessions = await ctx.deps.appSessions.list(
+      ctx.caller.operatorId,
+      ctx.clock.date(),
+    );
+    send(ctx, 200, {
+      items: sessions.map((s) => ({
+        id: s.id,
+        scope: s.scope,
+        ...(s.label ? { label: s.label } : {}),
+        createdAt: s.createdAt,
+        lastUsedAt: s.lastUsedAt,
+        current: s.id === ctx.caller.sessionId,
+      })),
+    });
+  },
 });
 
 // DELETE /v1/auth/sessions/{id}
@@ -57,7 +207,19 @@ export const revokeSession = operation<"phone">({
   method: "DELETE",
   path: "/auth/sessions/{id}",
   auth: "phone",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const result = await revokeAppSession(
+      {
+        sessions: ctx.deps.appSessions,
+        ...(ctx.deps.auth?.devices ? { devices: ctx.deps.auth.devices } : {}),
+      },
+      ctx.params.id ?? "",
+      ctx.caller.operatorId,
+      ctx.clock.date(),
+    );
+    if (result === "none") throw new V1Error("not_found");
+    send(ctx, 204);
+  },
 });
 
 export const authOperations: V1Operation[] = [

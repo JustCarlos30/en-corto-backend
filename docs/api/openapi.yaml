@@ -358,11 +358,21 @@ paths:
       operationId: cancelCharge
       tags: [charges]
       summary: Cancela un cobro que aún no se paga (igual que el comando Cancelar).
+      description: |
+        Solo borradores y solo quien lo preparó. El api no escribe cobros: el
+        pedido se encola y lo ejecuta el worker. Se espera hasta ~4 s; si el
+        worker no alcanza, responde 202 con el estado actual y el cambio llega
+        después como `charge.updated` en /events.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
           description: Cobro cancelado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Charge" }
+        "202":
+          description: Cancelación en cola; el cobro tal como está ahora.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Charge" }
@@ -409,7 +419,9 @@ paths:
         asistente y pasa por el mismo `parseOperation` y la misma lista
         permitida; los pasos inválidos se rechazan con 422 (no se descartan en
         silencio). Reemplaza al plan pendiente anterior, igual que en WhatsApp.
-        Queda pendiente hasta POST /plans/{id}/approve.
+        Queda pendiente hasta POST /plans/{id}/approve. Solo escribe el plan:
+        cada cobro queda como paso `chargeNew` y el borrador se crea al
+        ejecutar el paso aprobado (el api no escribe cobros).
       requestBody:
         required: true
         content:
@@ -759,6 +771,10 @@ paths:
       operationId: connectProvider
       tags: [connections]
       summary: Empieza la autorización; la app abre `url` en el navegador.
+      description: |
+        Hoy solo con la cookie del panel: la respuesta pone la cookie de vínculo
+        que exige `/oauth/callback`. Con bearer (app móvil) responde 501 hasta
+        que exista el regreso sin cookie (DECISIONS.md, D8).
       parameters:
         - $ref: "#/components/parameters/Provider"
       responses:
@@ -775,6 +791,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: Ya está conectada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: Con bearer (app móvil); conectar desde el panel web.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1056,7 +1077,10 @@ components:
         holder: { type: string }
     Me:
       type: object
-      required: [operatorId, businessId, phone, profile, bank, channel]
+      description: |
+        `profile` y `bank` faltan para una operadora fija de la plataforma (sin
+        cuenta propia, ADR 0017): no tiene perfil editable ni cuenta en pey.
+      required: [operatorId, businessId, phone, channel]
       properties:
         operatorId: { type: string }
         businessId: { type: string }
@@ -1074,11 +1098,23 @@ components:
             holder: { type: string }
         bank:
           type: object
+          description: |
+            Registro de la CLABE en pey (worker, `apps/worker/src/compose/bank.ts`).
+            Mientras no esté `activa`, los cobros llegan a la cuenta de la
+            plataforma. `pendiente-manual`: la plataforma lo revisa a mano.
           required: [status]
           properties:
             status:
               type: string
-              enum: [por-registrar, pendiente, activa, rechazada]
+              enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
+            codiStatus:
+              type: string
+              enum: [PENDING, PROCESSING, ACTIVE, ERROR]
+            reason:
+              type: string
+              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales.
+              examples: [INVALID_CLABE]
+            updatedAt: { type: string, format: date-time }
         channel: { type: string, enum: [en-corto, propio] }
     PaymentStatus:
       type: string
@@ -1092,7 +1128,12 @@ components:
           type: object
           required: [id, alias, phoneLast4]
           properties:
-            id: { type: string }
+            id:
+              type: [string, "null"]
+              pattern: "^[0-9a-f]{24}$"
+              description: |
+                El mismo `Patient.id` (publicId opaco) de /patients; null si el
+                paciente ya no está en el directorio.
             alias: { type: string }
             phoneLast4: { type: string, pattern: "^\\d{4}$" }
         amountMinor: { $ref: "#/components/schemas/Money" }
@@ -1119,6 +1160,16 @@ components:
         amountMinor: { $ref: "#/components/schemas/Money" }
         concept: { type: string }
         verifiedAt: { type: string, format: date-time }
+        evidence:
+          type: object
+          description: |
+            CEP validado contra Banxico y adjunto por la operadora (evidencia
+            adicional; el pago ya estaba conciliado con pey). Solo se guardan las
+            huellas, no el documento: no hay enlace de descarga.
+          required: [sha256, checkedAt]
+          properties:
+            sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+            checkedAt: { type: string, format: date-time }
     PlanStep:
       type: object
       required: [n, kind, summary, state]
@@ -1176,7 +1227,10 @@ components:
       type: object
       required: [id, alias, phone, consent, reminders]
       properties:
-        id: { type: string }
+        id:
+          type: string
+          pattern: "^[0-9a-f]{24}$"
+          description: Opaco; nunca deriva del teléfono (D9).
         alias: { type: string }
         phone: { $ref: "#/components/schemas/Phone" }
         consent: { type: boolean }
@@ -1221,7 +1275,25 @@ components:
         paymentVerified: { type: boolean, default: true }
         planCreated: { type: boolean, default: true }
         chatMessage: { type: boolean, default: true }
-        chargeUpdated: { type: boolean, default: false }
+        chargeUpdated:
+          type: boolean
+          default: false
+          description: Reservada; `charge.updated` hoy llega solo por /events (sin push).
+    PushData:
+      description: |
+        `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).
+        Cada tipo respeta su preferencia: `payment.verified` →
+        `paymentVerified` («¡Ya cayó!» · «<alias> pagó $X»), `plan.created` →
+        `planCreated` («Tienes un plan por aprobar»), `chat.message` →
+        `chatMessage` (solo respuestas del asistente).
+      type: object
+      required: [type]
+      additionalProperties: false
+      properties:
+        type: { type: string, enum: [payment.verified, plan.created, chat.message] }
+        chargeId: { type: string, description: "Con payment.verified." }
+        planId: { type: string, description: "Con plan.created." }
+        messageId: { type: string, description: "Con chat.message." }
     AppEvent:
       type: object
       required: [id, type, at, data]
@@ -1229,7 +1301,7 @@ components:
         id: { type: string, description: "Cursor (Last-Event-ID)." }
         type:
           type: string
-          enum: [charge.updated, payment.verified, plan.created, chat.message]
+          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message]
         at: { type: string, format: date-time }
         data:
           oneOf:
@@ -1255,6 +1327,13 @@ components:
                 planId: { type: string }
                 steps: { type: integer }
                 expiresAt: { type: string, format: date-time }
+            - title: plan.updated
+              description: Aprobado (y ejecutado), rechazado o vencido; la app recarga el plan.
+              type: object
+              required: [planId, status]
+              properties:
+                planId: { type: string }
+                status: { type: string, enum: [pending, done, rejected, expired] }
             - title: chat.message
               type: object
               required: [messageId, role]

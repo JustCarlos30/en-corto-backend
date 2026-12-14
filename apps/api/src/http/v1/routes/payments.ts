@@ -1,10 +1,19 @@
 // /v1 · Pagos verificados por pey. Una captura nunca cuenta.
-// Contrato: docs/api/openapi.yaml. Solo cobros `verified` con evidencia de conciliación.
-import { notImplemented } from "../errors.js";
+// Contrato: docs/api/openapi.yaml. Solo cobros `verified` (webhook firmado de
+// pey + conciliación), con las huellas del CEP si la operadora lo adjuntó.
+import {
+  type PaymentHistory,
+  listVerifiedPayments,
+} from "@encorto/application";
+import { V1Error } from "../errors.js";
+import { need, page, pageLimit, send, throttle } from "../http.js";
 import { type V1Operation, operation } from "../types.js";
 
-/** Deps de este recurso (`deps.v1.payments`); las define quien lo implemente. */
-export type PaymentsDeps = Record<string, never>;
+/** Deps de este recurso (`deps.v1.payments`). */
+export type PaymentsDeps = {
+  /** Pagos del consultorio; el businessId sale del registro. */
+  open(businessId: string): Promise<PaymentHistory>;
+};
 
 // GET /v1/payments
 export const listPayments = operation<"operator">({
@@ -12,7 +21,20 @@ export const listPayments = operation<"operator">({
   method: "GET",
   path: "/payments",
   auth: "operator",
-  handler: async () => notImplemented(),
+  handler: async (ctx) => {
+    const deps = need(ctx.deps.payments);
+    await throttle(ctx, "default", ctx.caller.operatorId);
+    const limit = pageLimit(ctx.query);
+    const history = await deps.open(ctx.caller.businessId);
+    const result = await listVerifiedPayments(history, {
+      from: ctx.query.get("from"),
+      to: ctx.query.get("to"),
+      cursor: ctx.query.get("cursor"),
+      limit,
+    });
+    if (result === "invalid") throw new V1Error("bad_request");
+    send(ctx, 200, page(result.items, result.nextCursor));
+  },
 });
 
 export const paymentsOperations: V1Operation[] = [listPayments];

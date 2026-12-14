@@ -527,3 +527,42 @@ describe("prospectos (ADR 0017)", () => {
     expect(message).not.toHaveProperty("phone");
   });
 });
+
+describe("número canónico (API_V1=on)", () => {
+  const from = (phone: string) => {
+    const payload = fixture();
+    payload.message.from = phone;
+    payload.message.text.body = "Hola";
+    return Buffer.from(JSON.stringify(payload));
+  };
+  const idOf = (phone: string, canonical: boolean) =>
+    [
+      ...operatorDirectory(options.businessId, options.phoneNumberId, [phone], {
+        canonical,
+      }).keys(),
+    ][0];
+
+  it("52…, 521… y +52 dan un solo operatorId; sin la opción, como hoy", () => {
+    expect(idOf("525599998888", true)).toBe(idOf("5215599998888", true));
+    expect(idOf("+525599998888", true)).toBe(idOf("5215599998888", true));
+    expect(idOf("525599998888", false)).not.toBe(idOf("5215599998888", false));
+    // Otros países no cambian.
+    expect(idOf("15555550100", true)).toBe(idOf("15555550100", false));
+  });
+
+  it("la entrada de Kapso con 521 calcula el mismo id que la app con 52", () => {
+    const open = createOperatorDecoder({
+      ...options,
+      open: true,
+      canonical: true,
+    });
+    const a = from("5215599998888");
+    const b = from("525599998888");
+    const first = open(a, signed(a), now);
+    const second = open(b, signed(b), now);
+    expect(first?.operatorId).toBe(idOf("525599998888", true));
+    expect(second?.operatorId).toBe(first?.operatorId);
+    // Se le responde al número tal como llegó.
+    expect(first).toMatchObject({ phone: "5215599998888" });
+  });
+});

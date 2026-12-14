@@ -26,18 +26,44 @@ export function chargeOperations({
       return charges.findOne({ _id: key(id), ...scope });
     },
     async list(filter) {
+      // appointmentAt es ISO con la zona de la cita: el prefijo AAAA-MM-DD es
+      // el día local, así que el rango es por texto.
+      const day = filter.day
+        ? { $gte: filter.day, $lt: `${filter.day}\uffff` }
+        : undefined;
+      const range =
+        filter.from || filter.to
+          ? {
+              ...(filter.from ? { $gte: filter.from } : {}),
+              ...(filter.to ? { $lt: `${filter.to}\uffff` } : {}),
+            }
+          : undefined;
+      const after = filter.after
+        ? {
+            $or: [
+              { appointmentAt: { $lt: filter.after.appointmentAt } },
+              {
+                appointmentAt: filter.after.appointmentAt,
+                _id: { $gt: key(filter.after.id) },
+              },
+            ],
+          }
+        : {};
       return charges
         .find({
-          ...scope,
-          ...(filter.day
-            ? {
-                appointmentAt: { $gte: filter.day, $lt: `${filter.day}￿` },
-              }
-            : {}),
-          ...(filter.phone ? { "patient.phone": filter.phone } : {}),
+          $and: [
+            {
+              ...scope,
+              ...(filter.phone ? { "patient.phone": filter.phone } : {}),
+              ...(filter.status ? { status: filter.status } : {}),
+            },
+            day ? { appointmentAt: day } : {},
+            range ? { appointmentAt: range } : {},
+            after,
+          ],
         })
         .sort({ appointmentAt: -1, _id: 1 })
-        .limit(100)
+        .limit(Math.max(1, Math.min(filter.limit ?? 100, 201)))
         .toArray();
     },
     async approve(id, operatorId, now) {
