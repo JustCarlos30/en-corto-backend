@@ -62,6 +62,106 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
     ).toEqual([]);
   });
 
+  it("keeps plan identity: status, approve by id, reject and queued execution", async () => {
+    const store = await openAssistantStore(db, {
+      businessId: "p",
+      mode: "live",
+    });
+    const t0 = new Date(now.getTime() - 120_000);
+    await store.savePlan({ ...plan("first", t0), source: "app" });
+    await store.savePlan({
+      ...plan("second", now),
+      missing: [{ query: "Luis", reason: "no está registrado" }],
+    });
+    // El plan nuevo reemplaza al anterior: ya no se aprueba por id.
+    const first = await store.getPlan("first");
+    expect(first?.supersededAt).toBeDefined();
+    expect(first?.source).toBe("app");
+    expect(
+      await store.claimPlanSteps("op", "all", now, { planId: "first" }),
+    ).toEqual([]);
+    expect((await store.getPlan("second"))?.missing).toEqual([
+      { query: "Luis", reason: "no está registrado" },
+    ]);
+    // Aprobar 2 desde la app: queda aprobado y en cola para el worker.
+    const claimed = await store.claimPlanSteps("op", [2, 9], now, {
+      planId: "second",
+      queue: true,
+    });
+    expect(claimed.map((s) => s.n)).toEqual([2]);
+    const after = await store.getPlan("second");
+    expect(after).toMatchObject({
+      pending: [1, 3],
+      approved: [2],
+      queued: [2],
+    });
+    const run = await store.claimPlanExecution(now);
+    expect(run).toMatchObject({ planId: "second", operatorId: "op" });
+    expect(run?.steps.map((s) => s.n)).toEqual([2]);
+    expect(await store.claimPlanExecution(now)).toBeNull();
+    await store.recordPlanResults(
+      "op",
+      [{ n: 2, state: "done", result: "🧠 Lo recordaré" }],
+      "second",
+    );
+    // El «Sí» de WhatsApp (sin id) aprueba lo que queda y no entra a la cola.
+    expect(
+      (await store.claimPlanSteps("op", "all", now)).map((s) => s.n),
+    ).toEqual([1, 3]);
+    await store.recordPlanResults("op", [
+      { n: 1, state: "done", result: "ok" },
+      { n: 3, state: "failed", result: "⚠️ no" },
+    ]);
+    const done = await store.getPlan("second");
+    expect(done?.approved).toEqual([1, 2, 3]);
+    expect(done?.queued).toEqual([]);
+    expect(done?.results.map((r) => [r.n, r.state])).toEqual([
+      [1, "done"],
+      [2, "done"],
+      [3, "failed"],
+    ]);
+    expect(
+      (await store.listPlans("op", { status: "done", limit: 10 }, now)).map(
+        (p) => p.id,
+      ),
+    ).toEqual(["second"]);
+    expect(
+      (await store.listPlans("op", { status: "expired", limit: 10 }, now)).map(
+        (p) => p.id,
+      ),
+    ).toEqual(["first"]);
+
+    // El «No» descarta sin ejecutar; un id equivocado no descarta nada.
+    const t2 = new Date(now.getTime() + 1_000);
+    await store.savePlan(plan("third", t2));
+    expect(await store.rejectPlan("op", t2, { planId: "second" })).toBe(0);
+    expect(
+      (await store.listPlans("op", { status: "pending", limit: 10 }, t2)).map(
+        (p) => p.id,
+      ),
+    ).toEqual(["third"]);
+    expect(await store.rejectPlan("op", t2, { planId: "third" })).toBe(3);
+    expect(await store.rejectPlan("op", t2)).toBe(0);
+    expect(await store.claimPlanSteps("op", "all", t2)).toEqual([]);
+    expect(
+      (await store.listPlans("op", { status: "rejected", limit: 10 }, t2)).map(
+        (p) => p.id,
+      ),
+    ).toEqual(["third"]);
+    // Página por cursor, más reciente primero; otra operadora no ve nada.
+    const page1 = await store.listPlans("op", { limit: 2 }, t2);
+    expect(page1.map((p) => p.id)).toEqual(["third", "second"]);
+    const last = page1[1];
+    if (!last) throw new Error();
+    const page2 = await store.listPlans(
+      "op",
+      { limit: 2, before: { createdAt: last.createdAt, id: last.id } },
+      t2,
+    );
+    expect(page2.map((p) => p.id)).toEqual(["first"]);
+    expect(await store.listPlans("op2", { limit: 10 }, t2)).toEqual([]);
+  });
+
   it("conversation keeps the last turns of one session and expires", async () => {
     const store = await openAssistantStore(db, {
       businessId: "c",

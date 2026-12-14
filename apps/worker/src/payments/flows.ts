@@ -11,6 +11,7 @@ import {
   offerToPatient,
   recordConversation,
   runPaymentMaintenance,
+  runQueuedPlan,
   sendConfirmation,
   sendReceipt,
 } from "@encorto/application";
@@ -53,6 +54,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 await assistant.savePlan({
                   id: `${charge.id}-${created.getTime().toString(36)}`,
                   operatorId: charge.operatorId,
+                  source: "patient",
                   createdAt: created.toISOString(),
                   // La operadora puede tardar: el cambio espera 2 h su «Sí».
                   expiresAt: new Date(
@@ -152,6 +154,23 @@ export function createPaymentFlows(ports: PaymentPorts) {
     patient: async (message: PatientInboxMessage) =>
       patient ? handlePatientMessage(patient, message) : false,
     maintain: async () => {
+      // Planes aprobados desde la app (API v1): mismo runPlanSteps que el
+      // «Sí» de WhatsApp. Pocos por ciclo para no frenar el mantenimiento.
+      for (let i = 0; assistant && i < 10; i++) {
+        const ran = await runQueuedPlan({
+          store,
+          assistant,
+          gateway,
+          now,
+          simulated,
+          hasOperator: ports.hasOperator,
+          ...(connections?.calendar ? { calendar: connections.calendar } : {}),
+          ...(offer ? { offer } : {}),
+          ...(move ? { move } : {}),
+          ...(ports.chargeUpdated ? { after: ports.chargeUpdated } : {}),
+        });
+        if (!ran) break;
+      }
       await runPaymentMaintenance({
         store,
         gateway,

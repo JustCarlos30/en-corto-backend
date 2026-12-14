@@ -1,18 +1,34 @@
 // Fakes en memoria de los puertos de la API v1, solo para pruebas. Imitan el
 // contrato (rotación con revocación de familia, cursor creciente), no Mongo.
 import { randomUUID } from "node:crypto";
-import type { AppEvent, AppSession, ChatMessage } from "@encorto/domain";
+import type {
+  AppEvent,
+  AppSession,
+  Charge,
+  ChatMessage,
+  Patient,
+} from "@encorto/domain";
 import type { AppChatQueue, AppChatTask } from "../ports/app-chat-queue.js";
 import { appChatTaskId } from "../ports/app-chat-queue.js";
 import type {
   AppSessionAccess,
   AppSessionStore,
 } from "../ports/app-session-store.js";
+import type {
+  AssistantStore,
+  ChatTurn,
+  MemoryFact,
+  PlanRecord,
+} from "../ports/assistant-store.js";
 import {
   type ChatHistoryStore,
   InvalidChatCursor,
 } from "../ports/chat-history-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
+import type {
+  ChargeListOptions,
+  PaymentStore,
+} from "../ports/payment-store.js";
 
 type Row = AppSession & {
   accessHash: string;
@@ -223,4 +239,263 @@ export function memoryAppChatQueue(): AppChatQueue & {
       if (found) found.status = status;
     },
   };
+}
+
+/**
+ * Planes y memoria del asistente en memoria. Imita las reglas de Mongo:
+ * solo el plan vigente más reciente de la operadora se aprueba o rechaza, cada
+ * paso se reclama una vez y un plan nuevo reemplaza a los anteriores.
+ */
+export function memoryAssistantStore(): AssistantStore & {
+  plans: PlanRecord[];
+} {
+  const plans: PlanRecord[] = [];
+  const facts: MemoryFact[] = [];
+  const chats = new Map<string, { grantId: string; turns: ChatTurn[] }>();
+  const latest = (operatorId: string, now: Date) =>
+    plans
+      .filter(
+        (p) =>
+          p.operatorId === operatorId &&
+          !p.supersededAt &&
+          Date.parse(p.expiresAt) > now.getTime(),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const copy = (p: PlanRecord): PlanRecord => structuredClone(p);
+  return {
+    plans,
+    async savePlan(plan) {
+      const at = new Date().toISOString();
+      for (const p of plans)
+        if (
+          p.operatorId === plan.operatorId &&
+          p.createdAt <= plan.createdAt &&
+          !p.supersededAt
+        )
+          p.supersededAt = at;
+      plans.push({
+        ...structuredClone(plan),
+        source: plan.source ?? "assistant",
+        pending: plan.steps.map((s) => s.n),
+        approved: [],
+        results: [],
+        queued: [],
+      });
+    },
+    async pendingPlan(operatorId, now) {
+      const p = latest(operatorId, now);
+      return p ? p.steps.filter((s) => p.pending.includes(s.n)) : [];
+    },
+    async claimPlanSteps(operatorId, selection, now, options = {}) {
+      const p = latest(operatorId, now);
+      if (!p || (options.planId && p.id !== options.planId)) return [];
+      const take = p.pending.filter(
+        (n) => selection === "all" || selection.includes(n),
+      );
+      if (take.length === 0) return [];
+      p.pending = p.pending.filter((n) => !take.includes(n));
+      p.approved = [...new Set([...p.approved, ...take])].sort((a, b) => a - b);
+      if (options.queue) p.queued = [...p.queued, ...take];
+      return p.steps.filter((s) => take.includes(s.n));
+    },
+    async rejectPlan(operatorId, now, options = {}) {
+      const p = latest(operatorId, now);
+      if (!p || (options.planId && p.id !== options.planId)) return 0;
+      const count = p.pending.length;
+      if (count === 0) return 0;
+      p.pending = [];
+      p.rejectedAt = now.toISOString();
+      return count;
+    },
+    async getPlan(id) {
+      const p = plans.find((x) => x.id === id);
+      return p ? copy(p) : null;
+    },
+    async listPlans(operatorId, filter, now) {
+      const status = (p: PlanRecord) => {
+        const open =
+          !p.rejectedAt &&
+          !p.supersededAt &&
+          Date.parse(p.expiresAt) > now.getTime() &&
+          p.pending.length > 0;
+        if (open) return "pending";
+        if (p.approved.length > 0) return "done";
+        return p.rejectedAt ? "rejected" : "expired";
+      };
+      return plans
+        .filter(
+          (p) =>
+            p.operatorId === operatorId &&
+            (!filter.status || status(p) === filter.status) &&
+            (!filter.before ||
+              p.createdAt < filter.before.createdAt ||
+              (p.createdAt === filter.before.createdAt &&
+                p.id > filter.before.id)),
+        )
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+        )
+        .slice(0, filter.limit)
+        .map(copy);
+    },
+    async recordPlanResults(operatorId, results, planId) {
+      const p = planId
+        ? plans.find((x) => x.id === planId && x.operatorId === operatorId)
+        : plans
+            .filter(
+              (x) =>
+                x.operatorId === operatorId &&
+                results.every((r) => x.approved.includes(r.n)),
+            )
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (!p) return;
+      p.results = [
+        ...p.results.filter((r) => !results.some((x) => x.n === r.n)),
+        ...results,
+      ].sort((a, b) => a.n - b.n);
+    },
+    async claimPlanExecution() {
+      const p = plans.find((x) => x.queued.length > 0);
+      if (!p) return null;
+      const ns = p.queued;
+      p.queued = [];
+      return {
+        planId: p.id,
+        operatorId: p.operatorId,
+        steps: p.steps.filter((s) => ns.includes(s.n)),
+      };
+    },
+    async conversation(operatorId, grantId) {
+      const chat = chats.get(operatorId);
+      return chat && chat.grantId === grantId ? chat.turns : [];
+    },
+    async appendConversation(operatorId, grantId, turns) {
+      const chat = chats.get(operatorId);
+      const kept = chat && chat.grantId === grantId ? chat.turns : [];
+      chats.set(operatorId, { grantId, turns: [...kept, ...turns].slice(-8) });
+    },
+    async remember(fact, approvedBy, now) {
+      facts.push({ ...fact, approvedBy, approvedAt: now.toISOString() });
+      return "saved";
+    },
+    async recall(subject) {
+      return facts.filter((f) => !subject || f.subject === subject);
+    },
+    async forget(id) {
+      const i = facts.findIndex((f) => f.id === id);
+      if (i < 0) return false;
+      facts.splice(i, 1);
+      return true;
+    },
+  };
+}
+
+/**
+ * Cobros y pacientes en memoria: solo lo que usan la API v1 y los planes
+ * (pacientes, borradores, consulta, lista paginada, aprobar y cancelar).
+ */
+export function memoryPayments(
+  patients: Patient[] = [],
+  charges: Charge[] = [],
+): PaymentStore & { charges: Charge[]; patientRows: Patient[] } {
+  const patientRows = [...patients];
+  const unsupported = () => {
+    throw new Error("memoryPayments: no implementado");
+  };
+  const local = (iso: string) => iso.slice(0, 10);
+  const store = {
+    charges,
+    patientRows,
+    async savePatient(patient: Patient) {
+      const i = patientRows.findIndex((p) => p.phone === patient.phone);
+      if (i >= 0) patientRows[i] = patient;
+      else patientRows.push(patient);
+    },
+    async patients(query: string) {
+      const q = query.trim().toLowerCase();
+      return patientRows.filter(
+        (p) => p.phone === q || p.alias.toLowerCase() === q,
+      );
+    },
+    async allPatients(limit: number) {
+      return patientRows.slice(0, limit);
+    },
+    async draft(charge: Charge) {
+      if (!charges.some((c) => c.id === charge.id)) charges.push(charge);
+    },
+    async get(id: string) {
+      return charges.find((c) => c.id === id) ?? null;
+    },
+    async list(o: ChargeListOptions) {
+      return charges
+        .filter(
+          (c) =>
+            (!o.day || local(c.appointmentAt) === o.day) &&
+            (!o.from || local(c.appointmentAt) >= o.from) &&
+            (!o.to || local(c.appointmentAt) <= o.to) &&
+            (!o.phone || c.patient.phone === o.phone) &&
+            (!o.status || c.status === o.status) &&
+            (!o.after ||
+              c.appointmentAt < o.after.appointmentAt ||
+              (c.appointmentAt === o.after.appointmentAt && c.id > o.after.id)),
+        )
+        .sort(
+          (a, b) =>
+            b.appointmentAt.localeCompare(a.appointmentAt) ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, o.limit ?? 100);
+    },
+    async approve(id: string, operatorId: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.operatorId === operatorId &&
+          x.status === "draft" &&
+          Date.parse(x.draftExpiresAt) > now.getTime(),
+      );
+      if (!c) return null;
+      c.status = "sending";
+      c.approvedAt = now.toISOString();
+      c.expiresAt = new Date(now.getTime() + 600_000).toISOString();
+      return { ...c };
+    },
+    async cancel(id: string, operatorId: string) {
+      const c = charges.find(
+        (x) =>
+          x.id === id && x.operatorId === operatorId && x.status === "draft",
+      );
+      if (!c) return false;
+      c.status = "cancelled";
+      c.attendance = "cancelled";
+      return true;
+    },
+    async creationResult(
+      id: string,
+      result: { status: string; transactionId?: string },
+    ) {
+      const c = charges.find((x) => x.id === id && x.status === "sending");
+      if (!c) return;
+      c.status =
+        result.status === "accepted"
+          ? "pending"
+          : (result.status as Charge["status"]);
+    },
+    async attendance(id: string, value: Charge["attendance"]) {
+      const c = charges.find((x) => x.id === id);
+      if (!c) return false;
+      c.attendance = value;
+      return true;
+    },
+  };
+  return new Proxy(store, {
+    // `then` y símbolos: que `await store` no lo confunda con una promesa.
+    get: (target, key) =>
+      key in target
+        ? target[key as keyof typeof target]
+        : key === "then" || typeof key === "symbol"
+          ? undefined
+          : unsupported,
+  }) as unknown as PaymentStore & { charges: Charge[]; patientRows: Patient[] };
 }

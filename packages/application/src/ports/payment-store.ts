@@ -5,6 +5,7 @@ import type {
   Patient,
   PatientFlow,
   PaymentEvent,
+  PaymentStatus,
 } from "@encorto/domain";
 import type { CreationResult } from "./payment-gateway.js";
 
@@ -12,6 +13,16 @@ import type { CreationResult } from "./payment-gateway.js";
 export type FlowChange = Pick<PatientFlow, "step"> &
   Partial<Pick<PatientFlow, "slots" | "confirmed">> &
   Partial<Pick<Charge, "amountMinor" | "payMethod" | "payPhone">>;
+
+export type ChargeListOptions = {
+  day?: string;
+  phone?: string;
+  from?: string;
+  to?: string;
+  status?: PaymentStatus;
+  after?: { appointmentAt: string; id: string };
+  limit?: number;
+};
 
 export interface PaymentStore {
   savePatient(patient: Patient, operatorId: string, now: Date): Promise<void>;
@@ -21,7 +32,12 @@ export interface PaymentStore {
   optOut(phone: string, now: Date): Promise<void>;
   draft(charge: Charge): Promise<void>;
   get(id: string): Promise<Charge | null>;
-  list(options: { day?: string; phone?: string }): Promise<Charge[]>;
+  /**
+   * Cobros por fecha de la cita, más reciente primero (hasta 100 sin `limit`).
+   * `day`, `from` y `to` son AAAA-MM-DD de la hora local de la cita; `after`
+   * continúa una página después de ese cobro (mismo orden).
+   */
+  list(options: ChargeListOptions): Promise<Charge[]>;
   approve(id: string, operatorId: string, now: Date): Promise<Charge | null>;
   cancel(id: string, operatorId: string): Promise<boolean>;
   creationResult(

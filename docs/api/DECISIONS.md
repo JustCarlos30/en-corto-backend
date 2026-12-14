@@ -243,6 +243,30 @@ misma escritura, que además exige que CLABE y titular sigan siendo los leídos
 (un cambio concurrente responde 409). `bank.peyId` se conserva para quien
 registre en pey.
 
+## D10 · Planes con identidad; aprobar desde la app ejecuta en el worker
+
+**Decisión.** `assistant_plans` guarda la historia de cada plan: `source`
+(`assistant`, `app`, `patient`), `approved`, `results`, `rejectedAt`,
+`supersededAt` (un plan nuevo reemplaza a los anteriores de esa operadora) y
+`missing`. El estado sale de esos campos: `pending`, `approved`,
+`partially_approved`, `rejected`, `expired`; la app ve `done` en lugar de los
+dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
+`Sí`, `Aprobar 1,3` y `No` siguen actuando sobre el plan vigente más reciente.
+
+- **Aprobar por id** (`POST /v1/plans/{id}/approve`) reclama los pasos con el
+  mismo `claimPlanSteps` atómico, solo si ese id es el plan vigente más
+  reciente (si no, 409), y los deja en cola (`queued`).
+- **El api no ejecuta.** No tiene credenciales de pey ni de WhatsApp (D2), así
+  que el worker toma la cola en su ciclo de mantenimiento y corre
+  `runPlanSteps`, el mismo código que ejecuta el `Sí` de WhatsApp, y guarda el
+  resultado de cada paso. El api espera hasta 4 s a que termine; lo que no
+  alcance sale `pending` y la app lo ve con `GET /v1/plans/{id}`.
+- `POST /v1/plans` usa `buildPlanSteps`, la misma validación del asistente
+  (`parseOperation` + lista permitida); un paso inválido rechaza todo (422).
+  Los cobros quedan como borradores hasta la aprobación.
+- El id del paciente en `Charge` es un HMAC del teléfono por consultorio
+  (`appPatientId`): un hash simple se revierte con fuerza bruta.
+
 ## Variables de entorno nuevas
 
 | Variable | Dónde | Qué |

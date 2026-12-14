@@ -610,6 +610,7 @@ describe("agendar en el calendario conectado", () => {
       store: {} as PaymentStore,
       assistant: {
         claimPlanSteps: async () => [step],
+        recordPlanResults: async () => {},
       } as unknown as AssistantStore,
       gateway: {} as PaymentGateway,
       allowed: async () => true,

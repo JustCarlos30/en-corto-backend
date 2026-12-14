@@ -31,10 +31,16 @@ const ATTENDANCE: Record<Attendance, string> = {
 };
 
 /** Nombre del paciente de un cobro, para no mostrar IDs internos. */
-async function whoPays(d: AssistantDeps, id: string): Promise<string> {
+async function whoPays(
+  d: Pick<AssistantDeps, "store">,
+  id: string,
+): Promise<string> {
   const charge = await d.store.get(id).catch(() => null);
   return charge ? `*${charge.patient.alias}*` : "el paciente";
 }
+
+/** Un plan del asistente vence a los 10 minutos sin respuesta. */
+export const PLAN_MS = 600_000;
 
 const normalize = (v: string) =>
   v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
@@ -87,15 +93,99 @@ export async function planFromMessage(
   const prefix = d.simulated ? "SIMULACIÓN. " : "";
   const reply = clip(result.reply.trim(), 320);
 
+  const draft = await buildPlanSteps(
+    { ...d, calendar: Boolean(d.calendar) },
+    result.steps,
+  );
+  const { steps, missing, chargeProblem, google } = draft;
+  let { link } = draft;
+  const discarded = draft.rejected.length + draft.overflow;
+
+  const missingText =
+    missing.length > 0
+      ? `\n\n⚠️ Me falta para cobrar:\n${missing
+          .map((m) => `• *${clip(m.query, 40)}*: ${m.reason}`)
+          .join("\n")}`
+      : "";
+  const note = `${
+    discarded > 0
+      ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
+      : ""
+  }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
+  // Enlaces que el sistema manda a la propia operadora (no entran al plan).
+  if (google) link = link ? `${link}\n\n${google}` : google;
+  const linkText = link ? `\n\n${link}` : "";
+  if (steps.length === 0)
+    return link
+      ? `${prefix}${reply ? `${reply}\n\n` : ""}${link}${note}`
+      : `${prefix}${reply || "No hay acciones que proponer."}${note}`;
+  if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
+  const now = d.now();
+  await d.assistant.savePlan({
+    id: planIdFor(d.task.id),
+    operatorId: d.task.operatorId,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + PLAN_MS).toISOString(),
+    steps,
+    source: "assistant",
+    ...(missing.length > 0 ? { missing } : {}),
+  });
+  const attests = steps.some((s) => s.kind === "patient" && s.consent)
+    ? "\nℹ️ Al confirmar, declaras que acepta mensajes y cobros."
+    : "";
+  return `${prefix}${reply ? `${reply}\n\n` : ""}${steps
+    .map((s) => `${stepNumber(s.n)} ${s.summary}`)
+    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}${linkText}`;
+}
+
+/** Plan armado a partir de los `steps` propuestos, antes de guardarlo. */
+export type PlanDraft = {
+  steps: PlanStep[];
+  /** Pasos descartados: posición en la entrada (desde 0) y motivo. */
+  rejected: { index: number; reason: string }[];
+  /** Pasos válidos que no cupieron (máximo de pasos o de cobros). */
+  overflow: number;
+  /** «Me falta para cobrar». */
+  missing: SkippedDraft[];
+  chargeProblem: string;
+  /** Enlaces de un uso que el sistema manda a la propia operadora. */
+  link: string;
+  google: string;
+};
+
+/** Dependencias para validar pasos; no envían nada ni escriben fuera de borradores. */
+export type PlanBuildDeps = Pick<
+  AssistantDeps,
+  "task" | "store" | "allowed" | "now" | "connect" | "linkGoogle"
+> & {
+  /** `media`: imagen, audio o documento que pudo venir de un paciente. */
+  origin: "text" | "media";
+  /** Hay un calendario conectado que acepta citas (ADR 0018). */
+  calendar: boolean;
+};
+
+const INVALID = "formato inválido o paso no permitido";
+
+/**
+ * Valida cada paso con `parseOperation` y la lista permitida del asistente y
+ * arma el plan numerado. Los cobros a pacientes conocidos se preparan como
+ * borradores (no se envían); los que faltan van a `missing`. Lo usan el
+ * asistente (WhatsApp y app) y `POST /v1/plans`.
+ */
+export async function buildPlanSteps(
+  d: PlanBuildDeps,
+  raw: readonly string[],
+): Promise<PlanDraft> {
   const entries: Extract<Operation, { kind: "drafts" }>["entries"] = [];
   const others: Exclude<PlanStep, { kind: "charge" }>[] = [];
-  let discarded = 0;
+  const rejected: { index: number; reason: string }[] = [];
+  let overflow = 0;
   // Conectar solo manda a la operadora su propio enlace de un uso; la
   // autorización real la da ella en el proveedor, así que no pasa por el plan.
   let link = "";
   let google = "";
-  for (const raw of result.steps.slice(0, MAX_PLAN_STEPS)) {
-    const op = parseOperation(raw);
+  for (const [index, text] of raw.slice(0, MAX_PLAN_STEPS).entries()) {
+    const op = parseOperation(text);
     if (op?.kind === "connect" && d.connect) {
       if (!link) link = await d.connect(op.provider);
     } else if (op?.kind === "googleLink" && d.linkGoogle) {
@@ -119,7 +209,7 @@ export async function planFromMessage(
       // muestra explícito. Lo que diga una foto o un audio no basta por sí solo.
       const consent = op.consent;
       if (others.some((o) => o.kind === "patient" && o.phone === op.phone))
-        discarded++;
+        rejected.push({ index, reason: "teléfono repetido en el plan" });
       else
         others.push({
           n: 0,
@@ -143,11 +233,11 @@ export async function planFromMessage(
         ...op,
         summary: `🧠 Recordar: *${op.subject}*, ${op.fact}`,
       });
-    else discarded++;
+    else rejected.push({ index, reason: whyRejected(op, d) });
   }
-  discarded += Math.max(0, result.steps.length - MAX_PLAN_STEPS);
+  overflow += Math.max(0, raw.length - MAX_PLAN_STEPS);
   if (entries.length > MAX_DRAFTS) {
-    discarded += entries.length - MAX_DRAFTS;
+    overflow += entries.length - MAX_DRAFTS;
     entries.length = MAX_DRAFTS;
   }
 
@@ -209,41 +299,22 @@ export async function planFromMessage(
   // Altas antes que sus cobros: los pasos se ejecutan en este orden.
   const queue = [...others, ...fresh];
   const room = MAX_PLAN_STEPS - steps.length;
-  discarded += Math.max(0, queue.length - room);
+  overflow += Math.max(0, queue.length - room);
   steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
+  return { steps, rejected, overflow, missing, chargeProblem, link, google };
+}
 
-  const missingText =
-    missing.length > 0
-      ? `\n\n⚠️ Me falta para cobrar:\n${missing
-          .map((m) => `• *${clip(m.query, 40)}*: ${m.reason}`)
-          .join("\n")}`
-      : "";
-  const note = `${
-    discarded > 0
-      ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
-      : ""
-  }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
-  // Enlaces que el sistema manda a la propia operadora (no entran al plan).
-  if (google) link = link ? `${link}\n\n${google}` : google;
-  const linkText = link ? `\n\n${link}` : "";
-  if (steps.length === 0)
-    return link
-      ? `${prefix}${reply ? `${reply}\n\n` : ""}${link}${note}`
-      : `${prefix}${reply || "No hay acciones que proponer."}${note}`;
-  if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
-  const now = d.now();
-  await d.assistant.savePlan({
-    id: planIdFor(d.task.id),
-    operatorId: d.task.operatorId,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + 600_000).toISOString(),
-    steps,
-  });
-  const attests = steps.some((s) => s.kind === "patient" && s.consent)
-    ? "\nℹ️ Al confirmar, declaras que acepta mensajes y cobros."
-    : "";
-  return `${prefix}${reply ? `${reply}\n\n` : ""}${steps
-    .map((s) => `${stepNumber(s.n)} ${s.summary}`)
-    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}${linkText}`;
+/** Por qué un paso no entra al plan, en palabras de la operadora. */
+function whyRejected(op: Operation | null, d: PlanBuildDeps): string {
+  if (op?.kind === "remind") return "la fecha del recordatorio ya pasó";
+  if (op?.kind === "event") return "no hay un calendario conectado";
+  if (op?.kind === "remember")
+    return "lo que llega en medios no se vuelve memoria";
+  if (
+    (op?.kind === "connect" && !d.connect) ||
+    (op?.kind === "googleLink" && !d.linkGoogle)
+  )
+    return "eso no es un paso del plan";
+  return INVALID;
 }
