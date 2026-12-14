@@ -1,4 +1,8 @@
-import type { AssistantStore, MemoryFact, TestMode } from "@yacayo/application";
+import type {
+  AssistantStore,
+  MemoryFact,
+  TestMode,
+} from "@encorto/application";
 import type { Db } from "mongodb";
 
 type Scope = { businessId: string; mode: TestMode };

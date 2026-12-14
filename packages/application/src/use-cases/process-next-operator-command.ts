@@ -1,4 +1,4 @@
-import type { TestMode } from "@yacayo/domain";
+import type { TestMode } from "@encorto/domain";
 import { isWebLoginOperation } from "../operations/operation.js";
 import type { BusinessUsage } from "../ports/business-auth-store.js";
 import type {

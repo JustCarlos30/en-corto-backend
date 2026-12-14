@@ -3,7 +3,7 @@ import {
   MAX_DRAFTS,
   type Operation,
   parseOperation,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 // Prompt de propuestas y filtro de la salida del modelo.
 

@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import {
   createKapsoTemplateSender,
   operatorDirectory,
-} from "@yacayo/adapter-kapso";
-import { GOOGLE_LINK_ANSWER } from "@yacayo/application";
+} from "@encorto/adapter-kapso";
+import { GOOGLE_LINK_ANSWER } from "@encorto/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOperatorReply,

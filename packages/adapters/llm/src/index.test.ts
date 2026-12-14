@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { packageName } from "./index.js";
 
-describe("@yacayo/adapter-llm", () => {
+describe("@encorto/adapter-llm", () => {
   it("expone su nombre de paquete", () => {
-    expect(packageName).toBe("@yacayo/adapter-llm");
+    expect(packageName).toBe("@encorto/adapter-llm");
   });
 });

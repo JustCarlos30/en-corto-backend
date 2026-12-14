@@ -1,5 +1,5 @@
 {
-  "name": "@yacayo/worker",
+  "name": "@encorto/worker",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,16 +14,16 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@yacayo/adapter-cep": "workspace:*",
-    "@yacayo/adapter-cipher": "workspace:*",
-    "@yacayo/adapter-google": "workspace:*",
-    "@yacayo/adapter-mcp": "workspace:*",
-    "@yacayo/adapter-kapso": "workspace:*",
-    "@yacayo/adapter-llm": "workspace:*",
-    "@yacayo/adapter-mongo": "workspace:*",
-    "@yacayo/adapter-pey": "workspace:*",
-    "@yacayo/application": "workspace:*",
-    "@yacayo/config": "workspace:*"
+    "@encorto/adapter-cep": "workspace:*",
+    "@encorto/adapter-cipher": "workspace:*",
+    "@encorto/adapter-google": "workspace:*",
+    "@encorto/adapter-mcp": "workspace:*",
+    "@encorto/adapter-kapso": "workspace:*",
+    "@encorto/adapter-llm": "workspace:*",
+    "@encorto/adapter-mongo": "workspace:*",
+    "@encorto/adapter-pey": "workspace:*",
+    "@encorto/application": "workspace:*",
+    "@encorto/config": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

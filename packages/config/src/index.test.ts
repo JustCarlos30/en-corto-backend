@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readApiConfig, readWorkerConfig } from "./index.js";
 
-describe("@yacayo/config", () => {
+describe("@encorto/config", () => {
   it("arranca en preview incluso sin credenciales y no las propaga", () => {
     expect(readWorkerConfig({ KAPSO_API_KEY: "ignored" })).not.toHaveProperty(
       "kapso",

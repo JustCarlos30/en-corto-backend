@@ -1,5 +1,5 @@
 {
-  "name": "@yacayo/adapter-llm",
+  "name": "@encorto/adapter-llm",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",
-    "@yacayo/application": "workspace:*"
+    "@encorto/application": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

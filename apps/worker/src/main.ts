@@ -1,4 +1,4 @@
-import { createCepVerifier } from "@yacayo/adapter-cep";
+import { createCepVerifier } from "@encorto/adapter-cep";
 import {
   createKapsoPatientSender,
   createKapsoTemplateSender,
@@ -6,11 +6,14 @@ import {
   kapsoChatScope,
   operatorDirectory,
   sendKapsoTyping,
-} from "@yacayo/adapter-kapso";
-import { createProposalInterpreter } from "@yacayo/adapter-llm";
-import { connectTemplateStore } from "@yacayo/adapter-mongo";
-import { createPeyGateway, createPreviewPeyGateway } from "@yacayo/adapter-pey";
-import type { ChatTask } from "@yacayo/application";
+} from "@encorto/adapter-kapso";
+import { createProposalInterpreter } from "@encorto/adapter-llm";
+import { connectTemplateStore } from "@encorto/adapter-mongo";
+import {
+  createPeyGateway,
+  createPreviewPeyGateway,
+} from "@encorto/adapter-pey";
+import type { ChatTask } from "@encorto/application";
 import {
   type PaymentStore,
   answerProspect,
@@ -19,8 +22,8 @@ import {
   isWebLoginOperation,
   requestGoogleLink,
   sendNextGoogleLinkPrompt,
-} from "@yacayo/application";
-import { readWorkerConfig } from "@yacayo/config";
+} from "@encorto/application";
+import { readWorkerConfig } from "@encorto/config";
 import {
   createOperatorReply,
   openOptionalWebLogin,

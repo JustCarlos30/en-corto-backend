@@ -1,6 +1,6 @@
-import type { createCepVerifier } from "@yacayo/adapter-cep";
-import type { createMediaDownloader } from "@yacayo/adapter-kapso";
-import type { createProposalInterpreter } from "@yacayo/adapter-llm";
+import type { createCepVerifier } from "@encorto/adapter-cep";
+import type { createMediaDownloader } from "@encorto/adapter-kapso";
+import type { createProposalInterpreter } from "@encorto/adapter-llm";
 import type {
   AssistantStore,
   Charge,
@@ -9,8 +9,8 @@ import type {
   PatientSender,
   PaymentGateway,
   PaymentStore,
-} from "@yacayo/application";
-import type { readWorkerConfig } from "@yacayo/config";
+} from "@encorto/application";
+import type { readWorkerConfig } from "@encorto/config";
 import type { ConnectionFlows } from "../connections.js";
 
 type PaymentsConfig = NonNullable<

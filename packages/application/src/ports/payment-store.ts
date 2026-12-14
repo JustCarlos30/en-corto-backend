@@ -5,7 +5,7 @@ import type {
   Patient,
   PatientFlow,
   PaymentEvent,
-} from "@yacayo/domain";
+} from "@encorto/domain";
 import type { CreationResult } from "./payment-gateway.js";
 
 /** Cambios que el flujo del paciente aplica junto con su paso. */

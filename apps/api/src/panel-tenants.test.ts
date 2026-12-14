@@ -4,7 +4,7 @@ import type {
   BusinessAuthStore,
   PanelStore,
   Patient,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createExchangeGate } from "./business-access.js";
 import type { PanelTenant } from "./http/types.js";

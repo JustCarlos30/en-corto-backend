@@ -3,7 +3,7 @@ import {
   type AccountProfile,
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openAccountStore } from "./accounts/store.js";

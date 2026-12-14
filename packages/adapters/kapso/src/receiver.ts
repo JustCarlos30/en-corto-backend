@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { IncomingTestReply } from "@yacayo/application";
+import type { IncomingTestReply } from "@encorto/application";
 import { type Headers, header, object, phone, strictJson } from "./http.js";
 import { validKapsoSignature } from "./signature.js";
 

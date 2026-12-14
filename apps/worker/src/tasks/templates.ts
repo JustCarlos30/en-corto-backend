@@ -3,7 +3,7 @@ import {
   type TemplateStore,
   type TestMode,
   processNextTemplate,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 // Las pruebas de plantillas solo corren sin empresa y con envío posible (o en preview).
 export function templatesEnabled(

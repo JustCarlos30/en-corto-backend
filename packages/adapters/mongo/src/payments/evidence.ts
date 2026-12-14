@@ -1,4 +1,4 @@
-import type { PaymentStore } from "@yacayo/application";
+import type { PaymentStore } from "@encorto/application";
 import { duplicate, options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 

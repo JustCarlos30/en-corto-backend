@@ -1,4 +1,4 @@
-import { formatPesos } from "@yacayo/domain";
+import { formatPesos } from "@encorto/domain";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 import { reconcilePayment } from "./reconcile-payment.js";

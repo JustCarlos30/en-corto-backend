@@ -3,7 +3,7 @@ import type {
   Charge,
   PaymentGateway,
   PaymentTransaction,
-} from "@yacayo/application";
+} from "@encorto/application";
 
 /** Solo preview: la consulta simulada jamás acredita sin un webhook firmado de prueba. */
 export function createPreviewPeyGateway(): PaymentGateway {

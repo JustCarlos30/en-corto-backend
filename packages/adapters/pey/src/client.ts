@@ -1,4 +1,4 @@
-import type { PaymentGateway } from "@yacayo/application";
+import type { PaymentGateway } from "@encorto/application";
 import { readJson } from "./http.js";
 import { toTransaction } from "./mapping.js";
 import { idPattern } from "./shared.js";

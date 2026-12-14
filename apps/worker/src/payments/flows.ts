@@ -13,7 +13,7 @@ import {
   runPaymentMaintenance,
   sendConfirmation,
   sendReceipt,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
 

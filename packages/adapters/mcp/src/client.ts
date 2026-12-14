@@ -1,4 +1,4 @@
-import type { McpCaller, McpToolResult } from "@yacayo/application";
+import type { McpCaller, McpToolResult } from "@encorto/application";
 
 // Cliente MCP mínimo sobre Streamable HTTP (ADR 0018), sin SDK: initialize,
 // notifications/initialized y tools/call. Como los adaptadores REST: timeout,

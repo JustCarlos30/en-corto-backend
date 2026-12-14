@@ -5,7 +5,7 @@ import type {
   ConnectionSummary,
   StoredConnection,
   TestMode,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Db } from "mongodb";
 
 type Scope = { businessId: string; mode: TestMode };

@@ -1,1 +1,1 @@
-export const packageName = "@yacayo/adapter-llm";
+export const packageName = "@encorto/adapter-llm";

@@ -1,4 +1,4 @@
-export const packageName = "@yacayo/application";
+export const packageName = "@encorto/application";
 
 // Dominio reexportado por compatibilidad con adapters y apps.
 export {
@@ -18,7 +18,7 @@ export {
   moneyMinor,
   paymentMatches,
   templates,
-} from "@yacayo/domain";
+} from "@encorto/domain";
 
 // Puertos.
 export type {

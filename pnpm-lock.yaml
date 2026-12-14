@@ -50,25 +50,25 @@ importers:
 
   apps/api:
     dependencies:
-      '@yacayo/adapter-cipher':
+      '@encorto/adapter-cipher':
         specifier: workspace:*
         version: link:../../packages/adapters/cipher
-      '@yacayo/adapter-google':
+      '@encorto/adapter-google':
         specifier: workspace:*
         version: link:../../packages/adapters/google
-      '@yacayo/adapter-kapso':
+      '@encorto/adapter-kapso':
         specifier: workspace:*
         version: link:../../packages/adapters/kapso
-      '@yacayo/adapter-mongo':
+      '@encorto/adapter-mongo':
         specifier: workspace:*
         version: link:../../packages/adapters/mongo
-      '@yacayo/adapter-pey':
+      '@encorto/adapter-pey':
         specifier: workspace:*
         version: link:../../packages/adapters/pey
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../packages/application
-      '@yacayo/config':
+      '@encorto/config':
         specifier: workspace:*
         version: link:../../packages/config
     devDependencies:
@@ -84,34 +84,34 @@ importers:
 
   apps/worker:
     dependencies:
-      '@yacayo/adapter-cep':
+      '@encorto/adapter-cep':
         specifier: workspace:*
         version: link:../../packages/adapters/cep
-      '@yacayo/adapter-cipher':
+      '@encorto/adapter-cipher':
         specifier: workspace:*
         version: link:../../packages/adapters/cipher
-      '@yacayo/adapter-google':
+      '@encorto/adapter-google':
         specifier: workspace:*
         version: link:../../packages/adapters/google
-      '@yacayo/adapter-kapso':
+      '@encorto/adapter-kapso':
         specifier: workspace:*
         version: link:../../packages/adapters/kapso
-      '@yacayo/adapter-llm':
+      '@encorto/adapter-llm':
         specifier: workspace:*
         version: link:../../packages/adapters/llm
-      '@yacayo/adapter-mcp':
+      '@encorto/adapter-mcp':
         specifier: workspace:*
         version: link:../../packages/adapters/mcp
-      '@yacayo/adapter-mongo':
+      '@encorto/adapter-mongo':
         specifier: workspace:*
         version: link:../../packages/adapters/mongo
-      '@yacayo/adapter-pey':
+      '@encorto/adapter-pey':
         specifier: workspace:*
         version: link:../../packages/adapters/pey
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../packages/application
-      '@yacayo/config':
+      '@encorto/config':
         specifier: workspace:*
         version: link:../../packages/config
     devDependencies:
@@ -146,7 +146,7 @@ importers:
 
   packages/adapters/cipher:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -162,7 +162,7 @@ importers:
 
   packages/adapters/google:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -178,7 +178,7 @@ importers:
 
   packages/adapters/kapso:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -197,7 +197,7 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 1.17.0
         version: 1.17.0(zod@4.6.7)
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -213,7 +213,7 @@ importers:
 
   packages/adapters/mcp:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -229,7 +229,7 @@ importers:
 
   packages/adapters/mongo:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
       mongodb:
@@ -248,7 +248,7 @@ importers:
 
   packages/adapters/pey:
     dependencies:
-      '@yacayo/application':
+      '@encorto/application':
         specifier: workspace:*
         version: link:../../application
     devDependencies:
@@ -264,7 +264,7 @@ importers:
 
   packages/application:
     dependencies:
-      '@yacayo/domain':
+      '@encorto/domain':
         specifier: workspace:*
         version: link:../domain
     devDependencies:

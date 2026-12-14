@@ -1,4 +1,4 @@
-import type { BusinessUsage } from "@yacayo/application";
+import type { BusinessUsage } from "@encorto/application";
 import type { Collection, Db } from "mongodb";
 import type { StoredJob, Tenant } from "./documents.js";
 

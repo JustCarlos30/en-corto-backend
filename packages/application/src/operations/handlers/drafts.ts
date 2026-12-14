@@ -1,6 +1,6 @@
 // Propuestas de cobro: se guardan como borrador y nunca se envían aquí.
 import { createHash } from "node:crypto";
-import { type Charge, type Patient, formatPesos } from "@yacayo/domain";
+import { type Charge, type Patient, formatPesos } from "@encorto/domain";
 import type { ChatTask } from "../../ports/operator-chat-store.js";
 import type { PaymentStore } from "../../ports/payment-store.js";
 import type { OperationContext } from "../context.js";

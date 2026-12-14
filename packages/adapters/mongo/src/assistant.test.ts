@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantPlan } from "@yacayo/application";
+import type { AssistantPlan } from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MEMORY_LIMIT, openAssistantStore } from "./assistant/store.js";

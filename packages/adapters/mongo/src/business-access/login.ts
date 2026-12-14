@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type BusinessAuthStore, LOGIN_LINK_MS } from "@yacayo/application";
+import { type BusinessAuthStore, LOGIN_LINK_MS } from "@encorto/application";
 import { type Collection, MongoServerError } from "mongodb";
 import {
   type AuthScope,

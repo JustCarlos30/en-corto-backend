@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChatTask, OperatorMessage } from "@yacayo/application";
+import type { ChatTask, OperatorMessage } from "@encorto/application";
 import { type Db, MongoClient, MongoServerError } from "mongodb";
 import {
   afterAll,

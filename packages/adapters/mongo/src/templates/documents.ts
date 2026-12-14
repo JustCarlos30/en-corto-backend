@@ -1,4 +1,4 @@
-import type { TemplateJob, TestMode } from "@yacayo/application";
+import type { TemplateJob, TestMode } from "@encorto/application";
 
 // Documento persistido de plantillas y su proyección pública.
 export type Tenant = { businessId: string; mode: TestMode };

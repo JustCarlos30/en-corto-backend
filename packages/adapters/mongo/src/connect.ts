@@ -13,7 +13,7 @@ import type {
   TestMode,
   TestReplyStore,
   WebLoginStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { openAccountStore } from "./accounts/store.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";

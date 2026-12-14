@@ -1,4 +1,4 @@
-import type { Charge } from "@yacayo/application";
+import type { Charge } from "@encorto/application";
 import { afterAll, describe, expect, it } from "vitest";
 import { connectTemplateStore } from "./index.js";
 

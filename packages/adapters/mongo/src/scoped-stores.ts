@@ -6,7 +6,7 @@ import type {
   OperatorChatStore,
   PaymentStore,
   TestReplyStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { Db } from "mongodb";
 import { openBusinessMemory } from "./assistant/memory.js";
 import { openAssistantStore } from "./assistant/store.js";

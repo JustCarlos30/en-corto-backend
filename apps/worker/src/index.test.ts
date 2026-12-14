@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TemplateStore } from "@yacayo/application";
+import type { TemplateStore } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import { runWorker } from "./index.js";
 

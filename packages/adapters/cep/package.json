@@ -1,5 +1,5 @@
 {
-  "name": "@yacayo/adapter-cep",
+  "name": "@encorto/adapter-cep",
   "version": "0.0.0",
   "private": true,
   "type": "module",

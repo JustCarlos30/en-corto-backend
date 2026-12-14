@@ -1,5 +1,5 @@
 // Agenda del día, recordatorios y asistencia a citas.
-import { formatPesos } from "@yacayo/domain";
+import { formatPesos } from "@encorto/domain";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
 

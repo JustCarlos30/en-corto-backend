@@ -3,7 +3,7 @@ import {
   type TemplateName,
   type TestMode,
   templates,
-} from "@yacayo/domain";
+} from "@encorto/domain";
 import type { TemplateSender } from "../ports/template-sender.js";
 
 /** Vista previa local o envío real; un error del proveedor queda incierto. */

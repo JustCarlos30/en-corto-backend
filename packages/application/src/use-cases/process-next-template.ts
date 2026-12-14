@@ -1,4 +1,4 @@
-import type { TestMode } from "@yacayo/domain";
+import type { TestMode } from "@encorto/domain";
 import type { TemplateSender } from "../ports/template-sender.js";
 import type { TemplateStore } from "../ports/template-store.js";
 import { templateOutcome } from "./template-outcome.js";

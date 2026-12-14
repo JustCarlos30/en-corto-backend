@@ -1,5 +1,5 @@
 {
-  "name": "@yacayo/api",
+  "name": "@encorto/api",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,13 +14,13 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@yacayo/adapter-cipher": "workspace:*",
-    "@yacayo/adapter-google": "workspace:*",
-    "@yacayo/adapter-kapso": "workspace:*",
-    "@yacayo/adapter-mongo": "workspace:*",
-    "@yacayo/adapter-pey": "workspace:*",
-    "@yacayo/application": "workspace:*",
-    "@yacayo/config": "workspace:*"
+    "@encorto/adapter-cipher": "workspace:*",
+    "@encorto/adapter-google": "workspace:*",
+    "@encorto/adapter-kapso": "workspace:*",
+    "@encorto/adapter-mongo": "workspace:*",
+    "@encorto/adapter-pey": "workspace:*",
+    "@encorto/application": "workspace:*",
+    "@encorto/config": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

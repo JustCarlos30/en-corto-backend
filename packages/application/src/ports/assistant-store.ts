@@ -1,4 +1,4 @@
-import type { Attendance } from "@yacayo/domain";
+import type { Attendance } from "@encorto/domain";
 
 export type MemoryFact = {
   id: string;

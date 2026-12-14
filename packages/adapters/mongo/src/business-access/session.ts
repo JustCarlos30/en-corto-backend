@@ -2,7 +2,7 @@ import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   BUSINESS_SESSION_MS,
   type BusinessAuthStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Collection, MongoServerError } from "mongodb";
 import {
   type AuthScope,

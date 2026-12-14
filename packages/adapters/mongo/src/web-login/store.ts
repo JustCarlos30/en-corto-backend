@@ -3,7 +3,7 @@ import type {
   TestMode,
   WebIdentityStatus,
   WebLoginStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
 
 // Entrar a la web con Google (ADR 0020), a nivel plataforma:

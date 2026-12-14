@@ -10,7 +10,7 @@ import type {
   TemplateStore,
   TestMode,
   TestReplyStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import type { BusinessApiAccess } from "../business-access.js";
 
 type Headers = Record<string, string | string[] | undefined>;

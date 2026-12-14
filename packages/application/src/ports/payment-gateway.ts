@@ -1,4 +1,4 @@
-import type { Charge, PaymentTransaction } from "@yacayo/domain";
+import type { Charge, PaymentTransaction } from "@encorto/domain";
 
 export type CreationResult =
   | { status: "accepted"; transactionId: string; codiId: string }

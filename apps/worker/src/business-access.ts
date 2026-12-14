@@ -3,14 +3,14 @@ import {
   sendKapsoGoogleLink,
   sendKapsoPlan,
   sendKapsoText,
-} from "@yacayo/adapter-kapso";
+} from "@encorto/adapter-kapso";
 import {
   GOOGLE_LINK_ANSWER,
   TYPE_ANSWER,
   type WebLoginStore,
   isGoogleLinkPrompt,
   isPlanPrompt,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { writePreview } from "./preview-outbox.js";
 
 // Respuestas del bot a la operadora. Ya no hay enlace web de un uso: la web

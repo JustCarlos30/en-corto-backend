@@ -6,7 +6,7 @@ import type {
   PanelStore,
   TemplateJob,
   TemplateStore,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type BusinessApiAccess,

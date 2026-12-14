@@ -1,11 +1,11 @@
-import { createSealedBoxCipher } from "@yacayo/adapter-cipher";
+import { createSealedBoxCipher } from "@encorto/adapter-cipher";
 import {
   busyIntervals,
   createGoogleCalendarOAuth,
   googleCalendarMcp,
   listEventsRange,
-} from "@yacayo/adapter-google";
-import { createMcpClient } from "@yacayo/adapter-mcp";
+} from "@encorto/adapter-google";
+import { createMcpClient } from "@encorto/adapter-mcp";
 import {
   type ChatTask,
   type ConnectedSkill,
@@ -21,8 +21,8 @@ import {
   mcpSkills,
   processPanelDisconnects,
   requestConnection,
-} from "@yacayo/application";
-import type { readWorkerConfig } from "@yacayo/config";
+} from "@encorto/application";
+import type { readWorkerConfig } from "@encorto/config";
 
 type Config = NonNullable<ReturnType<typeof readWorkerConfig>["connections"]>;
 

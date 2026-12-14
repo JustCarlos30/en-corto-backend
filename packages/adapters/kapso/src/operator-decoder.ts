@@ -2,7 +2,7 @@ import {
   type OperatorMessage,
   WA_MESSAGE_ID,
   parseOperation,
-} from "@yacayo/application";
+} from "@encorto/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";

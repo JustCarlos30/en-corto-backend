@@ -1,4 +1,4 @@
-import type { OAuthProvider } from "@yacayo/application";
+import type { OAuthProvider } from "@encorto/application";
 import { type Transport, call, text } from "./http.js";
 
 // OAuth de Google Calendar con PKCE S256 (ADR 0015). Los scopes son los que

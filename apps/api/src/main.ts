@@ -5,11 +5,11 @@ import {
   createPatientOptOutDecoder,
   operatorDirectory,
   validKapsoSignature,
-} from "@yacayo/adapter-kapso";
-import { connectTemplateStore } from "@yacayo/adapter-mongo";
-import { createPeyReceiver } from "@yacayo/adapter-pey";
-import { createOperatorRegistry } from "@yacayo/application";
-import { readApiConfig } from "@yacayo/config";
+} from "@encorto/adapter-kapso";
+import { connectTemplateStore } from "@encorto/adapter-mongo";
+import { createPeyReceiver } from "@encorto/adapter-pey";
+import { createOperatorRegistry } from "@encorto/application";
+import { readApiConfig } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
 import { createApi } from "./index.js";
