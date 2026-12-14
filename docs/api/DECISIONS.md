@@ -330,7 +330,8 @@ esa forma. El número tal cual se conserva para enviar por WhatsApp.
 **Migración.** Una operadora fija configurada como `521…` (o una cuenta cuyo id
 se calculó con esa forma) cambia de `operatorId` al encender `API_V1`; antes de
 encenderla en producción hay que normalizar `BUSINESS_OPERATOR_PHONES` y migrar
-los ids existentes.
+los ids existentes con `pnpm migrate:phones` (ver «Migrar teléfonos antes de
+encender API_V1», abajo).
 
 ## D13 · Registro de CLABE sin carreras
 
@@ -339,6 +340,100 @@ anterior en pey, `finishBank` solo aplica el resultado si `profile.clabe` y
 `profile.holder` siguen siendo los que se registraron; si no, lo descarta y la
 cuenta queda `por-registrar` con la CLABE nueva. El `PATCH` además limpia el
 reclamo en curso (`bank.claim`, intentos y motivo).
+
+## Migrar teléfonos antes de encender API_V1
+
+`scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
+calculado sobre `521` + 10 dígitos por el calculado sobre `52` + 10 dígitos.
+
+**Qué toca.** Junta los teléfonos `521…` de `BUSINESS_OPERATOR_PHONES` y de
+`accounts.phone`, calcula el id viejo y el nuevo (el mismo hash que
+`operatorDirectory`) y busca el id viejo en **todas** las colecciones, en
+cualquier campo, en `_id` y en llaves compuestas. Hoy eso es:
+
+| Colección | Dónde está el id |
+| --- | --- |
+| `accounts` | `_id` (la cuenta es el operatorId) |
+| `app_notification_preferences` | `_id` (`<modo>:<id>`) y `operatorId` |
+| `assistant_conversations` | `_id` (`[negocio, modo, "chat:<id>"]`) y `operatorId` |
+| `business_auth_requests` (solicitudes, sesiones, grants) | `operatorId` |
+| `web_identities`, `web_login_requests` | `operatorId` |
+| `app_sessions`, `app_devices` | `operatorId` |
+| `operator_chat_commands`, `chat_messages` | `operatorId` |
+| `assistant_plans` | `operatorId` |
+| `business_memory` | `forgottenBy` |
+| `payment_patients`, `payment_charges`, `app_charge_requests` | `operatorId` (y `openKey` en pedidos de cancelación) |
+| `app_events`, `oauth_requests`, `template_jobs`/`tenant_template_jobs` | `operatorId` |
+
+Los teléfonos de pacientes, cobros, `patient_inbox` y `app_otp` ya se guardan a
+10 dígitos (`normalizePhone`) y no cambian: el `_id` de `payment_patients` lleva
+el teléfono, pero a 10 dígitos. `accounts.phone` se conserva tal cual (es el
+número al que se escribe por WhatsApp); el reporte solo lo cuenta. Las llaves
+de topes (`app_rate_limits`, `business_exchange_limits`) son HMAC efímeros con
+TTL y no se migran.
+
+**Pasos** (con el api y el worker detenidos o con `API_V1` apagada y sin
+tráfico, y con un usuario de Mongo que escriba en todas las colecciones; el rol
+del api no puede escribir `payment_charges`, D11):
+
+```sh
+# 0. Respaldo (Atlas: snapshot bajo demanda; local: mongodump).
+mongodump --uri "$MONGO_URI" --out ./respaldo-antes-de-api-v1
+
+# 1. Variables: las mismas del api.
+export MONGO_URI='mongodb+srv://…/yacayo?replicaSet=…'
+export BUSINESS_ID=… KAPSO_PHONE_NUMBER_ID=… BUSINESS_OPERATOR_PHONES=…
+
+# 2. Dry-run (por omisión): no escribe; imprime por colección cuántos
+#    documentos cambiarían, colisiones y el valor normalizado de
+#    BUSINESS_OPERATOR_PHONES. Deja un reporte JSON.
+pnpm migrate:phones --report ./migrate-phones-dry-run.json
+
+# 3. Aplicar.
+pnpm migrate:phones --apply --report ./migrate-phones-apply.json
+
+# 4. Segunda corrida: debe decir «cambiarían 0» (idempotente).
+pnpm migrate:phones
+
+# 5. Poner BUSINESS_OPERATOR_PHONES en forma 52 + 10 dígitos y encender API_V1=on.
+```
+
+Opciones: `--db <nombre>` (o `MONGO_DB`) si el URI no trae base; `--report
+<ruta>` para el JSON (por omisión `migrate-phones-<fecha>.json`, permisos
+600). El reporte y la salida nunca traen teléfonos completos (solo los últimos
+4) ni ids completos (primeros 8).
+
+**Seguridad.**
+
+- `--apply` exige replica set (o mongos): si cambia `_id`, inserta el documento
+  nuevo y borra el viejo en una transacción por documento. Sin replica set
+  aborta antes de escribir.
+- Si alguna cuenta `521…` no coincide con `BUSINESS_ID`/`KAPSO_PHONE_NUMBER_ID`
+  (variables equivocadas), `--apply` aborta sin escribir.
+- Es idempotente: lo ya migrado ya no tiene el id viejo; correrlo otra vez no
+  cambia nada.
+- `BUSINESS_OPERATOR_PHONES` no se modifica: el script imprime el valor
+  normalizado enmascarado (`52***1234,…`); a cada `521XXXXXXXXXX` hay que
+  quitarle el `1` que sigue al `52`. Si queda el mismo número dos veces, la
+  config lo rechaza y el script lo avisa.
+
+**Colisiones.** Si un mismo teléfono ya tiene datos con el id viejo **y** con el
+nuevo (por ejemplo, una cuenta `521…` y otra creada por la app ya con `52…`),
+el script no toca ningún documento de ese teléfono y lo lista en `collisions`
+(teléfono enmascarado, ids y documentos con el id viejo). La única estrategia
+implementada es `--merge-strategy report` (la de omisión). Para resolver a mano:
+
+1. Con el reporte, decide qué identidad se queda (normalmente la del id nuevo,
+   que es la que usará la app).
+2. En `accounts`, conserva una sola cuenta: si la vieja tiene perfil, banco o
+   `businessId` y la nueva no, copia esos campos a la nueva y borra la vieja;
+   si ambas tienen consultorio, decide con la operadora.
+3. Para los demás documentos con el id viejo: los efímeros (sesiones,
+   solicitudes, `web_login_requests`, conversaciones) se pueden borrar; los que
+   valen (pacientes, cobros, planes, mensajes, identidades web) se pasan al id
+   nuevo con `updateMany({ operatorId: <viejo> }, { $set: { operatorId: <nuevo> } })`
+   después de revisar que no choquen con índices únicos.
+4. Vuelve a correr el script: el teléfono debe quedar como `migrado`.
 
 ## Variables de entorno nuevas
 
