@@ -249,3 +249,59 @@ export {
   sendNextGoogleLinkPrompt,
   startGoogleLogin,
 } from "./use-cases/web-login.js";
+
+// API v1 para la app y el dashboard (docs/api/DECISIONS.md).
+export type {
+  AppSessionAccess,
+  AppSessionStore,
+  OpenAppSession,
+  RotateResult,
+} from "./ports/app-session-store.js";
+export type {
+  OtpCheck,
+  OtpRequest,
+  OtpSender,
+  OtpStore,
+} from "./ports/otp-store.js";
+export type {
+  DeviceStore,
+  PushMessage,
+  PushSender,
+  PushTicket,
+} from "./ports/device-store.js";
+export type { EventOutbox, NewAppEvent } from "./ports/event-outbox.js";
+export type { ChatHistoryStore } from "./ports/chat-history-store.js";
+export {
+  APP_ACCESS_MS,
+  APP_EVENT_TYPES,
+  APP_REFRESH_MS,
+  type AppEvent,
+  type AppEventData,
+  type AppEventType,
+  type AppPrincipal,
+  type AppSession,
+  type AppSessionScope,
+  CHAT_TEXT_MAX,
+  type ChatChannel,
+  type ChatMessage,
+  type ChatRole,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type Device,
+  type DevicePlatform,
+  type NotificationPreferences,
+  OTP_LENGTH,
+  OTP_MAX_ATTEMPTS,
+  OTP_MS,
+  OTP_RESEND_MS,
+  isAppEventType,
+  validAppToken,
+  validChatText,
+  validExpoPushToken,
+  validOtpCode,
+} from "@encorto/domain";
+// Fakes en memoria de los puertos v1, solo para pruebas.
+export {
+  memoryAppSessions,
+  memoryChatHistory,
+  memoryEventOutbox,
+} from "./testing/memory.js";

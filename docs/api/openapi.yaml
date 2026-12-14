@@ -1,0 +1,1263 @@
+# Contrato de la API pública v1 de En Corto (app móvil Expo y dashboard web).
+# Decisiones de diseño: docs/api/DECISIONS.md.
+#
+# Formato que exige apps/api/src/http/v1/contract.test.ts (lo lee línea por línea):
+# - cada path va a 2 espacios bajo `paths:` y es relativo a /v1;
+# - cada método va a 4 espacios y su `operationId` a 6 espacios.
+openapi: 3.1.0
+info:
+  title: En Corto API
+  version: 1.0.0
+  description: |
+    API de la operadora (profesional de la salud) para la app y el dashboard web.
+
+    Reglas que la API respeta igual que WhatsApp:
+    - Nada que mueva dinero o le escriba a un paciente se ejecuta sin que la
+      operadora apruebe un plan. En la app, el toque en «Aprobar» ES esa
+      aprobación y pasa por los mismos casos de uso que el «Sí» de WhatsApp.
+    - «¡Ya cayó!» solo sale cuando el banco confirma (webhook firmado de pey +
+      conciliación). Una captura o un «ya te pagué» nunca cuenta.
+    - Cada operadora ve solo su consultorio (`businessId` de su cuenta).
+    - Tu número es tu cuenta: la identidad es el teléfono verificado.
+
+    Convenciones:
+    - Solo JSON (`content-type: application/json`), salvo `/events` (SSE).
+    - Dinero en centavos enteros (`*Minor`). Fechas en ISO 8601 con zona.
+    - Teléfonos de 10 dígitos (México), sin +52.
+    - Listas paginadas por cursor: `?cursor=&limit=` → `{ items, nextCursor }`.
+    - Errores: `{ "error": { "code": "...", "message": "..." } }`; `message` es
+      apto para mostrar, `code` es estable para el cliente.
+servers:
+  - url: /v1
+security:
+  - bearer: []
+  - panelCookie: []
+tags:
+  - name: auth
+  - name: signup
+  - name: me
+  - name: charges
+  - name: plans
+  - name: chat
+  - name: payments
+  - name: patients
+  - name: agenda
+  - name: memory
+  - name: connections
+  - name: events
+  - name: devices
+  - name: notifications
+
+paths:
+  /auth/otp:
+    post:
+      operationId: requestOtp
+      tags: [auth]
+      summary: Manda un código de 6 dígitos por WhatsApp al teléfono.
+      description: |
+        Siempre responde 202 aunque el teléfono no tenga cuenta (no revela si
+        existe). Límite: 1 código por minuto y 5 por hora por teléfono; 20 por
+        hora por IP. Lo manda el worker con la plantilla de autenticación de
+        WhatsApp. Con TEMPLATE_TEST_MODE=preview no sale por WhatsApp: el api lo
+        genera, lo escribe en el log y lo devuelve en `testCode`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: { $ref: "#/components/schemas/Phone" }
+      responses:
+        "202":
+          description: Código enviado (o descartado en silencio).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expiresAt, resendAfterSeconds]
+                properties:
+                  expiresAt: { type: string, format: date-time }
+                  resendAfterSeconds: { type: integer }
+                  testCode:
+                    type: string
+                    description: Solo con TEMPLATE_TEST_MODE=preview.
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/otp/verify:
+    post:
+      operationId: verifyOtp
+      tags: [auth]
+      summary: Canjea el código por un par de tokens.
+      description: |
+        Con cuenta activa abre una sesión `operator`; si el teléfono no tiene
+        cuenta, crea o reutiliza el prospecto y abre una sesión `signup` que
+        solo puede usar /signup, /auth/logout y /auth/sessions.
+        5 intentos por código; después hay que pedir otro.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone, code]
+              properties:
+                phone: { $ref: "#/components/schemas/Phone" }
+                code: { type: string, pattern: "^\\d{6}$" }
+                deviceLabel: { type: string, maxLength: 60 }
+      responses:
+        "200":
+          description: Sesión abierta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401":
+          description: Código incorrecto, vencido o bloqueado (`code` = unauthorized).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/refresh:
+    post:
+      operationId: refreshSession
+      tags: [auth]
+      summary: Rota el refresh token y entrega un par nuevo.
+      description: |
+        Cada refresh sirve una sola vez. Si un refresh ya usado vuelve a
+        llegar, se revoca toda la familia de la sesión (posible robo) y la app
+        debe pedir otro código.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken: { $ref: "#/components/schemas/OpaqueToken" }
+      responses:
+        "200":
+          description: Par nuevo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Cierra la sesión actual (y borra su dispositivo de push).
+      responses:
+        "204": { description: Sesión cerrada. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/sessions:
+    get:
+      operationId: listSessions
+      tags: [auth]
+      summary: Sesiones abiertas de la app.
+      responses:
+        "200":
+          description: Sesiones vigentes, la actual marcada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/sessions/{id}:
+    delete:
+      operationId: revokeSession
+      tags: [auth]
+      summary: Revoca una sesión propia (cerrar sesión en otro dispositivo).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Revocada. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /signup/draft:
+    get:
+      operationId: getSignupDraft
+      tags: [signup]
+      summary: Borrador del alta del teléfono verificado.
+      responses:
+        "200":
+          description: Borrador (o vacío).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [prospecto, activa] }
+                  draft:
+                    oneOf:
+                      - $ref: "#/components/schemas/SignupDraft"
+                      - type: "null"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      operationId: putSignupDraft
+      tags: [signup]
+      summary: Guarda el borrador validado (mismo parser que el alta por chat).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignupInput" }
+      responses:
+        "200":
+          description: Borrador guardado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draft]
+                properties:
+                  draft: { $ref: "#/components/schemas/SignupDraft" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: El teléfono ya tiene cuenta activa.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /signup/confirm:
+    post:
+      operationId: confirmSignup
+      tags: [signup]
+      summary: Confirma el borrador y activa la cuenta (el «Sí» del alta).
+      description: |
+        Activa la cuenta con su `businessId`, registra la CLABE en pey
+        (`bank.status: por-registrar`) y promueve las sesiones `signup` del
+        teléfono a `operator`. Después de esto el cliente debe llamar
+        /auth/refresh (o seguir con el mismo access) y GET /me.
+      responses:
+        "200":
+          description: Cuenta activa.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: Sin borrador o la cuenta ya está activa.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /me:
+    get:
+      operationId: getMe
+      tags: [me]
+      summary: Perfil de la operadora y del consultorio.
+      responses:
+        "200":
+          description: Perfil.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SignupRequired" }
+    patch:
+      operationId: updateMe
+      tags: [me]
+      summary: Cambia datos del perfil.
+      description: |
+        Cambiar `clabe` o `holder` vuelve a registrar la cuenta en pey
+        (`bank.status: por-registrar`) y se avisa por WhatsApp a la operadora.
+        El teléfono no se cambia aquí: es la cuenta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 2, maxLength: 60 }
+                clinic: { type: string, minLength: 2, maxLength: 60 }
+                specialty: { type: [string, "null"], maxLength: 40 }
+                priceMinor: { type: integer, minimum: 100, maximum: 10000000 }
+                depositMinor: { type: integer, minimum: 0 }
+                clabe: { type: string, pattern: "^\\d{18}$" }
+                holder: { type: string, minLength: 2, maxLength: 80 }
+      responses:
+        "200":
+          description: Perfil actualizado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SignupRequired" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  /charges:
+    get:
+      operationId: listCharges
+      tags: [charges]
+      summary: Cobros del consultorio, más reciente primero.
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+          description: Día de la cita desde (AAAA-MM-DD, hora de México).
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/PaymentStatus" }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Página de cobros.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Charge" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /charges/{id}:
+    get:
+      operationId: getCharge
+      tags: [charges]
+      summary: Un cobro.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Cobro.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Charge" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /charges/{id}/cancel:
+    post:
+      operationId: cancelCharge
+      tags: [charges]
+      summary: Cancela un cobro que aún no se paga (igual que el comando Cancelar).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Cobro cancelado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Charge" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Ya está pagado, vencido o cancelado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /plans:
+    get:
+      operationId: listPlans
+      tags: [plans]
+      summary: Planes del asistente.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, done, rejected, expired] }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Página de planes.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      operationId: createPlan
+      tags: [plans]
+      summary: Propone un plan desde la app (no ejecuta nada).
+      description: |
+        Para formularios estructurados de la app (p. ej. «Cobrar» con campos).
+        Cada paso es una línea con el mismo formato que los `steps` del
+        asistente y pasa por el mismo `parseOperation` y la misma lista
+        permitida; los pasos inválidos se rechazan con 422 (no se descartan en
+        silencio). Reemplaza al plan pendiente anterior, igual que en WhatsApp.
+        Queda pendiente hasta POST /plans/{id}/approve.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [steps]
+              properties:
+                steps:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: string
+                    maxLength: 300
+                    examples:
+                      - "Cobrar Ana López | 650 | 2026-12-15T10:00:00-06:00 | Consulta"
+      responses:
+        "201":
+          description: Plan pendiente.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /plans/{id}:
+    get:
+      operationId: getPlan
+      tags: [plans]
+      summary: Un plan con sus pasos y lo que faltó para cobrar.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /plans/{id}/approve:
+    post:
+      operationId: approvePlan
+      tags: [plans]
+      summary: Aprueba el plan (todo o algunos pasos). Es el «Sí» de la operadora.
+      description: |
+        Mismo caso de uso que `Sí` / `Aprobar 1,3` en WhatsApp: reclama los pasos
+        de forma atómica y los ejecuta. Un paso ya reclamado no se repite.
+        Solo vale para el plan pendiente vigente; otro id → 409.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                steps:
+                  type: array
+                  description: Números de paso; sin esto, todos.
+                  items: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Resultado por paso.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: El plan venció, ya se aprobó o fue reemplazado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /plans/{id}/reject:
+    post:
+      operationId: rejectPlan
+      tags: [plans]
+      summary: Descarta el plan sin ejecutar nada (el «No»).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Descartado. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Ya no está pendiente.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /chat/messages:
+    get:
+      operationId: listChatMessages
+      tags: [chat]
+      summary: Historial del chat con el asistente (WhatsApp y app), más reciente primero.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Página de mensajes.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/ChatMessage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      operationId: sendChatMessage
+      tags: [chat]
+      summary: Escribe al asistente. La respuesta llega después.
+      description: |
+        Se guarda y se encola para el worker (mismo planner que WhatsApp). La
+        respuesta llega como evento `chat.message` en /events y queda en el
+        historial; si propone pasos, también llega `plan.created`.
+        Límite: 20 mensajes por minuto por operadora.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 2000 }
+                clientId:
+                  type: string
+                  maxLength: 64
+                  description: Idempotencia; el mismo clientId no se encola dos veces.
+      responses:
+        "202":
+          description: Encolado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /payments:
+    get:
+      operationId: listPayments
+      tags: [payments]
+      summary: Pagos verificados por el banco («¡Ya cayó!»), más reciente primero.
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Página de pagos.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Payment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /patients:
+    get:
+      operationId: listPatients
+      tags: [patients]
+      summary: Pacientes por nombre.
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 80 }
+          description: Nombre o teléfono.
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Página de pacientes.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      operationId: createPatients
+      tags: [patients]
+      summary: Da de alta pacientes (uno o una lista), como el panel.
+      description: |
+        El consentimiento para mensajes y cobros lo declara la operadora al
+        guardar; queda registrado quién y cuándo. No le escribe a nadie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [patients]
+              properties:
+                patients:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: "#/components/schemas/PatientInput" }
+      responses:
+        "200":
+          description: Guardados (los repetidos se ignoran).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, skipped]
+                properties:
+                  saved: { type: integer }
+                  skipped: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /patients/{id}:
+    get:
+      operationId: getPatient
+      tags: [patients]
+      summary: Un paciente con su historial de cobros.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Paciente.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Patient"
+                  - type: object
+                    required: [charges, stats]
+                    properties:
+                      charges:
+                        type: array
+                        maxItems: 50
+                        items: { $ref: "#/components/schemas/Charge" }
+                      stats:
+                        type: object
+                        properties:
+                          verifiedPayments: { type: integer }
+                          missed: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /agenda:
+    get:
+      operationId: getAgenda
+      tags: [agenda]
+      summary: Citas y cobros de un día.
+      parameters:
+        - name: day
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Agenda.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [day, items]
+                properties:
+                  day: { type: string, format: date }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Charge" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /memory:
+    get:
+      operationId: listMemory
+      tags: [memory]
+      summary: Hechos que la operadora aprobó recordar.
+      responses:
+        "200":
+          description: Memoria.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, items]
+                properties:
+                  available: { type: boolean }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/MemoryFact" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /memory/{id}:
+    delete:
+      operationId: forgetMemory
+      tags: [memory]
+      summary: Olvida un hecho (como «Olvida» en WhatsApp).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Olvidado. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /connections:
+    get:
+      operationId: listConnections
+      tags: [connections]
+      summary: Conexiones (MCP) del consultorio.
+      responses:
+        "200":
+          description: Conexiones.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, items]
+                properties:
+                  available: { type: boolean }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Connection" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /connections/{provider}/connect:
+    post:
+      operationId: connectProvider
+      tags: [connections]
+      summary: Empieza la autorización; la app abre `url` en el navegador.
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "200":
+          description: URL de autorización de un solo uso (10 min).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Ya está conectada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /connections/{provider}/disconnect:
+    post:
+      operationId: disconnectProvider
+      tags: [connections]
+      summary: Desconecta; el worker revoca el token.
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "202":
+          description: En proceso.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: string, enum: [closing] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: No estaba conectada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /events:
+    get:
+      operationId: streamEvents
+      tags: [events]
+      summary: Eventos en vivo (Server-Sent Events).
+      description: |
+        `text/event-stream`. Cada evento: `id:` (cursor), `event:` (tipo) y
+        `data:` (JSON de `AppEvent`). Reanudar con `Last-Event-ID`; sin él, solo
+        llegan eventos nuevos. Si el cursor ya venció llega `event: reset` y la
+        app recarga por REST. `: ping` cada 25 s. El servidor corta a los
+        10 min; el cliente reconecta. Bearer en cabecera (no en query): en
+        navegador y Expo usar un cliente SSE que mande cabeceras.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: Flujo de eventos.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/AppEvent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /devices:
+    post:
+      operationId: registerDevice
+      tags: [devices]
+      summary: Registra el token de push de Expo de este dispositivo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expoToken, platform]
+              properties:
+                expoToken:
+                  type: string
+                  pattern: "^(ExponentPushToken|ExpoPushToken)\\[[A-Za-z0-9_-]{10,200}\\]$"
+                platform: { type: string, enum: [ios, android, web] }
+      responses:
+        "201":
+          description: Registrado (idempotente por token).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /devices/{id}:
+    delete:
+      operationId: removeDevice
+      tags: [devices]
+      summary: Deja de mandar push a este dispositivo.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Eliminado. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /notifications/preferences:
+    get:
+      operationId: getNotificationPreferences
+      tags: [notifications]
+      summary: Qué avisos push recibe.
+      responses:
+        "200":
+          description: Preferencias.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPreferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      operationId: updateNotificationPreferences
+      tags: [notifications]
+      summary: Cambia preferencias.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/NotificationPreferences"
+              minProperties: 1
+      responses:
+        "200":
+          description: Preferencias.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPreferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Token de acceso opaco (43 caracteres base64url), 15 min.
+    panelCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-yacayo-business
+      description: |
+        Cookie del panel web (8 h, mismo origen). Los métodos con efecto exigen
+        la cabecera Origin del panel.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, maxLength: 128 }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string, enum: [google-calendar] }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: "`nextCursor` de la página anterior (opaco)."
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+  responses:
+    Error:
+      description: Solicitud inválida.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Sin sesión válida.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    SignupRequired:
+      description: Teléfono verificado sin cuenta activa (`signup_required`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No existe en este consultorio.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unprocessable:
+      description: Datos inválidos; `message` dice cuál, en palabras de la operadora.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Demasiados intentos.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - bad_request
+                - unauthorized
+                - forbidden
+                - signup_required
+                - not_found
+                - method_not_allowed
+                - conflict
+                - payload_too_large
+                - unsupported_media_type
+                - unprocessable
+                - rate_limited
+                - not_implemented
+                - unavailable
+            message: { type: string }
+    Page:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array }
+        nextCursor: { type: [string, "null"] }
+    Phone:
+      type: string
+      pattern: "^\\d{10}$"
+      description: 10 dígitos; el servidor acepta +52/521 y los quita.
+    OpaqueToken:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{43}$"
+    Money:
+      type: integer
+      minimum: 0
+      description: Centavos MXN.
+    TokenPair:
+      type: object
+      required: [accessToken, accessExpiresAt, refreshToken, refreshExpiresAt, scope]
+      properties:
+        accessToken: { $ref: "#/components/schemas/OpaqueToken" }
+        accessExpiresAt: { type: string, format: date-time }
+        refreshToken: { $ref: "#/components/schemas/OpaqueToken" }
+        refreshExpiresAt: { type: string, format: date-time }
+        scope:
+          type: string
+          enum: [signup, operator]
+          description: "`signup` = teléfono verificado sin cuenta: ir a /signup."
+    Session:
+      type: object
+      required: [id, scope, createdAt, lastUsedAt, current]
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [signup, operator] }
+        label: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        current: { type: boolean }
+    SignupInput:
+      type: object
+      additionalProperties: false
+      required: [name, clinic, priceMinor, clabe, holder]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 60 }
+        clinic: { type: string, minLength: 2, maxLength: 60 }
+        specialty: { type: string, maxLength: 40 }
+        priceMinor: { type: integer, minimum: 100, maximum: 10000000 }
+        depositMinor: { type: integer, minimum: 0, default: 0 }
+        clabe: { type: string, pattern: "^\\d{18}$" }
+        holder: { type: string, minLength: 2, maxLength: 80 }
+    SignupDraft:
+      type: object
+      required: [name, clinic, priceMinor, depositMinor, clabeMasked, holder]
+      properties:
+        name: { type: string }
+        clinic: { type: string }
+        specialty: { type: string }
+        priceMinor: { $ref: "#/components/schemas/Money" }
+        depositMinor: { $ref: "#/components/schemas/Money" }
+        clabeMasked: { type: string, examples: ["•••• 1234"] }
+        holder: { type: string }
+    Me:
+      type: object
+      required: [operatorId, businessId, phone, profile, bank, channel]
+      properties:
+        operatorId: { type: string }
+        businessId: { type: string }
+        phone: { $ref: "#/components/schemas/Phone" }
+        profile:
+          type: object
+          required: [name, clinic, priceMinor, depositMinor, clabeMasked, holder]
+          properties:
+            name: { type: string }
+            clinic: { type: string }
+            specialty: { type: string }
+            priceMinor: { $ref: "#/components/schemas/Money" }
+            depositMinor: { $ref: "#/components/schemas/Money" }
+            clabeMasked: { type: string, examples: ["•••• 1234"] }
+            holder: { type: string }
+        bank:
+          type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [por-registrar, pendiente, activa, rechazada]
+        channel: { type: string, enum: [en-corto, propio] }
+    PaymentStatus:
+      type: string
+      enum: [draft, offered, sending, pending, verified, expired, rejected, unknown, cancelled]
+    Charge:
+      type: object
+      required: [id, patient, amountMinor, concept, appointmentAt, status, attendance, createdAt]
+      properties:
+        id: { type: string }
+        patient:
+          type: object
+          required: [id, alias, phoneLast4]
+          properties:
+            id: { type: string }
+            alias: { type: string }
+            phoneLast4: { type: string, pattern: "^\\d{4}$" }
+        amountMinor: { $ref: "#/components/schemas/Money" }
+        totalMinor: { $ref: "#/components/schemas/Money" }
+        depositMinor: { $ref: "#/components/schemas/Money" }
+        concept: { type: string }
+        appointmentAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/PaymentStatus" }
+        attendance: { type: string, enum: [scheduled, attended, missed, cancelled] }
+        payMethod: { type: string, enum: [push, qr] }
+        createdAt: { type: string, format: date-time }
+        approvedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        verifiedAt:
+          type: string
+          format: date-time
+          description: Solo con pago confirmado por pey y conciliado.
+    Payment:
+      type: object
+      required: [chargeId, alias, amountMinor, verifiedAt]
+      properties:
+        chargeId: { type: string }
+        alias: { type: string }
+        amountMinor: { $ref: "#/components/schemas/Money" }
+        concept: { type: string }
+        verifiedAt: { type: string, format: date-time }
+    PlanStep:
+      type: object
+      required: [n, kind, summary, state]
+      properties:
+        n: { type: integer, minimum: 1 }
+        kind:
+          type: string
+          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event]
+        summary:
+          type: string
+          description: Texto que la operadora aprueba; mismo que en WhatsApp.
+        state: { type: string, enum: [pending, done, failed, skipped] }
+        result: { type: string }
+    Plan:
+      type: object
+      required: [id, status, createdAt, expiresAt, steps, source]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [pending, done, rejected, expired] }
+        source: { type: string, enum: [assistant, app, patient] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/PlanStep" }
+        missing:
+          type: array
+          description: "«Me falta para cobrar»: personas sin registro único o sin permiso."
+          items:
+            type: object
+            required: [query, reason]
+            properties:
+              query: { type: string }
+              reason: { type: string }
+    PlanResult:
+      type: object
+      required: [plan]
+      properties:
+        plan: { $ref: "#/components/schemas/Plan" }
+    ChatMessage:
+      type: object
+      required: [id, role, channel, text, at]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [operadora, asistente] }
+        channel: { type: string, enum: [whatsapp, app] }
+        text: { type: string }
+        planId: { type: string }
+        status:
+          type: string
+          enum: [queued, done, failed]
+          description: Solo mensajes de la operadora desde la app.
+        at: { type: string, format: date-time }
+    Patient:
+      type: object
+      required: [id, alias, phone, consent, reminders]
+      properties:
+        id: { type: string }
+        alias: { type: string }
+        phone: { $ref: "#/components/schemas/Phone" }
+        consent: { type: boolean }
+        reminders: { type: boolean }
+    PatientInput:
+      type: object
+      additionalProperties: false
+      required: [alias, phone, consent]
+      properties:
+        alias: { type: string, minLength: 1, maxLength: 80 }
+        phone: { $ref: "#/components/schemas/Phone" }
+        consent: { type: boolean }
+    MemoryFact:
+      type: object
+      required: [id, subject, fact, approvedAt]
+      properties:
+        id: { type: string }
+        subject: { type: string }
+        fact: { type: string }
+        approvedAt: { type: string, format: date-time }
+    Connection:
+      type: object
+      required: [provider, name, state]
+      properties:
+        provider: { type: string, enum: [google-calendar] }
+        name: { type: string }
+        state: { type: string, enum: [active, closing, invalid, disconnected] }
+        account: { type: string, description: Cuenta conectada (enmascarada). }
+        connectedAt: { type: string, format: date-time }
+        revokeUnconfirmed: { type: boolean }
+    Device:
+      type: object
+      required: [id, platform, createdAt]
+      properties:
+        id: { type: string }
+        platform: { type: string, enum: [ios, android, web] }
+        createdAt: { type: string, format: date-time }
+    NotificationPreferences:
+      type: object
+      additionalProperties: false
+      properties:
+        paymentVerified: { type: boolean, default: true }
+        planCreated: { type: boolean, default: true }
+        chatMessage: { type: boolean, default: true }
+        chargeUpdated: { type: boolean, default: false }
+    AppEvent:
+      type: object
+      required: [id, type, at, data]
+      properties:
+        id: { type: string, description: "Cursor (Last-Event-ID)." }
+        type:
+          type: string
+          enum: [charge.updated, payment.verified, plan.created, chat.message]
+        at: { type: string, format: date-time }
+        data:
+          oneOf:
+            - title: charge.updated
+              type: object
+              required: [chargeId, status]
+              properties:
+                chargeId: { type: string }
+                status: { $ref: "#/components/schemas/PaymentStatus" }
+            - title: payment.verified
+              description: «¡Ya cayó!» Solo con confirmación del banco.
+              type: object
+              required: [chargeId, amountMinor, alias, verifiedAt]
+              properties:
+                chargeId: { type: string }
+                amountMinor: { $ref: "#/components/schemas/Money" }
+                alias: { type: string }
+                verifiedAt: { type: string, format: date-time }
+            - title: plan.created
+              type: object
+              required: [planId, steps, expiresAt]
+              properties:
+                planId: { type: string }
+                steps: { type: integer }
+                expiresAt: { type: string, format: date-time }
+            - title: chat.message
+              type: object
+              required: [messageId, role]
+              properties:
+                messageId: { type: string }
+                role: { type: string, enum: [operadora, asistente] }
