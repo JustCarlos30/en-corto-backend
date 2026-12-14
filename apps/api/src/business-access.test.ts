@@ -436,6 +436,112 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.auth.openSignupSession).not.toHaveBeenCalled();
   });
 
+  describe("volver al dashboard (/app/)", () => {
+    const back = "__Secure-encorto-login-return";
+    const clearBack = `${back}=; HttpOnly; SameSite=Lax; Path=/login; Max-Age=0; Secure`;
+    const withBack = (value = "app") =>
+      `__Host-encorto-login=${loginBinding}; ${back}=${value}`;
+
+    it("start with return=app also sets a short-lived return cookie on /login", async () => {
+      const api = await fixture();
+      const started = await api.post("/login/start", { return: "app" });
+      expect(started.status).toBe(200);
+      expect(await started.json()).toEqual({
+        url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+      });
+      expect(started.headers.getSetCookie()).toEqual([
+        `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
+        `${back}=app; HttpOnly; SameSite=Lax; Path=/login; Max-Age=600; Secure`,
+      ]);
+      await api.post("/login/start", { token: linkToken, return: "app" });
+      expect(api.webLogin.start).toHaveBeenLastCalledWith(
+        linkToken,
+        new Date(at),
+      );
+    });
+
+    it("start without return sets only the binding cookie", async () => {
+      const api = await fixture();
+      const started = await api.post("/login/start", {});
+      expect(started.headers.getSetCookie()).toEqual([
+        `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
+      ]);
+    });
+
+    it("any other return value is 400", async () => {
+      const api = await fixture();
+      for (const body of [
+        { return: "panel" },
+        { return: "https://evil.example" },
+        { return: "/app/" },
+        { return: true },
+        { return: null },
+        { return: "app", extra: 1 },
+      ])
+        expect((await api.post("/login/start", body)).status).toBe(400);
+      expect(api.webLogin.start).not.toHaveBeenCalled();
+    });
+
+    it("callback with the cookie returns to /app/ and clears it", async () => {
+      const api = await fixture();
+      const response = await api.callback(
+        `state=${state}&code=abc`,
+        withBack(),
+      );
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("/app/");
+      const cookies = response.headers.getSetCookie();
+      expect(cookies.some((c) => c.startsWith("__Host-yacayo-business="))).toBe(
+        true,
+      );
+      expect(cookies).toContain(clearBack);
+      expect(cookies).toContain(
+        "__Host-encorto-login=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
+      );
+    });
+
+    it("callback failures with the cookie go to /app/#login=…", async () => {
+      const api = await fixture();
+      api.webLogin.complete.mockResolvedValueOnce({
+        kind: "pending",
+        code: "0427",
+      });
+      const pending = await api.callback(`state=${state}&code=abc`, withBack());
+      expect(pending.headers.get("location")).toBe(
+        "/app/#login=revisa-whatsapp&codigo=0427",
+      );
+      expect(pending.headers.getSetCookie()).toContain(clearBack);
+      api.webLogin.complete.mockResolvedValueOnce({ kind: "unlinked" });
+      const unlinked = await api.callback(
+        `state=${state}&code=abc`,
+        withBack(),
+      );
+      expect(unlinked.headers.get("location")).toBe("/app/#login=sin-vincular");
+      const denied = await api.callback("error=access_denied", withBack());
+      expect(denied.headers.get("location")).toBe("/app/#login=error");
+      vi.mocked(api.auth.reserveExchange).mockResolvedValueOnce(60);
+      const limited = await api.callback(`state=${state}&code=abc`, withBack());
+      expect(limited.headers.get("location")).toBe("/app/#login=limite");
+      expect(limited.headers.getSetCookie()).toContain(clearBack);
+    });
+
+    it("without the cookie (or with another value) the callback keeps going to /panel, and still clears it", async () => {
+      const api = await fixture();
+      const ok = await api.callback(`state=${state}&code=abc`);
+      expect(ok.headers.get("location")).toBe("/panel");
+      expect(ok.headers.getSetCookie()).toContain(clearBack);
+      const evil = await api.callback(
+        `state=${state}&code=abc`,
+        withBack("https://evil.example"),
+      );
+      expect(evil.headers.get("location")).toBe("/panel");
+      api.webLogin.complete.mockResolvedValueOnce({ kind: "taken" });
+      const taken = await api.callback(`state=${state}&code=abc`);
+      expect(taken.headers.get("location")).toBe("/panel#login=ya-vinculada");
+      expect(taken.headers.getSetCookie()).toContain(clearBack);
+    });
+  });
+
   it("if opening the session fails after Google (e.g. E11000), the callback redirects with an error, not a 500", async () => {
     const api = await fixture();
     api.auth.openSignupSession.mockRejectedValueOnce(
@@ -893,6 +999,14 @@ describe("business portal", () => {
       );
       expect(started.headers.get("set-cookie")).toMatch(
         /^encorto-login-preview=.*SameSite=Lax; Path=\/; Max-Age=600$/,
+      );
+      const app = await preview.post(
+        "/login/start",
+        { return: "app" },
+        { origin: `http://${host}:3000` },
+      );
+      expect(app.headers.getSetCookie()[1]).toBe(
+        "encorto-login-return-preview=app; HttpOnly; SameSite=Lax; Path=/login; Max-Age=600",
       );
     }
   });

@@ -56,6 +56,15 @@ métodos con efecto exigen `Origin` del panel (igual que `/panel/api`). Con
 `Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
 cookie.
 
+**Entrar con Google desde el dashboard.** El dashboard (`/app/`) usa el mismo
+login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
+otro valor es 400). Además de la cookie de vínculo, deja
+`__Secure-encorto-login-return=app` (HttpOnly, SameSite=Lax, `Path=/login`,
+10 min; `__Host-` exige `Path=/`). Si `GET /login/callback` la recibe con el
+valor fijo `app`, vuelve a `/app/` o `/app/#login=<resultado>[&codigo=NNNN]` en
+vez de `/panel…`; siempre la borra. No hay URL de destino libre, así que no hay
+redirección abierta. Sin ella, todo sigue yendo al panel.
+
 ## D2 · Código por WhatsApp con plantilla de autenticación
 
 **Decisión.** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
