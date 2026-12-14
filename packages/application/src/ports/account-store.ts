@@ -23,6 +23,42 @@ export type AccountProfile = {
   holder: string;
 };
 
+/**
+ * Registro de la CLABE en pey (`POST /bank-account`):
+ * - `por-registrar`: alta nueva o CLABE cambiada; el worker la manda a pey.
+ * - `registrando`: un worker la reclamó y está hablando con pey.
+ * - `pendiente`: pey ya tiene la cuenta; esperamos que Banxico la active.
+ * - `activa`: `codiStatus: ACTIVE`; los cobros nuevos van a esta cuenta.
+ * - `rechazada`: pey la rechazó (CLABE inválida, banco sin CoDi…); ver `reason`.
+ * - `pendiente-manual`: sin registro automático o con resultado incierto; la
+ *   plataforma la revisa a mano. Mientras no esté `activa`, cobra la plataforma.
+ */
+export type BankStatus =
+  | "por-registrar"
+  | "registrando"
+  | "pendiente"
+  | "activa"
+  | "rechazada"
+  | "pendiente-manual";
+
+export type AccountBank = {
+  /** ID (ULID) de la cuenta en pey; se usa como `bankAccountId` al cobrar. */
+  peyId?: string;
+  status: BankStatus;
+  /** Estado CoDi tal como lo reporta pey. */
+  codiStatus?: "PENDING" | "PROCESSING" | "ACTIVE" | "ERROR";
+  /** Código corto del motivo (p. ej. `INVALID_CLABE`); nunca CLABE ni nombres. */
+  reason?: string;
+  /** Intentos fallidos seguidos (reintentos o consultas). */
+  attempts?: number;
+  /** ISO: no reclamar antes de esta hora (backoff y sondeo). */
+  nextAt?: string;
+  /** ISO: cuándo pey aceptó el registro (límite del sondeo). */
+  registeredAt?: string;
+  /** ISO: última vez que cambió el registro. */
+  updatedAt?: string;
+};
+
 export type Account = {
   operatorId: string;
   phone: string;
@@ -33,11 +69,8 @@ export type Account = {
   draft?: AccountProfile;
   profile?: AccountProfile;
   channel?: PatientChannel;
-  /** Cuenta de pey para recibir; `pending` hasta que Banxico la active. */
-  bank?: {
-    peyId?: string;
-    status: "por-registrar" | "pendiente" | "activa" | "rechazada";
-  };
+  /** Cuenta de pey para recibir; ver `BankStatus` y bank-registration.ts. */
+  bank?: AccountBank;
   createdAt: string;
 };
 

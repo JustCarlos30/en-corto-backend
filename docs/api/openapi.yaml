@@ -1074,11 +1074,23 @@ components:
             holder: { type: string }
         bank:
           type: object
+          description: |
+            Registro de la CLABE en pey (worker, `apps/worker/src/compose/bank.ts`).
+            Mientras no esté `activa`, los cobros llegan a la cuenta de la
+            plataforma. `pendiente-manual`: la plataforma lo revisa a mano.
           required: [status]
           properties:
             status:
               type: string
-              enum: [por-registrar, pendiente, activa, rechazada]
+              enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
+            codiStatus:
+              type: string
+              enum: [PENDING, PROCESSING, ACTIVE, ERROR]
+            reason:
+              type: string
+              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales.
+              examples: [INVALID_CLABE]
+            updatedAt: { type: string, format: date-time }
         channel: { type: string, enum: [en-corto, propio] }
     PaymentStatus:
       type: string

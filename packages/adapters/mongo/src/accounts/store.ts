@@ -6,11 +6,14 @@ import {
   type TestMode,
 } from "@encorto/application";
 import type { Db } from "mongodb";
+import { type StoredBank, publicBank } from "./bank-registration.js";
 
 // Cuentas de la plataforma (ADR 0017): no van por consultorio, van por número del bot.
 
-type AccountDoc = Omit<Account, "operatorId" | "createdAt"> & {
+type AccountDoc = Omit<Account, "operatorId" | "createdAt" | "bank"> & {
   _id: string;
+  /** Incluye el reclamo del worker de registro en pey. */
+  bank?: StoredBank;
   mode: TestMode;
   createdAt: Date;
   updatedAt: Date;
@@ -33,7 +36,7 @@ const toAccount = (doc: AccountDoc): Account => ({
   ...(doc.draft ? { draft: doc.draft } : {}),
   ...(doc.profile ? { profile: doc.profile } : {}),
   ...(doc.channel ? { channel: doc.channel } : {}),
-  ...(doc.bank ? { bank: doc.bank } : {}),
+  ...(doc.bank ? { bank: publicBank(doc.bank) } : {}),
   createdAt: doc.createdAt.toISOString(),
 });
 

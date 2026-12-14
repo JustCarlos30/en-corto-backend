@@ -1,6 +1,7 @@
 import type {
   AccountStore,
   AssistantStore,
+  BankRegistrationStore,
   BusinessAuthStore,
   BusinessUsage,
   ClaimChatTemplate,
@@ -14,6 +15,7 @@ import type {
   TestReplyStore,
   WebLoginStore,
 } from "@encorto/application";
+import { openBankRegistrationStore } from "./accounts/bank-registration.js";
 import { openAccountStore } from "./accounts/store.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";
@@ -45,6 +47,8 @@ export async function connectTemplateStore(
   openBusinessMemory: () => Promise<Pick<AssistantStore, "recall" | "forget">>;
   /** Cuentas por número del bot (ADR 0017). */
   openAccountStore: () => Promise<AccountStore>;
+  /** Cola del registro de CLABE en pey, sobre las mismas cuentas. */
+  openBankRegistrationStore: () => Promise<BankRegistrationStore>;
   /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */
   openWebLoginStore: () => Promise<WebLoginStore>;
   /**
@@ -87,6 +91,7 @@ export async function connectTemplateStore(
     const collection = await templateJobs(db, configuredTenant);
     const tenants = new Map<string, ReturnType<typeof scopedStores>>();
     let accounts: Promise<AccountStore> | undefined;
+    let banks: Promise<BankRegistrationStore> | undefined;
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
     return {
@@ -100,6 +105,16 @@ export async function connectTemplateStore(
           },
         );
         return accounts;
+      },
+      openBankRegistrationStore: () => {
+        if (!configuredTenant) throw new Error("Business required");
+        banks ??= openBankRegistrationStore(db, configuredTenant.mode).catch(
+          (error: unknown) => {
+            banks = undefined;
+            throw error;
+          },
+        );
+        return banks;
       },
       openWebLoginStore: () => {
         if (!configuredTenant)
