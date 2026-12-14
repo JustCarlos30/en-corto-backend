@@ -1,4 +1,4 @@
-import type { PaymentGateway } from "@encorto/application";
+import type { Charge, PaymentGateway } from "@encorto/application";
 import { readJson } from "./http.js";
 import { toTransaction } from "./mapping.js";
 import { idPattern } from "./shared.js";
@@ -8,6 +8,11 @@ export function createPeyGateway(options: {
   apiKey: string;
   /** Sin ID, pey usa la cuenta CoDi ligada a la API key. */
   bankAccountId?: string;
+  /**
+   * Cuenta propia del consultorio dueño del cobro (registrada y `ACTIVE` en
+   * pey); undefined o error → `bankAccountId` (la cuenta de la plataforma).
+   */
+  bankAccountFor?: (charge: Charge) => Promise<string | undefined>;
   transport?: typeof fetch;
 }): PaymentGateway {
   if (
@@ -28,6 +33,17 @@ export function createPeyGateway(options: {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+  const accountFor = async (charge: Charge) => {
+    try {
+      const own = await options.bankAccountFor?.(charge);
+      if (own && idPattern.test(own)) return own;
+    } catch {
+      console.error(
+        "pey: sin cuenta propia del consultorio, cobra la plataforma",
+      );
+    }
+    return options.bankAccountId;
+  };
   return {
     async create(charge) {
       if (
@@ -39,15 +55,14 @@ export function createPeyGateway(options: {
         charge.amountMinor > 100_000_000
       )
         return { status: "rejected" };
+      const bankAccountId = await accountFor(charge);
       try {
         const response = await request("/codi/pn", {
           amount: charge.amountMinor / 100,
           phoneNumber: charge.patient.phone,
           concept: charge.concept,
           expiration: 600,
-          ...(options.bankAccountId
-            ? { bankAccountId: options.bankAccountId }
-            : {}),
+          ...(bankAccountId ? { bankAccountId } : {}),
           numRef: String(
             Number.parseInt(charge.id.slice(0, 8), 16) % 10_000_000,
           ),
@@ -88,6 +103,7 @@ export function createPeyGateway(options: {
         charge.amountMinor > 100_000_000
       )
         return { status: "rejected" };
+      const bankAccountId = await accountFor(charge);
       try {
         const response = await request("/codi/qr", {
           amount: charge.amountMinor / 100,
@@ -95,9 +111,7 @@ export function createPeyGateway(options: {
           // Misma vigencia que el push; un QR vencido no se puede pagar.
           expiration: 600,
           generateImage: true,
-          ...(options.bankAccountId
-            ? { bankAccountId: options.bankAccountId }
-            : {}),
+          ...(bankAccountId ? { bankAccountId } : {}),
           numRef: String(
             Number.parseInt(charge.id.slice(0, 8), 16) % 10_000_000,
           ),

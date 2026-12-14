@@ -2,6 +2,7 @@ import type {
   AccountProfileWriter,
   AccountStore,
   AssistantStore,
+  BankRegistrationStore,
   BusinessAuthStore,
   BusinessUsage,
   ClaimChatTemplate,
@@ -18,6 +19,7 @@ import type {
   TestReplyStore,
   WebLoginStore,
 } from "@encorto/application";
+import { openBankRegistrationStore } from "./accounts/bank-registration.js";
 import { accountProfileWriter } from "./accounts/profile.js";
 import { openAccountStore } from "./accounts/store.js";
 import { type AppStores, appStores } from "./app/index.js";
@@ -87,6 +89,8 @@ export async function connectTemplateStore(
     openPatientDirectory: () => Promise<PatientDirectory>;
     /** Pagos verificados del consultorio de la plataforma (API v1). */
     openPaymentHistory: () => Promise<PaymentHistory>;
+    /** Cola del registro de CLABE en pey, sobre las mismas cuentas. */
+    openBankRegistrationStore: () => Promise<BankRegistrationStore>;
   } & AppStores
 > {
   // Snapshot server configuration: later caller mutations cannot change scope.
@@ -109,6 +113,7 @@ export async function connectTemplateStore(
     const collection = await templateJobs(db, configuredTenant);
     const tenants = new Map<string, ReturnType<typeof scopedStores>>();
     let accounts: Promise<AccountStore> | undefined;
+    let banks: Promise<BankRegistrationStore> | undefined;
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
     let outbox: Promise<EventOutbox> | undefined;
@@ -137,6 +142,16 @@ export async function connectTemplateStore(
             store.get,
           ),
         };
+      },
+      openBankRegistrationStore: () => {
+        if (!configuredTenant) throw new Error("Business required");
+        banks ??= openBankRegistrationStore(db, configuredTenant.mode).catch(
+          (error: unknown) => {
+            banks = undefined;
+            throw error;
+          },
+        );
+        return banks;
       },
       openWebLoginStore: () => {
         if (!configuredTenant)

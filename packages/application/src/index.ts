@@ -272,6 +272,8 @@ export {
 } from "./use-cases/panel.js";
 export type {
   Account,
+  AccountBank,
+  BankStatus,
   AccountProfile,
   AccountStatus,
   AccountStore,
@@ -282,6 +284,25 @@ export {
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
 } from "./ports/account-store.js";
+export type {
+  BankClaim,
+  BankCodiStatus,
+  BankLookupResult,
+  BankRegisterResult,
+  BankRegistrar,
+  BankRegistration,
+  BankRegistrationStore,
+} from "./ports/bank-registration.js";
+export {
+  BANK_CLAIM_LEASE_MS,
+  BANK_POLL_DEADLINE_MS,
+  BANK_REGISTER_MAX_ATTEMPTS,
+  createManualBankRegistrar,
+  pollDelay,
+  processNextBankRegistration,
+  receivingBankAccount,
+  retryDelay,
+} from "./use-cases/bank-registration.js";
 export {
   confirmSignup,
   newBusinessId,

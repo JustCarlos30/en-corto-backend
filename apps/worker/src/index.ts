@@ -18,6 +18,8 @@ export interface WorkerDependencies {
   processPayments?: () => Promise<void>;
   /** Push de la app por Expo desde el outbox (DECISIONS.md, D5). */
   processPush?: () => Promise<void>;
+  /** Registro de CLABE en pey (compose/bank.ts). */
+  processBanks?: () => Promise<boolean>;
   templatesEnabled?: boolean;
   pollMs: number;
   signal: AbortSignal;
@@ -37,6 +39,7 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     if (deps.processAppChat) work.push(deps.processAppChat());
     if (deps.processPayments) work.push(deps.processPayments());
     if (deps.processPush) work.push(deps.processPush());
+    if (deps.processBanks) work.push(deps.processBanks());
     if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
     for (const task of await Promise.allSettled(work)) {
       if (task.status === "rejected") deps.onError?.();
