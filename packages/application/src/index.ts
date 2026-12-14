@@ -305,3 +305,34 @@ export {
   memoryChatHistory,
   memoryEventOutbox,
 } from "./testing/memory.js";
+
+// API v1: pacientes, pagos verificados y perfil (app y dashboard).
+export type {
+  DirectoryPatient,
+  PatientDirectory,
+  PatientPage,
+  PaymentHistory,
+  VerifiedPayment,
+} from "./ports/patient-directory.js";
+export type { AccountProfileWriter } from "./ports/account-profile.js";
+export {
+  APP_PATIENT_CHARGES,
+  appCharge,
+  appPatient,
+  appPatientDetail,
+  importAppPatients,
+  isPatientId,
+  listAppPatients,
+} from "./use-cases/app-patients.js";
+export {
+  listVerifiedPayments,
+  paymentCursor,
+  readPaymentCursor,
+} from "./use-cases/app-payments.js";
+export {
+  type AppProfileStore,
+  appMe,
+  maskClabe,
+  patchProfile,
+  updateAppProfile,
+} from "./use-cases/app-profile.js";

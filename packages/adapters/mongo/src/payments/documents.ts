@@ -29,6 +29,8 @@ export type PatientDoc = Patient &
     operatorId: string;
     updatedAt: Date;
     aliasKey: string;
+    /** Id opaco (ObjectId en hex) para la API v1; nunca deriva del teléfono. */
+    publicId?: string;
   };
 
 export const options = {
