@@ -14,6 +14,8 @@ export async function executeAssistantOperation(
     operation: AssistantOperation;
     /** Sin plan vigente, un «Sí» o «No» suelto contesta una pregunta del asistente. */
     converse?: (text: string) => Promise<string>;
+    /** Tras aprobar o rechazar: avisar `plan.updated` a la app (best effort). */
+    planChanged?: () => Promise<void>;
   },
 ): Promise<string> {
   const op = d.operation;
@@ -43,6 +45,7 @@ export async function executeAssistantOperation(
         d.now(),
       );
       if (discarded === 0 && op.text && d.converse) return d.converse(op.text);
+      if (discarded > 0) await d.planChanged?.().catch(() => undefined);
       return discarded === 0
         ? "No hay un plan pendiente."
         : "👌 Listo, no envié nada.";
@@ -62,6 +65,7 @@ export async function executeAssistantOperation(
       await d.assistant
         .recordPlanResults(d.task.operatorId, results)
         .catch(() => undefined);
+      await d.planChanged?.().catch(() => undefined);
       const lines = results.map((r) =>
         steps.length === 1 ? r.result : `${stepNumber(r.n)} ${r.result}`,
       );
@@ -106,6 +110,7 @@ export async function runPlanSteps(
     else if (step.kind === "chargeNew") {
       // El alta va antes en el mismo plan; si no se guardó, esto lo dice.
       // Un id por paso: dos altas con cobro en el mismo plan no comparten borrador.
+      // Un id por paso: `chargeNewDraftId(task.id, n)`.
       const prepared = await prepareDrafts({
         entries: [step.entry],
         task: { ...d.task, id: `${d.task.id}:${step.n}` },

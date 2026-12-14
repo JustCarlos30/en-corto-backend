@@ -26,6 +26,11 @@ export interface PatientDirectory {
     limit: number;
   }): Promise<PatientPage | null>;
   byId(id: string): Promise<DirectoryPatient | null>;
+  /**
+   * `publicId` de cada teléfono (10 dígitos) que exista en el consultorio,
+   * para el `patient.id` de los cobros. Los que no existen no aparecen.
+   */
+  idsByPhone(phones: readonly string[]): Promise<Map<string, string>>;
   /** Cobros de ese teléfono (cita más reciente primero) y conteos totales. */
   history(
     phone: string,

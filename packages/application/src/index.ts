@@ -168,7 +168,14 @@ export {
   planIdFor,
 } from "./use-cases/plan-from-message.js";
 export { runPlanSteps } from "./use-cases/assistant-commands.js";
+export { chargeNewDraftId } from "./operations/handlers/drafts.js";
 // API v1: planes, cobros y agenda de la app y el dashboard.
+export type {
+  ChargeRequest,
+  ChargeRequestQueue,
+  ChargeRequestResult,
+  ChargeRequestWorker,
+} from "./ports/charge-requests.js";
 export {
   type AppPlan,
   type AppPlanStatus,
@@ -184,6 +191,9 @@ export {
   planClaimable,
   planStatus,
   proposeAppPlan,
+  publishExpiredPlans,
+  publishLatestPlanUpdated,
+  publishPlanUpdated,
   rejectAppPlan,
   runQueuedPlan,
   toAppPlan,
@@ -193,13 +203,15 @@ export {
   type CancelResult,
   PAYMENT_STATUSES,
   appAgenda,
-  appPatientId,
   cancelAppCharge,
   decodeChargeCursor,
   encodeChargeCursor,
   isPaymentStatus,
   listAppCharges,
+  runChargeRequests,
   toAppCharge,
+  toAppCharges,
+  type PatientIds,
   validDay,
 } from "./use-cases/app-charges.js";
 
@@ -419,6 +431,7 @@ export {
   memoryAppChatQueue,
   memoryAppSessions,
   memoryAssistantStore,
+  memoryChargeRequests,
   memoryChatHistory,
   memoryEventOutbox,
   memoryPayments,
@@ -470,7 +483,6 @@ export type {
 export type { AccountProfileWriter } from "./ports/account-profile.js";
 export {
   APP_PATIENT_CHARGES,
-  appCharge,
   appPatient,
   appPatientDetail,
   importAppPatients,

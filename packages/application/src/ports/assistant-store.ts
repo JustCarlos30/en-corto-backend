@@ -181,6 +181,12 @@ export interface AssistantStore {
   /** Para el worker: reclama una vez los pasos en cola de un plan. */
   claimPlanExecution(now: Date): Promise<PlanExecution | null>;
   /**
+   * Para el worker: planes que ya vencieron y aún no se avisaron, una vez cada
+   * uno (aviso `plan.updated`). Solo devuelve los que vencieron sin aprobar
+   * ni rechazar nada; los demás se marcan avisados sin devolverse.
+   */
+  claimExpiredPlans(now: Date, limit: number): Promise<PlanRecord[]>;
+  /**
    * Turnos recientes de esta sesión (grantId). Otra sesión o 30 minutos sin
    * actividad empiezan de cero.
    */

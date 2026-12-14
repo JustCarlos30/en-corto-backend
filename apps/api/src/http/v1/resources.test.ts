@@ -88,6 +88,7 @@ function resources() {
             page: async ({ after }) =>
               after && after !== ID ? null : { items: [ana], next: null },
             byId: async (id) => (id === ID ? ana : null),
+            idsByPhone: async () => new Map([[ana.phone, ID]]),
             history: async () => ({
               charges: [],
               verifiedPayments: 0,

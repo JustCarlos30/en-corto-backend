@@ -29,7 +29,7 @@ export type PlansDeps = {
     assistant: AssistantStore;
     store: PaymentStore;
   }>;
-  /** Outbox de eventos: `plan.created` al proponer. */
+  /** Outbox de eventos: `plan.created` al proponer, `plan.updated` al decidir. */
   events?: EventOutbox;
   /**
    * La operadora tiene un calendario conectado que acepta citas. Sin esto,
@@ -57,11 +57,16 @@ const STATUSES: readonly AppPlanStatus[] = [
 const stores = (ctx: V1Context<"operator">) =>
   need(ctx.deps.plans).open(ctx.caller.businessId);
 
-const scoped = async (ctx: V1Context<"operator">) => ({
-  assistant: (await stores(ctx)).assistant,
-  operatorId: ctx.caller.operatorId,
-  now: ctx.clock.date(),
-});
+const scoped = async (ctx: V1Context<"operator">) => {
+  const events = need(ctx.deps.plans).events;
+  return {
+    assistant: (await stores(ctx)).assistant,
+    operatorId: ctx.caller.operatorId,
+    businessId: ctx.caller.businessId,
+    ...(events ? { events } : {}),
+    now: ctx.clock.date(),
+  };
+};
 
 // GET /v1/plans
 export const listPlans = operation<"operator">({

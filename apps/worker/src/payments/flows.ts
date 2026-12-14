@@ -9,7 +9,10 @@ import {
   handlePatientMessage,
   moveAppointment,
   offerToPatient,
+  publishExpiredPlans,
+  publishLatestPlanUpdated,
   recordConversation,
+  runChargeRequests,
   runPaymentMaintenance,
   runQueuedPlan,
   sendConfirmation,
@@ -64,6 +67,24 @@ export function createPaymentFlows(ports: PaymentPorts) {
                     { n: 1, kind: "move", chargeId: charge.id, at, summary },
                   ],
                 });
+                // La app ve el plan sin recargar (SSE y push).
+                await ports.events?.outbox
+                  .publish(
+                    {
+                      businessId: ports.events.businessId,
+                      operatorId: charge.operatorId,
+                      type: "plan.created",
+                      data: {
+                        planId: `${charge.id}-${created.getTime().toString(36)}`,
+                        steps: 1,
+                        expiresAt: new Date(
+                          created.getTime() + 2 * 3_600_000,
+                        ).toISOString(),
+                      },
+                    },
+                    created,
+                  )
+                  .catch(() => undefined);
                 await ports.notify(
                   charge.operatorId,
                   charge.id,
@@ -122,6 +143,21 @@ export function createPaymentFlows(ports: PaymentPorts) {
         ? {
             assistant: (op) =>
               executeAssistantOperation({
+                ...(ports.events && assistant
+                  ? {
+                      // «Sí»/«No» por WhatsApp: la app ve el cambio sin recargar.
+                      planChanged: () =>
+                        ports.events
+                          ? publishLatestPlanUpdated({
+                              assistant,
+                              events: ports.events.outbox,
+                              businessId: ports.events.businessId,
+                              operatorId: task.operatorId,
+                              now: now(),
+                            })
+                          : Promise.resolve(),
+                    }
+                  : {}),
                 operation: op,
                 task,
                 store,
@@ -168,9 +204,33 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ...(offer ? { offer } : {}),
           ...(move ? { move } : {}),
           ...(ports.chargeUpdated ? { after: ports.chargeUpdated } : {}),
+          ...(ports.events
+            ? {
+                events: ports.events.outbox,
+                businessId: ports.events.businessId,
+              }
+            : {}),
         });
         if (!ran) break;
       }
+      // Cancelaciones pedidas desde la app: las ejecuta el worker porque el
+      // api no escribe cobros.
+      if (ports.chargeRequests)
+        await runChargeRequests({
+          requests: ports.chargeRequests,
+          store,
+          ...(ports.events ? { events: ports.events.outbox } : {}),
+          businessId: ports.events?.businessId ?? "",
+          now,
+        });
+      // Planes vencidos sin respuesta: `plan.updated` para la app.
+      if (assistant && ports.events)
+        await publishExpiredPlans({
+          assistant,
+          events: ports.events.outbox,
+          businessId: ports.events.businessId,
+          now,
+        }).catch(() => undefined);
       await runPaymentMaintenance({
         store,
         gateway,

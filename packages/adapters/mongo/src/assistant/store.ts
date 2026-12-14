@@ -42,6 +42,8 @@ type PlanDoc = Scope & {
   supersededAt?: Date;
   /** Sondeo del worker: solo planes con algo en cola. */
   queuedAt?: Date;
+  /** Aviso `plan.updated` de vencimiento pendiente (se quita al avisar). */
+  expiryWatch?: Date;
 };
 
 /** Documento → plan con su historia (los planes viejos no tienen campos v1). */
@@ -132,6 +134,11 @@ export async function openAssistantStore(
       { businessId: 1, mode: 1, queuedAt: 1 },
       { partialFilterExpression: { queuedAt: { $type: "date" } } },
     ),
+    // Vencimientos por avisar (`plan.updated`): índice parcial, pocos.
+    plans.createIndex(
+      { businessId: 1, mode: 1, expiryWatch: 1 },
+      { partialFilterExpression: { expiryWatch: { $type: "date" } } },
+    ),
     memoryIndexes(db),
   ]);
   const memory = memoryStore(db, scope, 20);
@@ -158,6 +165,7 @@ export async function openAssistantStore(
           approved: [],
           queued: [],
           results: [],
+          expiryWatch: expiresAt,
         },
         options,
       );
@@ -351,6 +359,26 @@ export async function openAssistantStore(
         operatorId: before.operatorId,
         steps: before.steps.filter((s) => queued.includes(s.n)),
       };
+    },
+    async claimExpiredPlans(now, limit) {
+      const expired: PlanRecord[] = [];
+      for (let i = 0; i < limit; i++) {
+        const doc = await plans.findOneAndUpdate(
+          { ...scope, expiryWatch: { $lte: now } },
+          { $unset: { expiryWatch: "" } },
+          {
+            sort: { expiryWatch: 1 },
+            returnDocument: "after",
+            includeResultMetadata: false,
+            ...options,
+          },
+        );
+        if (!doc) break;
+        // Solo los que vencieron sin aprobar ni rechazar nada.
+        if ((doc.approved ?? []).length === 0 && !doc.rejectedAt)
+          expired.push(toRecord(doc));
+      }
+      return expired;
     },
     async conversation(operatorId, grantId, now) {
       const doc = await conversations.findOne({

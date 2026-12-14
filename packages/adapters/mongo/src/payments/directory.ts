@@ -123,6 +123,19 @@ export async function openPatientDirectory(
         ? toPatient(doc as PatientDoc & { publicId: string })
         : null;
     },
+    async idsByPhone(phones) {
+      const ids = new Map<string, string>();
+      if (phones.length === 0) return ids;
+      await backfill();
+      const docs = await patients
+        .find(
+          { ...scope, ...withId, phone: { $in: [...phones].slice(0, 500) } },
+          { projection: { _id: 0, phone: 1, publicId: 1 }, ...read },
+        )
+        .toArray();
+      for (const d of docs) if (d.publicId) ids.set(d.phone, d.publicId);
+      return ids;
+    },
     async history(phone, limit) {
       const own = { ...scope, "patient.phone": phone };
       const [list, verifiedPayments, missed] = await Promise.all([

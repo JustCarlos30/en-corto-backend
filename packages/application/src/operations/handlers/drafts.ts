@@ -33,6 +33,20 @@ export const formatWhen = (iso: string) => {
   return Number.isNaN(at.getTime()) ? iso : when.format(at);
 };
 
+/** Id determinista del borrador `i` de una tarea (reintentos no duplican). */
+export const draftId = (taskId: string, i: number) =>
+  createHash("sha256")
+    .update(JSON.stringify(["charge", taskId, i]))
+    .digest("hex")
+    .slice(0, 16);
+
+/**
+ * Borrador que crea un paso `chargeNew` al ejecutarse (`runPlanSteps` usa la
+ * tarea `${taskId}:${n}` y una sola entrada).
+ */
+export const chargeNewDraftId = (taskId: string, n: number) =>
+  draftId(`${taskId}:${n}`, 0);
+
 type DraftEntry = OperationOf<"drafts">["entries"][number];
 /** Cobro que no se pudo preparar y qué le falta, en palabras de la operadora. */
 export type SkippedDraft = { query: string; reason: string };
@@ -45,7 +59,7 @@ const listed = (ps: Patient[]) =>
 
 /** Por qué un nombre no lleva a un paciente cobrable, con sugerencias. */
 async function whyNot(
-  store: PaymentStore,
+  store: Pick<PaymentStore, "patients">,
   query: string,
   found: Patient[],
 ): Promise<string> {
@@ -65,20 +79,20 @@ async function whyNot(
 }
 
 /**
- * Crea borradores de cobro (status `draft`, vencen en 10 minutos). Resuelve cada
- * paciente a un registro único con consentimiento. Por defecto, si uno falla no
- * crea ninguno (`Cobrar`); con `partial` crea los que sí se pueden y devuelve
- * en `skipped` qué le falta a cada uno (planes del asistente, ADR 0014).
+ * Resuelve cada cobro propuesto a un paciente único con consentimiento, sin
+ * escribir nada. Lo usan `prepareDrafts` y `POST /v1/plans` (el api no escribe
+ * cobros: el borrador lo crea el worker al ejecutar el paso aprobado).
  */
-export async function prepareDrafts(d: {
+export async function resolveDrafts(d: {
   entries: OperationOf<"drafts">["entries"];
-  task: ChatTask;
-  store: PaymentStore;
-  allowed: () => Promise<boolean>;
-  now: () => Date;
+  store: Pick<PaymentStore, "patients">;
   partial?: boolean;
 }): Promise<
-  { charges: Charge[]; skipped: SkippedDraft[] } | { error: string }
+  | {
+      resolved: (DraftEntry & { patient: Patient; i: number })[];
+      skipped: SkippedDraft[];
+    }
+  | { error: string }
 > {
   const resolved: (DraftEntry & { patient: Patient; i: number })[] = [];
   const skipped: SkippedDraft[] = [];
@@ -100,14 +114,33 @@ export async function prepareDrafts(d: {
       reason: await whyNot(d.store, entry.query, patients),
     });
   }
+  return { resolved, skipped };
+}
+
+/**
+ * Crea borradores de cobro (status `draft`, vencen en 10 minutos). Resuelve cada
+ * paciente a un registro único con consentimiento. Por defecto, si uno falla no
+ * crea ninguno (`Cobrar`); con `partial` crea los que sí se pueden y devuelve
+ * en `skipped` qué le falta a cada uno (planes del asistente, ADR 0014).
+ */
+export async function prepareDrafts(d: {
+  entries: OperationOf<"drafts">["entries"];
+  task: ChatTask;
+  store: PaymentStore;
+  allowed: () => Promise<boolean>;
+  now: () => Date;
+  partial?: boolean;
+}): Promise<
+  { charges: Charge[]; skipped: SkippedDraft[] } | { error: string }
+> {
+  const found = await resolveDrafts(d);
+  if ("error" in found) return found;
+  const { resolved, skipped } = found;
   const charges: Charge[] = [];
   for (const { i, ...entry } of resolved) {
     if (!(await d.allowed()))
       return { error: "Sesión vencida; revisa Agenda antes de continuar." };
-    const id = createHash("sha256")
-      .update(JSON.stringify(["charge", d.task.id, i]))
-      .digest("hex")
-      .slice(0, 16);
+    const id = draftId(d.task.id, i);
     const charge: Charge = {
       id,
       operatorId: d.task.operatorId,

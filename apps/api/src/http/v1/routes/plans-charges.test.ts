@@ -3,23 +3,27 @@ import {
   APP_ACCESS_MS,
   APP_REFRESH_MS,
   type Charge,
+  type PaymentStore,
   type TemplateStore,
   memoryAppSessions,
   memoryAssistantStore,
+  memoryChargeRequests,
   memoryEventOutbox,
   memoryPayments,
+  runChargeRequests,
   runQueuedPlan,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../../index.js";
 import { hashAppToken } from "../authenticate.js";
-import { composePlansCharges } from "../compose/plans.js";
+import { composePlansCharges, readOnlyPayments } from "../compose/plans.js";
 import type { V1Dependencies } from "../types.js";
 
 const NOW = new Date("2026-12-14T18:00:00.000Z");
 const ACCESS = "a".repeat(43);
 const OTHER = "o".repeat(43);
 const COBRO = "Cobrar Ana López | 650 | 2026-12-15T10:00:00-06:00 | Consulta";
+const PUBLIC_ID = "0123456789abcdef01234567";
 const ana = {
   alias: "Ana López",
   phone: "5512345678",
@@ -89,22 +93,55 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
   const store = memoryPayments([ana], options.charges ?? []);
   const other = memoryPayments([], [draft("b000000000000001", "2026-12-15")]);
   const events = memoryEventOutbox();
+  const requests = memoryChargeRequests();
+  /** Toda escritura del api en cobros (no debe haber ninguna). */
+  const writes: string[] = [];
+  const spy = (target: PaymentStore) =>
+    new Proxy(target, {
+      get(t, key, receiver) {
+        const value = Reflect.get(t, key, receiver);
+        if (
+          typeof value === "function" &&
+          !["get", "list", "patients", "allPatients"].includes(String(key))
+        )
+          writes.push(String(key));
+        return value;
+      },
+    });
   const tenants = new Map([
-    ["biz-1", { store, assistant }],
-    ["biz-2", { store: other, assistant: memoryAssistantStore() }],
+    ["biz-1", { store, assistant, requests }],
+    [
+      "biz-2",
+      {
+        store: other,
+        assistant: memoryAssistantStore(),
+        requests: memoryChargeRequests(),
+      },
+    ],
   ]);
   const scope = (id: string) => {
     const t = tenants.get(id);
     if (!t) throw new Error("scope");
     return {
-      openPaymentStore: async () => t.store,
+      openPaymentStore: async () => spy(t.store),
       openAssistantStore: async () => t.assistant,
+      openPatientDirectory: async () => ({
+        page: async () => null,
+        byId: async () => null,
+        history: async () => ({ charges: [], verifiedPayments: 0, missed: 0 }),
+        idsByPhone: async (phones: readonly string[]) =>
+          new Map(
+            phones
+              .filter((p) => p === ana.phone)
+              .map((p) => [p, PUBLIC_ID] as const),
+          ),
+      }),
+      openChargeRequests: async () => t.requests,
     };
   };
   const composed = composePlansCharges({
     mongo: { ...scope("biz-1"), forBusiness: scope },
     platformBusinessId: "biz-1",
-    patientIdSecret: "p".repeat(32),
     events,
     approvalWaitMs: options.wait ?? 0,
   });
@@ -123,6 +160,7 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
     limiter,
     ...composed,
     plans: { ...composed.plans, approvalPollMs: 10 },
+    charges: { ...composed.charges, pollMs: 10 },
   };
   const server = createApi({
     store: templates,
@@ -147,7 +185,7 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
       },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
-  return { call, assistant, store, events, limiter };
+  return { call, assistant, store, events, limiter, requests, writes };
 }
 
 type Json = Record<string, unknown> & {
@@ -157,7 +195,7 @@ const json = async (res: Response) => (await res.json()) as Json;
 
 describe("/v1/plans", () => {
   it("propone, lista, consulta y rechaza; nada se ejecuta", async () => {
-    const { call, store, events, limiter } = await fixture();
+    const { call, store, events, limiter, writes } = await fixture();
     const created = await call("/v1/plans", {
       method: "POST",
       body: { steps: [COBRO] },
@@ -167,11 +205,12 @@ describe("/v1/plans", () => {
     expect(plan).toMatchObject({
       status: "pending",
       source: "app",
-      steps: [{ n: 1, kind: "charge", state: "pending" }],
+      steps: [{ n: 1, kind: "chargeNew", state: "pending" }],
     });
     expect(limiter).toHaveBeenCalledWith("plans.create", "op-1", NOW);
     expect(events.events.map((e) => e.type)).toEqual(["plan.created"]);
-    expect(store.charges.map((c) => c.status)).toEqual(["draft"]);
+    // Proponer escribe solo el plan: el borrador lo crea el worker al ejecutar.
+    expect(store.charges).toEqual([]);
 
     const list = await json(await call("/v1/plans?status=pending"));
     expect(list).toEqual({ items: [plan], nextCursor: null });
@@ -190,7 +229,13 @@ describe("/v1/plans", () => {
     expect((await json(await call(`/v1/plans/${plan.id}`))).status).toBe(
       "rejected",
     );
-    expect(store.charges.map((c) => c.status)).toEqual(["draft"]);
+    expect(events.events.at(-1)).toMatchObject({
+      type: "plan.updated",
+      operatorId: "op-1",
+      data: { planId: plan.id, status: "rejected" },
+    });
+    expect(store.charges).toEqual([]);
+    expect(writes).toEqual([]);
   });
 
   it("422 con el paso inválido y 400 con un cuerpo fuera del contrato", async () => {
@@ -219,7 +264,9 @@ describe("/v1/plans", () => {
   });
 
   it("aprobar: 409 si no es el plan vigente; el worker ejecuta durante la espera", async () => {
-    const { call, assistant, store } = await fixture({ wait: 2000 });
+    const { call, assistant, store, events, writes } = await fixture({
+      wait: 2000,
+    });
     const first = await json(
       await call("/v1/plans", { method: "POST", body: { steps: [COBRO] } }),
     );
@@ -262,6 +309,8 @@ describe("/v1/plans", () => {
         now: () => NOW,
         simulated: false,
         hasOperator: () => true,
+        events,
+        businessId: "biz-1",
       });
     }, 30);
     const approved = await call(`/v1/plans/${second.id}/approve`, {
@@ -280,6 +329,13 @@ describe("/v1/plans", () => {
     });
     expect(result.steps[1]?.state).toBe("pending");
     expect(gateway.create).toHaveBeenCalledTimes(1);
+    // El borrador lo creó y aprobó el worker, no el api.
+    expect(store.charges).toHaveLength(1);
+    expect(writes).toEqual([]);
+    // Al aprobar (api) y al terminar de ejecutar (worker): `plan.updated`.
+    expect(
+      events.events.filter((e) => e.type === "plan.updated").map((e) => e.data),
+    ).toContainEqual({ planId: second.id, status: "pending" });
     // El mismo paso no se aprueba dos veces.
     expect(
       (
@@ -359,16 +415,35 @@ describe("/v1/charges y /v1/agenda", () => {
     ]);
   });
 
-  it("detalle y cancelación con charge.updated; 409 si ya se envió", async () => {
-    const { call, events } = await fixture({ charges: charges() });
-    expect((await call("/v1/charges/a000000000000003")).status).toBe(200);
+  it("detalle y cancelación: el worker la ejecuta; 409 si ya se envió", async () => {
+    const { call, events, store, requests, writes } = await fixture({
+      charges: charges(),
+      wait: 2000,
+    });
+    const detail = await json(await call("/v1/charges/a000000000000003"));
+    expect(detail.patient).toEqual({
+      id: PUBLIC_ID,
+      alias: "Ana López",
+      phoneLast4: "5678",
+    });
     expect((await call("/v1/charges/ffffffffffffffff")).status).toBe(404);
     expect(
       (await call("/v1/charges/a000000000000003", { token: OTHER })).status,
     ).toBe(404);
+    // El worker (otro proceso) atiende la cola mientras el api espera.
+    const worker = setInterval(() => {
+      void runChargeRequests({
+        requests,
+        store,
+        events,
+        businessId: "biz-1",
+        now: () => NOW,
+      });
+    }, 10);
     const cancelled = await call("/v1/charges/a000000000000003/cancel", {
       method: "POST",
     });
+    clearInterval(worker);
     expect(cancelled.status).toBe(200);
     expect(await json(cancelled)).toMatchObject({
       id: "a000000000000003",
@@ -389,6 +464,27 @@ describe("/v1/charges y /v1/agenda", () => {
       (await call("/v1/charges/ffffffffffffffff/cancel", { method: "POST" }))
         .status,
     ).toBe(404);
+    expect(writes).toEqual([]);
+  });
+
+  it("cancelar sin worker responde 202 con el estado actual", async () => {
+    const { call, store } = await fixture({ charges: charges() });
+    const res = await call("/v1/charges/a000000000000001/cancel", {
+      method: "POST",
+    });
+    expect(res.status).toBe(202);
+    expect(await json(res)).toMatchObject({ status: "draft" });
+    expect(store.charges[0]?.status).toBe("draft");
+  });
+
+  it("el store de cobros del api es de solo lectura", async () => {
+    const ro = readOnlyPayments(memoryPayments([ana], charges()));
+    expect(await ro.get("a000000000000001")).toMatchObject({ status: "draft" });
+    expect(() => ro.cancel("a000000000000001", "op-1")).toThrow(/read-only/);
+    expect(() => ro.draft(charges()[0] as Charge)).toThrow(/read-only/);
+    expect(() => ro.approve("a000000000000001", "op-1", NOW)).toThrow(
+      /read-only/,
+    );
   });
 
   it("agenda del día en orden de hora", async () => {

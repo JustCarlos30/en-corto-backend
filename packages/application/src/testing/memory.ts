@@ -20,6 +20,11 @@ import type {
   MemoryFact,
   PlanRecord,
 } from "../ports/assistant-store.js";
+import type {
+  ChargeRequest,
+  ChargeRequestQueue,
+  ChargeRequestWorker,
+} from "../ports/charge-requests.js";
 import {
   type ChatHistoryStore,
   InvalidChatCursor,
@@ -252,6 +257,8 @@ export function memoryAssistantStore(): AssistantStore & {
   const plans: PlanRecord[] = [];
   const facts: MemoryFact[] = [];
   const chats = new Map<string, { grantId: string; turns: ChatTurn[] }>();
+  /** Planes cuyo vencimiento ya se avisó. */
+  const watched = new Set<string>();
   const latest = (operatorId: string, now: Date) =>
     plans
       .filter(
@@ -365,6 +372,17 @@ export function memoryAssistantStore(): AssistantStore & {
         operatorId: p.operatorId,
         steps: p.steps.filter((s) => ns.includes(s.n)),
       };
+    },
+    async claimExpiredPlans(now, limit) {
+      const out: PlanRecord[] = [];
+      for (const p of plans) {
+        if (out.length >= limit) break;
+        if (watched.has(p.id) || Date.parse(p.expiresAt) > now.getTime())
+          continue;
+        watched.add(p.id);
+        if (p.approved.length === 0 && !p.rejectedAt) out.push(copy(p));
+      }
+      return out;
     },
     async conversation(operatorId, grantId) {
       const chat = chats.get(operatorId);
@@ -498,4 +516,50 @@ export function memoryPayments(
           ? undefined
           : unsupported,
   }) as unknown as PaymentStore & { charges: Charge[]; patientRows: Patient[] };
+}
+
+/** Pedidos de cobro (cancelar) en memoria: el api encola y el worker ejecuta. */
+export function memoryChargeRequests(): ChargeRequestQueue &
+  ChargeRequestWorker & { requests: ChargeRequest[] } {
+  const requests: ChargeRequest[] = [];
+  let next = 0;
+  return {
+    requests,
+    async enqueueCancel({ chargeId, operatorId, now }) {
+      const open = requests.find(
+        (r) =>
+          r.chargeId === chargeId &&
+          r.operatorId === operatorId &&
+          r.status !== "done",
+      );
+      if (open) return { ...open };
+      const request: ChargeRequest = {
+        id: `req-${++next}`,
+        kind: "cancel",
+        chargeId,
+        operatorId,
+        status: "queued",
+        createdAt: now.toISOString(),
+      };
+      requests.push(request);
+      return { ...request };
+    },
+    async get(id) {
+      const found = requests.find((r) => r.id === id);
+      return found ? { ...found } : null;
+    },
+    async claim() {
+      const found = requests.find((r) => r.status === "queued");
+      if (!found) return null;
+      found.status = "processing";
+      return { ...found };
+    },
+    async finish(id, result) {
+      const found = requests.find((r) => r.id === id);
+      if (found) {
+        found.status = "done";
+        found.result = result;
+      }
+    },
+  };
 }

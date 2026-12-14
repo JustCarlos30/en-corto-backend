@@ -5,6 +5,7 @@ import {
   type Planner,
   appPlanStatus,
   approveAppPlan,
+  chargeNewDraftId,
   executeAssistantOperation,
   listAppPlans,
   memoryAssistantStore,
@@ -13,6 +14,8 @@ import {
   planFromMessage,
   planStatus,
   proposeAppPlan,
+  publishExpiredPlans,
+  publishLatestPlanUpdated,
   rejectAppPlan,
   runQueuedPlan,
   toAppPlan,
@@ -57,7 +60,7 @@ const gateway: PaymentGateway = {
 };
 
 describe("POST /v1/plans: proponer sin ejecutar", () => {
-  it("valida con parseOperation, deja borradores y publica plan.created", async () => {
+  it("valida con parseOperation, no escribe cobros y publica plan.created", async () => {
     const { propose, store, events, assistant } = setup();
     const result = await propose([
       COBRO,
@@ -71,11 +74,11 @@ describe("POST /v1/plans: proponer sin ejecutar", () => {
       expiresAt: "2026-12-14T18:10:00.000Z",
     });
     expect(result.plan.steps.map((s) => [s.n, s.kind, s.state])).toEqual([
-      [1, "charge", "pending"],
+      [1, "chargeNew", "pending"],
       [2, "remember", "pending"],
     ]);
-    // El cobro es un borrador: nada se envió.
-    expect(store.charges.map((c) => c.status)).toEqual(["draft"]);
+    // Proponer no escribe cobros: el borrador lo crea el worker al ejecutar.
+    expect(store.charges).toEqual([]);
     expect(gateway.create).not.toHaveBeenCalled();
     expect(events.events).toEqual([
       expect.objectContaining({
@@ -132,7 +135,10 @@ describe("POST /v1/plans: proponer sin ejecutar", () => {
     );
     expect(result.kind).toBe("created");
     if (result.kind !== "created") return;
-    expect(result.plan.steps.map((s) => s.kind)).toEqual(["charge", "event"]);
+    expect(result.plan.steps.map((s) => s.kind)).toEqual([
+      "chargeNew",
+      "event",
+    ]);
     expect(result.plan.missing).toEqual([
       { query: "Nadie", reason: expect.stringContaining("no está registrado") },
     ]);
@@ -212,9 +218,14 @@ describe("aprobar y rechazar por id", () => {
     expect(ran).toBe(true);
     expect(gateway.create).toHaveBeenCalledTimes(1);
     expect(store.charges[0]?.status).toBe("pending");
-    expect(after).toHaveBeenCalledWith([
-      expect.objectContaining({ n: 1, kind: "charge" }),
-    ]);
+    expect(after).toHaveBeenCalledWith(
+      [expect.objectContaining({ n: 1, kind: "chargeNew" })],
+      expect.stringContaining(`app-approve:${created.plan.id}`),
+    );
+    // El borrador lo creó el worker con el id que espera `chargeNewDraftId`.
+    expect(store.charges[0]?.id).toBe(
+      chargeNewDraftId(`app-approve:${created.plan.id}:1`, 1),
+    );
     const plan = await assistant.getPlan(created.plan.id);
     if (!plan) throw new Error();
     expect(toAppPlan(plan, NOW).steps[0]).toMatchObject({
@@ -270,7 +281,8 @@ describe("aprobar y rechazar por id", () => {
     expect(plan?.results).toEqual([
       expect.objectContaining({ n: 1, state: "failed" }),
     ]);
-    expect(store.charges[0]?.status).toBe("draft");
+    // Sin acceso no se crea ni el borrador.
+    expect(store.charges).toEqual([]);
   });
 
   it("rechazar: 409 si ya no está pendiente; lista por estado con cursor", async () => {
@@ -411,5 +423,107 @@ describe("WhatsApp sigue igual con planes con identidad", () => {
         selection: "all",
       }),
     ).toMatchObject({ kind: "ok" });
+  });
+});
+
+describe("plan.updated: la app ve aprobar, rechazar y vencer sin recargar", () => {
+  const updates = (events: ReturnType<typeof memoryEventOutbox>) =>
+    events.events
+      .filter((e) => e.type === "plan.updated")
+      .map((e) => ({ operatorId: e.operatorId, ...e.data }));
+
+  it("aprobar (api), ejecutar (worker) y rechazar publican plan.updated", async () => {
+    const { propose, assistant, store, events } = setup();
+    const created = await propose([COBRO, "Recuerda Ana López | tardes"]);
+    if (created.kind !== "created") throw new Error();
+    const d = {
+      assistant,
+      operatorId: "op-1",
+      now: NOW,
+      events,
+      businessId: "biz-1",
+    };
+    await approveAppPlan({ ...d, planId: created.plan.id, selection: [1] });
+    expect(updates(events)).toEqual([
+      { operatorId: "op-1", planId: created.plan.id, status: "pending" },
+    ]);
+    await runQueuedPlan({
+      store,
+      assistant,
+      gateway,
+      now: () => NOW,
+      simulated: false,
+      hasOperator: () => true,
+      events,
+      businessId: "biz-1",
+    });
+    expect(updates(events)).toHaveLength(2);
+    await rejectAppPlan({ ...d, planId: created.plan.id });
+    expect(updates(events).at(-1)).toEqual({
+      operatorId: "op-1",
+      planId: created.plan.id,
+      status: "done",
+    });
+  });
+
+  it("un plan vencido sin respuesta se avisa una sola vez", async () => {
+    const { propose, assistant, events } = setup();
+    const created = await propose([COBRO]);
+    if (created.kind !== "created") throw new Error();
+    const later = new Date(NOW.getTime() + 11 * 60_000);
+    const publish = () =>
+      publishExpiredPlans({
+        assistant,
+        events,
+        businessId: "biz-1",
+        now: () => later,
+      });
+    // Antes de vencer no hay nada que avisar.
+    expect(
+      await publishExpiredPlans({
+        assistant,
+        events,
+        businessId: "biz-1",
+        now: () => NOW,
+      }),
+    ).toBe(0);
+    expect(await publish()).toBe(1);
+    expect(await publish()).toBe(0);
+    expect(updates(events)).toEqual([
+      { operatorId: "op-1", planId: created.plan.id, status: "expired" },
+    ]);
+  });
+
+  it("«No» por WhatsApp avisa el plan más reciente", async () => {
+    const { propose, assistant, events, store } = setup();
+    const created = await propose([COBRO]);
+    if (created.kind !== "created") throw new Error();
+    const task: ChatTask = {
+      id: "t-no",
+      operatorId: "op-1",
+      command: "operacion",
+      grantId: "g-1",
+    };
+    await executeAssistantOperation({
+      operation: { kind: "discardPlan" },
+      task,
+      store,
+      assistant,
+      gateway,
+      allowed: async () => true,
+      now: () => NOW,
+      simulated: false,
+      planChanged: () =>
+        publishLatestPlanUpdated({
+          assistant,
+          events,
+          businessId: "biz-1",
+          operatorId: "op-1",
+          now: NOW,
+        }),
+    });
+    expect(updates(events)).toEqual([
+      { operatorId: "op-1", planId: created.plan.id, status: "rejected" },
+    ]);
   });
 });

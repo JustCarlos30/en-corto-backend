@@ -2,19 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   type Charge,
   appAgenda,
-  appPatientId,
   cancelAppCharge,
   decodeChargeCursor,
   listAppCharges,
+  memoryChargeRequests,
   memoryEventOutbox,
   memoryPayments,
+  runChargeRequests,
   toAppCharge,
   validDay,
 } from "./index.js";
 
 const NOW = new Date("2026-12-14T18:00:00.000Z");
-const SECRET = "s".repeat(32);
-const patientId = (phone: string) => appPatientId(SECRET, "biz-1", phone);
+/** `publicId` del directorio de pacientes (D9): el mismo de /v1/patients. */
+const PUBLIC_ID = "0123456789abcdef01234567";
+const patientIds = async (phones: readonly string[]) =>
+  new Map(phones.filter((p) => p === "5512345678").map((p) => [p, PUBLIC_ID]));
 
 const charge = (
   id: string,
@@ -48,14 +51,14 @@ describe("cobros para la app", () => {
         transactionId: "tx",
         verifiedAt: "2026-12-14T18:00:00.000Z",
       }),
-      patientId,
+      PUBLIC_ID,
     );
     const text = JSON.stringify(out);
     expect(text).not.toContain("5512345678");
     expect(text).not.toContain("5599999999");
     expect(text).not.toContain("tx");
     expect(out.patient).toEqual({
-      id: patientId("5512345678"),
+      id: PUBLIC_ID,
       alias: "Ana",
       phoneLast4: "5678",
     });
@@ -66,14 +69,13 @@ describe("cobros para la app", () => {
           status: "verified",
           verifiedAt: "2026-12-14T18:00:00.000Z",
         }),
-        patientId,
+        PUBLIC_ID,
       ).verifiedAt,
     ).toBe("2026-12-14T18:00:00.000Z");
-    // Id opaco: depende del secreto y del consultorio.
-    expect(patientId("5512345678")).toMatch(/^[0-9a-f]{16}$/);
-    expect(appPatientId(SECRET, "biz-2", "5512345678")).not.toBe(
-      patientId("5512345678"),
-    );
+    // Sin paciente en el directorio: id null (nunca el teléfono).
+    expect(
+      toAppCharge(charge("x", "2026-12-15T10:00:00-06:00"), null).patient.id,
+    ).toBeNull();
   });
 
   it("lista por rango y estado, más reciente primero, con cursor", async () => {
@@ -90,7 +92,7 @@ describe("cobros para la app", () => {
     );
     const first = await listAppCharges({
       store,
-      patientId,
+      patientIds,
       from: "2026-12-13",
       to: "2026-12-14",
       limit: 2,
@@ -106,7 +108,7 @@ describe("cobros para la app", () => {
     });
     const second = await listAppCharges({
       store,
-      patientId,
+      patientIds,
       from: "2026-12-13",
       to: "2026-12-14",
       ...(after ? { after } : {}),
@@ -118,7 +120,7 @@ describe("cobros para la app", () => {
     });
     const verified = await listAppCharges({
       store,
-      patientId,
+      patientIds,
       status: "verified",
       limit: 10,
     });
@@ -135,17 +137,19 @@ describe("cobros para la app", () => {
         charge("a000000000000003", "2026-12-15T09:00:00-06:00"),
       ],
     );
-    const items = await appAgenda({ store, patientId, day: "2026-12-14" });
+    const items = await appAgenda({ store, patientIds, day: "2026-12-14" });
     expect(items?.map((c) => c.id)).toEqual([
       "a000000000000001",
       "a000000000000002",
     ]);
-    expect(await appAgenda({ store, patientId, day: "2026-02-30" })).toBeNull();
+    expect(
+      await appAgenda({ store, patientIds, day: "2026-02-30" }),
+    ).toBeNull();
     expect(validDay("2026-12-14")).toBe(true);
     expect(validDay("14-12-2026")).toBe(false);
   });
 
-  it("cancela solo borradores, como Cancelar, y publica charge.updated", async () => {
+  it("cancelar encola y el worker ejecuta (el api no escribe cobros)", async () => {
     const store = memoryPayments(
       [],
       [
@@ -159,32 +163,54 @@ describe("cobros para la app", () => {
       ],
     );
     const events = memoryEventOutbox();
-    const cancel = (id: string) =>
-      cancelAppCharge({
+    const requests = memoryChargeRequests();
+    // El api solo ve get (lectura) y la cola; cualquier escritura falla.
+    const readOnly = {
+      get: (id: string) => store.get(id),
+    };
+    // «Worker»: atiende la cola cada pocos ms mientras el api espera.
+    const worker = setInterval(() => {
+      void runChargeRequests({
+        requests,
         store,
         events,
         businessId: "biz-1",
+        now: () => NOW,
+      });
+    }, 5);
+    const cancel = (id: string) =>
+      cancelAppCharge({
+        store: readOnly,
+        requests,
         operatorId: "op-1",
         id,
         now: NOW,
+        waitMs: 1000,
+        pollMs: 5,
       });
-    const ok = await cancel("a000000000000001");
-    expect(ok).toMatchObject({
-      kind: "cancelled",
-      charge: { status: "cancelled", attendance: "cancelled" },
-    });
-    expect(await cancel("a000000000000001")).toMatchObject({
-      kind: "conflict",
-      message: expect.stringContaining("ya estaba cancelado"),
-    });
-    expect(await cancel("a000000000000002")).toMatchObject({
-      kind: "conflict",
-    });
-    expect(await cancel("a000000000000003")).toMatchObject({
-      kind: "conflict",
-      message: expect.stringContaining("Solo quien preparó"),
-    });
-    expect(await cancel("ffffffffffffffff")).toEqual({ kind: "not_found" });
+    try {
+      const ok = await cancel("a000000000000001");
+      expect(ok).toMatchObject({
+        kind: "cancelled",
+        charge: { status: "cancelled", attendance: "cancelled" },
+      });
+      expect(await cancel("a000000000000001")).toMatchObject({
+        kind: "conflict",
+        message: expect.stringContaining("ya estaba cancelado"),
+      });
+      expect(await cancel("a000000000000002")).toMatchObject({
+        kind: "conflict",
+      });
+      expect(await cancel("a000000000000003")).toMatchObject({
+        kind: "conflict",
+        message: expect.stringContaining("Solo quien preparó"),
+      });
+      expect(await cancel("ffffffffffffffff")).toEqual({ kind: "not_found" });
+    } finally {
+      clearInterval(worker);
+    }
+    // Solo el primero llegó a la cola; los demás se rechazaron leyendo.
+    expect(requests.requests).toHaveLength(1);
     expect(events.events).toEqual([
       expect.objectContaining({
         type: "charge.updated",
@@ -192,5 +218,37 @@ describe("cobros para la app", () => {
         data: { chargeId: "a000000000000001", status: "cancelled" },
       }),
     ]);
+  });
+
+  it("sin worker, cancelar responde con el estado actual (202)", async () => {
+    const store = memoryPayments(
+      [],
+      [charge("a000000000000001", "2026-12-15T10:00:00-06:00")],
+    );
+    const requests = memoryChargeRequests();
+    const result = await cancelAppCharge({
+      store,
+      requests,
+      operatorId: "op-1",
+      id: "a000000000000001",
+      now: NOW,
+      waitMs: 20,
+      pollMs: 5,
+    });
+    expect(result).toMatchObject({
+      kind: "queued",
+      charge: { status: "draft" },
+    });
+    // Pedir otra vez no duplica el pedido abierto.
+    await cancelAppCharge({
+      store,
+      requests,
+      operatorId: "op-1",
+      id: "a000000000000001",
+      now: NOW,
+      waitMs: 0,
+    });
+    expect(requests.requests).toHaveLength(1);
+    expect(store.charges[0]?.status).toBe("draft");
   });
 });

@@ -6,6 +6,7 @@ import {
   formatPhone,
   formatWhen,
   prepareDrafts,
+  resolveDrafts,
 } from "../operations/handlers/drafts.js";
 import {
   MAX_DRAFTS,
@@ -162,6 +163,12 @@ export type PlanBuildDeps = Pick<
   origin: "text" | "media";
   /** Hay un calendario conectado que acepta citas (ADR 0018). */
   calendar: boolean;
+  /**
+   * No escribir borradores al proponer (API v1): cada cobro queda como paso
+   * `chargeNew` y el worker crea y aprueba el borrador al ejecutar el plan
+   * aprobado. Así el api nunca escribe en `payment_charges`.
+   */
+  deferDrafts?: boolean;
 };
 
 const INVALID = "formato inválido o paso no permitido";
@@ -273,7 +280,26 @@ export async function buildPlanSteps(
   const steps: PlanStep[] = [];
   let chargeProblem = "";
   let missing: SkippedDraft[] = [];
-  if (known.length > 0) {
+  if (known.length > 0 && d.deferDrafts) {
+    // Solo lectura: se valida a quién se cobra, el borrador lo crea el worker.
+    const found = await resolveDrafts({
+      entries: known,
+      store: d.store,
+      partial: true,
+    });
+    if ("error" in found) chargeProblem = found.error;
+    else {
+      missing = found.skipped;
+      for (const { i: _, patient, ...e } of found.resolved)
+        steps.push({
+          n: 0,
+          kind: "chargeNew",
+          // El teléfono resuelve al mismo paciente sin ambigüedad al ejecutar.
+          entry: { ...e, query: patient.phone },
+          summary: `💸 *$${formatPesos(e.amountMinor)}* a *${patient.alias}* · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
+        });
+    }
+  } else if (known.length > 0) {
     // Parcial: los que sí se pueden cobrar entran al plan; a los demás se les
     // dice qué falta, en vez de perder todo el lote por uno.
     const prepared = await prepareDrafts({

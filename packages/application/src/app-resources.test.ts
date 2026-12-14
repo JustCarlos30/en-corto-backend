@@ -6,7 +6,6 @@ import {
   type Charge,
   type PatientDirectory,
   type PaymentHistory,
-  appCharge,
   appMe,
   appPatientDetail,
   importAppPatients,
@@ -16,6 +15,7 @@ import {
   patchProfile,
   paymentCursor,
   readPaymentCursor,
+  toAppCharge,
   updateAppProfile,
 } from "./index.js";
 
@@ -155,6 +155,7 @@ describe("pacientes v1", () => {
             }
           : null,
       ),
+      idsByPhone: vi.fn(async () => new Map()),
       history: vi.fn(async () => ({
         charges: [
           charge({ status: "verified", verifiedAt: "2026-12-14T11:00:00Z" }),
@@ -180,8 +181,8 @@ describe("pacientes v1", () => {
     expect(JSON.stringify(detail?.charges)).not.toContain("5512345678");
   });
 
-  it("appCharge no expone el teléfono completo", () => {
-    expect(JSON.stringify(appCharge(charge(), ID))).not.toContain("55123");
+  it("toAppCharge no expone el teléfono completo", () => {
+    expect(JSON.stringify(toAppCharge(charge(), ID))).not.toContain("55123");
   });
 });
 

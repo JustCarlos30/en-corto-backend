@@ -1,6 +1,8 @@
 import type {
   AssistantStore,
   BusinessAuthStore,
+  ChargeRequestQueue,
+  ChargeRequestWorker,
   ConnectionCloseQueue,
   ConnectionStore,
   OperatorChatStore,
@@ -15,6 +17,7 @@ import { openAssistantStore } from "./assistant/store.js";
 import { openBusinessAuthStore } from "./business-access/store.js";
 import { openConnectionStore } from "./connections/store.js";
 import { openOperatorChatStore } from "./operator-chat/store.js";
+import { openChargeRequests } from "./payments/charge-requests.js";
 import {
   openPatientDirectory,
   openPaymentHistory,
@@ -42,6 +45,16 @@ export function scopedStores(db: Db, tenant?: Tenant) {
     openPaymentHistory: (): Promise<PaymentHistory> => {
       if (!tenant) throw new Error("Business required");
       return openPaymentHistory(db, tenant);
+    },
+    /**
+     * Pedidos de la app sobre cobros (`app_charge_requests`): el api encola
+     * cancelar y el worker lo ejecuta (el api no escribe cobros).
+     */
+    openChargeRequests: (): Promise<
+      ChargeRequestQueue & ChargeRequestWorker
+    > => {
+      if (!tenant) throw new Error("Business required");
+      return openChargeRequests(db, tenant);
     },
     openAssistantStore: (): Promise<AssistantStore> => {
       if (!tenant) throw new Error("Business required");

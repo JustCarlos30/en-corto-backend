@@ -1,11 +1,12 @@
 // API v1: pacientes del consultorio con id opaco (nunca el teléfono en URLs).
 // Las altas usan la misma validación que el panel (`panelPatient`) y el
 // consentimiento lo declara la operadora al guardar.
-import type { Charge, Patient } from "@encorto/domain";
+import type { Patient } from "@encorto/domain";
 import type {
   DirectoryPatient,
   PatientDirectory,
 } from "../ports/patient-directory.js";
+import { toAppCharge } from "./app-charges.js";
 import { PANEL_IMPORT_LIMIT, type PanelStore, panelPatient } from "./panel.js";
 
 /** Cobros que acompañan el detalle de un paciente. */
@@ -23,33 +24,6 @@ export const appPatient = (p: DirectoryPatient) => ({
   consent: p.consent,
   reminders: p.reminders,
 });
-
-/** Cobro en la forma del contrato v1 (`Charge`). */
-export function appCharge(c: Charge, patientId: string) {
-  return {
-    id: c.id,
-    patient: {
-      id: patientId,
-      alias: c.patient.alias,
-      phoneLast4: c.patient.phone.slice(-4),
-    },
-    amountMinor: c.amountMinor,
-    ...(c.totalMinor !== undefined ? { totalMinor: c.totalMinor } : {}),
-    ...(c.depositMinor !== undefined ? { depositMinor: c.depositMinor } : {}),
-    concept: c.concept,
-    appointmentAt: c.appointmentAt,
-    status: c.status,
-    attendance: c.attendance,
-    ...(c.payMethod ? { payMethod: c.payMethod } : {}),
-    createdAt: c.createdAt,
-    ...(c.approvedAt ? { approvedAt: c.approvedAt } : {}),
-    ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
-    // «¡Ya cayó!» solo con el cobro conciliado con pey.
-    ...(c.status === "verified" && c.verifiedAt
-      ? { verifiedAt: c.verifiedAt }
-      : {}),
-  };
-}
 
 /** Página de pacientes; "invalid" si `q` o el cursor no sirven. */
 export async function listAppPatients(
@@ -82,7 +56,7 @@ export async function appPatientDetail(
     ...appPatient(patient),
     charges: history.charges
       .slice(0, APP_PATIENT_CHARGES)
-      .map((c) => appCharge(c, patient.id)),
+      .map((c) => toAppCharge(c, patient.id)),
     stats: {
       verifiedPayments: history.verifiedPayments,
       missed: history.missed,

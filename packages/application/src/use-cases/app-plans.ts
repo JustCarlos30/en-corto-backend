@@ -120,6 +120,32 @@ export function decodePlanCursor(
 
 type Scoped = { assistant: AssistantStore; operatorId: string; now: Date };
 
+/** Para publicar `plan.updated` (opcional: sin outbox no se avisa). */
+type PlanEvents = { events?: EventOutbox; businessId?: string };
+
+/**
+ * Publica `plan.updated` con el estado actual del plan (best effort: si el
+ * outbox falla, la app lo ve igual al recargar por REST).
+ */
+export async function publishPlanUpdated(
+  d: PlanEvents,
+  plan: PlanRecord,
+  now: Date,
+): Promise<void> {
+  if (!d.events || !d.businessId) return;
+  await d.events
+    .publish(
+      {
+        businessId: d.businessId,
+        operatorId: plan.operatorId,
+        type: "plan.updated",
+        data: { planId: plan.id, status: appPlanStatus(plan, now) },
+      },
+      now,
+    )
+    .catch(() => undefined);
+}
+
 export async function listAppPlans(
   d: Scoped & {
     status?: AppPlanStatus;
@@ -159,11 +185,14 @@ export type ProposeResult =
 /**
  * `POST /v1/plans`: valida cada paso con `parseOperation` y la lista permitida
  * del asistente y lo guarda como plan pendiente (reemplaza al anterior). No
- * ejecuta nada: los cobros quedan como borradores hasta la aprobación. A
- * diferencia del asistente, un paso inválido rechaza todo (422).
+ * ejecuta ni escribe cobros: cada cobro queda como paso `chargeNew` y el
+ * worker crea y aprueba el borrador al ejecutar el plan aprobado (invariante:
+ * el api nunca escribe `payment_charges`). A diferencia del asistente, un paso
+ * inválido rechaza todo (422).
  */
 export async function proposeAppPlan(d: {
   assistant: AssistantStore;
+  /** Solo se leen pacientes y cobros (el api pasa una vista de solo lectura). */
   store: PaymentStore;
   events?: EventOutbox;
   businessId: string;
@@ -196,6 +225,7 @@ export async function proposeAppPlan(d: {
       now: d.now,
       origin: "text",
       calendar: d.calendar,
+      deferDrafts: true,
     },
     d.steps,
   );
@@ -272,7 +302,7 @@ const GONE = "El plan venció, ya se aprobó o fue reemplazado.";
  * del «Sí» de WhatsApp: el api no tiene credenciales de pey ni de WhatsApp.
  */
 export async function approveAppPlan(
-  d: Scoped & { planId: string; selection: number[] | "all" },
+  d: Scoped & PlanEvents & { planId: string; selection: number[] | "all" },
 ): Promise<DecisionResult> {
   const plan = await getAppPlan(d);
   if (!plan) return { kind: "not_found" };
@@ -289,12 +319,14 @@ export async function approveAppPlan(
       message: "Esos pasos ya no están pendientes en el plan vigente.",
     };
   const after = await d.assistant.getPlan(d.planId);
-  return after ? { kind: "ok", plan: after } : { kind: "not_found" };
+  if (!after) return { kind: "not_found" };
+  await publishPlanUpdated(d, after, d.now);
+  return { kind: "ok", plan: after };
 }
 
 /** `POST /v1/plans/{id}/reject`: el «No»; descarta sin ejecutar nada. */
 export async function rejectAppPlan(
-  d: Scoped & { planId: string },
+  d: Scoped & PlanEvents & { planId: string },
 ): Promise<DecisionResult> {
   const plan = await getAppPlan(d);
   if (!plan) return { kind: "not_found" };
@@ -306,7 +338,9 @@ export async function rejectAppPlan(
   if (discarded === 0)
     return { kind: "conflict", message: "El plan ya no está pendiente." };
   const after = await d.assistant.getPlan(d.planId);
-  return after ? { kind: "ok", plan: after } : { kind: "not_found" };
+  if (!after) return { kind: "not_found" };
+  await publishPlanUpdated(d, after, d.now);
+  return { kind: "ok", plan: after };
 }
 
 /**
@@ -315,12 +349,16 @@ export async function rejectAppPlan(
  * Devuelve false si no había nada en cola.
  */
 export async function runQueuedPlan(
-  d: Omit<AssistantDeps, "task" | "allowed" | "sources"> & {
-    /** La operadora sigue activa (registro de operadoras). */
-    hasOperator: (operatorId: string) => boolean;
-    /** Tras ejecutar: p. ej. publicar `charge.updated` de los cobros tocados. */
-    after?: (steps: readonly PlanStep[]) => Promise<void>;
-  },
+  d: Omit<AssistantDeps, "task" | "allowed" | "sources"> &
+    PlanEvents & {
+      /** La operadora sigue activa (registro de operadoras). */
+      hasOperator: (operatorId: string) => boolean;
+      /**
+       * Tras ejecutar: p. ej. publicar `charge.updated` de los cobros
+       * tocados. `taskId` permite saber qué borradores creó (`chargeNew`).
+       */
+      after?: (steps: readonly PlanStep[], taskId: string) => Promise<void>;
+    },
 ): Promise<boolean> {
   const execution = await d.assistant.claimPlanExecution(d.now());
   if (!execution) return false;
@@ -353,6 +391,42 @@ export async function runQueuedPlan(
     results,
     execution.planId,
   );
-  await d.after?.(execution.steps).catch(() => undefined);
+  await d.after?.(execution.steps, task.id).catch(() => undefined);
+  const plan = await d.assistant.getPlan(execution.planId).catch(() => null);
+  if (plan) await publishPlanUpdated(d, plan, d.now());
   return true;
+}
+
+/**
+ * Worker: avisa `plan.updated` (`expired`) de los planes que vencieron sin
+ * aprobar ni rechazar nada, una vez cada uno. Devuelve cuántos avisó.
+ */
+export async function publishExpiredPlans(d: {
+  assistant: Pick<AssistantStore, "claimExpiredPlans">;
+  events: EventOutbox;
+  businessId: string;
+  now: () => Date;
+  limit?: number;
+}): Promise<number> {
+  const now = d.now();
+  const expired = await d.assistant.claimExpiredPlans(now, d.limit ?? 20);
+  for (const plan of expired) await publishPlanUpdated(d, plan, now);
+  return expired.length;
+}
+
+/**
+ * Tras un «Sí»/«No» por WhatsApp: avisa `plan.updated` del plan más reciente
+ * de la operadora (el que acaba de cambiar), para que la app no recargue.
+ */
+export async function publishLatestPlanUpdated(d: {
+  assistant: Pick<AssistantStore, "listPlans">;
+  events: EventOutbox;
+  businessId: string;
+  operatorId: string;
+  now: Date;
+}): Promise<void> {
+  const [latest] = await d.assistant
+    .listPlans(d.operatorId, { limit: 1 }, d.now)
+    .catch(() => []);
+  if (latest) await publishPlanUpdated(d, latest, d.now);
 }

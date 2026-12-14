@@ -69,6 +69,9 @@ function memoryAssistant() {
     claimPlanExecution: vi.fn<AssistantStore["claimPlanExecution"]>(
       async () => null,
     ),
+    claimExpiredPlans: vi.fn<AssistantStore["claimExpiredPlans"]>(
+      async () => [],
+    ),
     remember: vi.fn<AssistantStore["remember"]>(
       async (fact, approvedBy, at) => {
         facts.push({ ...fact, approvedBy, approvedAt: at.toISOString() });

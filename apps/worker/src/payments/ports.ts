@@ -4,6 +4,7 @@ import type { createProposalInterpreter } from "@encorto/adapter-llm";
 import type {
   AssistantStore,
   Charge,
+  ChargeRequestWorker,
   ChatTask,
   Operation,
   PatientSender,
@@ -53,7 +54,13 @@ export interface PaymentPorts {
   yaCayoTemplate?: YaCayoTemplate;
   // Tras ejecutar un plan aprobado desde la app: publicar `charge.updated`
   // de los cobros tocados (outbox, API v1). Opcional.
-  chargeUpdated?: (steps: readonly PlanStep[]) => Promise<void>;
+  chargeUpdated?: (
+    steps: readonly PlanStep[],
+    taskId?: string,
+  ) => Promise<void>;
+  // Pedidos de la app sobre cobros (cancelar) que el api encola y el worker
+  // ejecuta: el api nunca escribe `payment_charges` (API v1). Opcional.
+  chargeRequests?: ChargeRequestWorker;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;
