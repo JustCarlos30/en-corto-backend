@@ -2,7 +2,12 @@ import type {
   AssistantPlan,
   AssistantStore,
   ChatTurn,
+  PlanListFilter,
+  PlanMissing,
+  PlanRecord,
+  PlanSource,
   PlanStep,
+  PlanStepResult,
   TestMode,
 } from "@encorto/application";
 import {
@@ -10,7 +15,7 @@ import {
   CONVERSATION_TURNS,
   TURN_CHARS,
 } from "@encorto/application";
-import type { Db } from "mongodb";
+import type { Db, Filter } from "mongodb";
 import { memoryIndexes, memoryStore } from "./memory.js";
 
 export { MEMORY_LIMIT } from "./memory.js";
@@ -25,7 +30,72 @@ type PlanDoc = Scope & {
   createdAt: Date;
   expiresAt: Date;
   purgeAt: Date;
+  // Campos de la API v1; los planes guardados antes no los tienen.
+  source?: PlanSource;
+  missing?: PlanMissing[];
+  /** Pasos reclamados al aprobar (WhatsApp o app). */
+  approved?: number[];
+  /** Aprobados desde la app que esperan al worker. */
+  queued?: number[];
+  results?: PlanStepResult[];
+  rejectedAt?: Date;
+  supersededAt?: Date;
+  /** Sondeo del worker: solo planes con algo en cola. */
+  queuedAt?: Date;
 };
+
+/** Documento → plan con su historia (los planes viejos no tienen campos v1). */
+function toRecord(doc: PlanDoc): PlanRecord {
+  return {
+    id: doc.id,
+    operatorId: doc.operatorId,
+    createdAt: doc.createdAt.toISOString(),
+    expiresAt: doc.expiresAt.toISOString(),
+    steps: doc.steps,
+    source: doc.source ?? "assistant",
+    ...(doc.missing && doc.missing.length > 0 ? { missing: doc.missing } : {}),
+    pending: doc.pending,
+    approved: [...(doc.approved ?? [])].sort((a, b) => a - b),
+    results: [...(doc.results ?? [])].sort((a, b) => a.n - b.n),
+    queued: doc.queued ?? [],
+    ...(doc.rejectedAt ? { rejectedAt: doc.rejectedAt.toISOString() } : {}),
+    ...(doc.supersededAt
+      ? { supersededAt: doc.supersededAt.toISOString() }
+      : {}),
+  };
+}
+
+/** Filtro por estado como lo ve la app (mismas reglas que `appPlanStatus`). */
+function statusFilter(
+  status: PlanListFilter["status"],
+  now: Date,
+): Filter<PlanDoc> {
+  const open: Filter<PlanDoc> = {
+    rejectedAt: { $exists: false },
+    supersededAt: { $exists: false },
+    expiresAt: { $gt: now },
+    "pending.0": { $exists: true },
+  };
+  switch (status) {
+    case undefined:
+      return {};
+    case "pending":
+      return open;
+    case "done":
+      return { "approved.0": { $exists: true }, $nor: [open] };
+    case "rejected":
+      return {
+        "approved.0": { $exists: false },
+        rejectedAt: { $exists: true },
+      };
+    case "expired":
+      return {
+        "approved.0": { $exists: false },
+        rejectedAt: { $exists: false },
+        $nor: [open],
+      };
+  }
+}
 type ConversationDoc = Scope & {
   _id: string;
   operatorId: string;
@@ -57,6 +127,11 @@ export async function openAssistantStore(
     conversations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     // Un plan vale 10 minutos; se purga un día después.
     plans.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
+    // El worker busca aprobaciones de la app en cola (pocas: índice parcial).
+    plans.createIndex(
+      { businessId: 1, mode: 1, queuedAt: 1 },
+      { partialFilterExpression: { queuedAt: { $type: "date" } } },
+    ),
     memoryIndexes(db),
   ]);
   const memory = memoryStore(db, scope, 20);
@@ -76,34 +151,89 @@ export async function openAssistantStore(
           createdAt,
           expiresAt,
           purgeAt: new Date(expiresAt.getTime() + 86_400_000),
+          source: plan.source ?? "assistant",
+          ...(plan.missing && plan.missing.length > 0
+            ? { missing: plan.missing }
+            : {}),
+          approved: [],
+          queued: [],
+          results: [],
         },
+        options,
+      );
+      // Un plan nuevo reemplaza a los anteriores (igual que en WhatsApp).
+      await plans.updateMany(
+        {
+          ...scope,
+          operatorId: plan.operatorId,
+          _id: { $ne: key(plan.id) },
+          createdAt: { $lte: createdAt },
+          supersededAt: { $exists: false },
+        },
+        { $set: { supersededAt: createdAt } },
         options,
       );
     },
     async pendingPlan(operatorId, now) {
       const latest = await plans.findOne(
-        { ...scope, operatorId, expiresAt: { $gt: now } },
+        {
+          ...scope,
+          operatorId,
+          expiresAt: { $gt: now },
+          // Reemplazado por uno más nuevo (aunque tenga la misma hora).
+          supersededAt: { $exists: false },
+        },
         { sort: { createdAt: -1 } },
       );
       return latest
         ? latest.steps.filter((s) => latest.pending.includes(s.n))
         : [];
     },
-    async claimPlanSteps(operatorId, selection, now) {
+    async claimPlanSteps(operatorId, selection, now, claim = {}) {
       // Solo el plan más reciente de esa operadora; uno anterior no se aprueba
       // por accidente con un «Aprobar todo» posterior.
       const latest = await plans.findOne(
-        { ...scope, operatorId, expiresAt: { $gt: now } },
-        { sort: { createdAt: -1 }, projection: { _id: 1 } },
+        {
+          ...scope,
+          operatorId,
+          expiresAt: { $gt: now },
+          // Reemplazado por uno más nuevo (aunque tenga la misma hora).
+          supersededAt: { $exists: false },
+        },
+        { sort: { createdAt: -1 }, projection: { _id: 1, id: 1 } },
       );
-      if (!latest) return [];
+      if (!latest || (claim.planId && latest.id !== claim.planId)) return [];
       const wanted =
         selection === "all" ? { $exists: true, $ne: [] } : { $in: selection };
+      // Pipeline: dentro de un $set, `$pending` es el valor previo, así que
+      // lo reclamado pasa de pending a approved (y a la cola) en un paso.
+      const taken =
+        selection === "all"
+          ? "$pending"
+          : { $setIntersection: ["$pending", selection] };
       const before = await plans.findOneAndUpdate(
         { _id: latest._id, ...scope, operatorId, pending: wanted },
-        selection === "all"
-          ? { $set: { pending: [] } }
-          : { $pull: { pending: { $in: selection } } },
+        [
+          {
+            $set: {
+              pending:
+                selection === "all"
+                  ? []
+                  : { $setDifference: ["$pending", selection] },
+              approved: {
+                $setUnion: [{ $ifNull: ["$approved", []] }, taken],
+              },
+              ...(claim.queue
+                ? {
+                    queued: {
+                      $setUnion: [{ $ifNull: ["$queued", []] }, taken],
+                    },
+                    queuedAt: now,
+                  }
+                : {}),
+            },
+          },
+        ],
         { returnDocument: "before", includeResultMetadata: false, ...options },
       );
       if (!before) return [];
@@ -112,6 +242,115 @@ export async function openAssistantStore(
           before.pending.includes(s.n) &&
           (selection === "all" || selection.includes(s.n)),
       );
+    },
+    async rejectPlan(operatorId, now, reject = {}) {
+      const latest = await plans.findOne(
+        {
+          ...scope,
+          operatorId,
+          expiresAt: { $gt: now },
+          // Reemplazado por uno más nuevo (aunque tenga la misma hora).
+          supersededAt: { $exists: false },
+        },
+        { sort: { createdAt: -1 }, projection: { _id: 1, id: 1 } },
+      );
+      if (!latest || (reject.planId && latest.id !== reject.planId)) return 0;
+      const before = await plans.findOneAndUpdate(
+        {
+          _id: latest._id,
+          ...scope,
+          operatorId,
+          pending: { $exists: true, $ne: [] },
+        },
+        { $set: { pending: [], rejectedAt: now } },
+        { returnDocument: "before", includeResultMetadata: false, ...options },
+      );
+      return before?.pending.length ?? 0;
+    },
+    async getPlan(id) {
+      const doc = await plans.findOne({ _id: key(id), ...scope });
+      return doc ? toRecord(doc) : null;
+    },
+    async listPlans(operatorId, filter, now) {
+      const before = filter.before
+        ? {
+            $or: [
+              { createdAt: { $lt: new Date(filter.before.createdAt) } },
+              {
+                createdAt: new Date(filter.before.createdAt),
+                id: { $gt: filter.before.id },
+              },
+            ],
+          }
+        : {};
+      const docs = await plans
+        .find({
+          $and: [
+            { ...scope, operatorId },
+            statusFilter(filter.status, now),
+            before,
+          ],
+        })
+        .sort({ createdAt: -1, id: 1 })
+        .limit(Math.max(1, Math.min(filter.limit, 201)))
+        .toArray();
+      return docs.map(toRecord);
+    },
+    async recordPlanResults(operatorId, results, planId) {
+      if (results.length === 0) return;
+      const ns = results.map((r) => r.n);
+      const target = planId
+        ? { _id: key(planId) }
+        : await plans.findOne(
+            { ...scope, operatorId, approved: { $all: ns } },
+            { sort: { createdAt: -1 }, projection: { _id: 1 } },
+          );
+      if (!target) return;
+      // Reemplaza resultados previos del mismo paso (no debería haberlos).
+      await plans.updateOne(
+        { _id: target._id, ...scope, operatorId },
+        [
+          {
+            $set: {
+              results: {
+                $concatArrays: [
+                  {
+                    $filter: {
+                      input: { $ifNull: ["$results", []] },
+                      cond: { $not: [{ $in: ["$$this.n", ns] }] },
+                    },
+                  },
+                  { $literal: results },
+                ],
+              },
+            },
+          },
+        ],
+        options,
+      );
+    },
+    async claimPlanExecution() {
+      const before = await plans.findOneAndUpdate(
+        {
+          ...scope,
+          queuedAt: { $type: "date" },
+          "queued.0": { $exists: true },
+        },
+        { $set: { queued: [] }, $unset: { queuedAt: "" } },
+        {
+          sort: { queuedAt: 1 },
+          returnDocument: "before",
+          includeResultMetadata: false,
+          ...options,
+        },
+      );
+      if (!before) return null;
+      const queued = before.queued ?? [];
+      return {
+        planId: before.id,
+        operatorId: before.operatorId,
+        steps: before.steps.filter((s) => queued.includes(s.n)),
+      };
     },
     async conversation(operatorId, grantId, now) {
       const doc = await conversations.findOne({

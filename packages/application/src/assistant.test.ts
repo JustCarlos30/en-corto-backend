@@ -55,6 +55,20 @@ function memoryAssistant() {
         return current.steps.filter((s) => take.includes(s.n));
       },
     ),
+    rejectPlan: vi.fn<AssistantStore["rejectPlan"]>(async (operatorId) => {
+      if (!plan || plan.operatorId !== operatorId) return 0;
+      const count = plan.pending.length;
+      plan.pending = [];
+      return count;
+    }),
+    getPlan: vi.fn<AssistantStore["getPlan"]>(async () => null),
+    listPlans: vi.fn<AssistantStore["listPlans"]>(async () => []),
+    recordPlanResults: vi.fn<AssistantStore["recordPlanResults"]>(
+      async () => {},
+    ),
+    claimPlanExecution: vi.fn<AssistantStore["claimPlanExecution"]>(
+      async () => null,
+    ),
     remember: vi.fn<AssistantStore["remember"]>(
       async (fact, approvedBy, at) => {
         facts.push({ ...fact, approvedBy, approvedAt: at.toISOString() });

@@ -9,6 +9,7 @@ import type {
   PatientSender,
   PaymentGateway,
   PaymentStore,
+  PlanStep,
 } from "@encorto/application";
 import type { readWorkerConfig } from "@encorto/config";
 import type { ConnectionFlows } from "../connections.js";
@@ -44,6 +45,9 @@ export interface PaymentPorts {
   connections?: ConnectionFlows;
   // «Vincular Google» pedido en lenguaje natural (ADR 0020).
   linkGoogle?: (task: ChatTask) => Promise<string>;
+  // Tras ejecutar un plan aprobado desde la app: publicar `charge.updated`
+  // de los cobros tocados (outbox, API v1). Opcional.
+  chargeUpdated?: (steps: readonly PlanStep[]) => Promise<void>;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

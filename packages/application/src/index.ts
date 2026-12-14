@@ -39,7 +39,11 @@ export type {
   PaymentGateway,
   QrResult,
 } from "./ports/payment-gateway.js";
-export type { FlowChange, PaymentStore } from "./ports/payment-store.js";
+export type {
+  ChargeListOptions,
+  FlowChange,
+  PaymentStore,
+} from "./ports/payment-store.js";
 export type {
   PatientButton,
   PatientInbox,
@@ -103,7 +107,14 @@ export type {
   AssistantStore,
   ChatTurn,
   MemoryFact,
+  PlanExecution,
+  PlanListFilter,
+  PlanMissing,
+  PlanRecord,
+  PlanSource,
+  PlanStatus,
   PlanStep,
+  PlanStepResult,
 } from "./ports/assistant-store.js";
 export {
   CONVERSATION_MS,
@@ -128,7 +139,48 @@ export {
   type AssistantDeps,
   runSkill,
 } from "./use-cases/assistant-skills.js";
-export { planFromMessage } from "./use-cases/plan-from-message.js";
+export {
+  PLAN_MS,
+  type PlanBuildDeps,
+  type PlanDraft,
+  buildPlanSteps,
+  planFromMessage,
+} from "./use-cases/plan-from-message.js";
+export { runPlanSteps } from "./use-cases/assistant-commands.js";
+// API v1: planes, cobros y agenda de la app y el dashboard.
+export {
+  type AppPlan,
+  type AppPlanStatus,
+  type AppPlanStep,
+  type DecisionResult,
+  type ProposeResult,
+  appPlanStatus,
+  approveAppPlan,
+  decodePlanCursor,
+  encodePlanCursor,
+  getAppPlan,
+  listAppPlans,
+  planClaimable,
+  planStatus,
+  proposeAppPlan,
+  rejectAppPlan,
+  runQueuedPlan,
+  toAppPlan,
+} from "./use-cases/app-plans.js";
+export {
+  type AppCharge,
+  type CancelResult,
+  PAYMENT_STATUSES,
+  appAgenda,
+  appPatientId,
+  cancelAppCharge,
+  decodeChargeCursor,
+  encodeChargeCursor,
+  isPaymentStatus,
+  listAppCharges,
+  toAppCharge,
+  validDay,
+} from "./use-cases/app-charges.js";
 
 // Conexiones OAuth de solo lectura (ADR 0015).
 export {
@@ -302,6 +354,8 @@ export {
 // Fakes en memoria de los puertos v1, solo para pruebas.
 export {
   memoryAppSessions,
+  memoryAssistantStore,
   memoryChatHistory,
   memoryEventOutbox,
+  memoryPayments,
 } from "./testing/memory.js";
