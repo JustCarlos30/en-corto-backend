@@ -12,6 +12,7 @@ import type {
   TestReplyStore,
 } from "@encorto/application";
 import type { BusinessApiAccess } from "../business-access.js";
+import type { V1Dependencies } from "./v1/types.js";
 
 type Headers = Record<string, string | string[] | undefined>;
 
@@ -102,6 +103,11 @@ export interface ApiDependencies {
     ): Promise<{ status: number; result: string }>;
     optOut?(raw: Buffer, headers: Headers, now: Date): Promise<boolean>;
   };
+  /**
+   * API pública v1 para la app y el dashboard (docs/api/openapi.yaml). Sin
+   * esto, /v1 no se monta. Con `business`, también acepta la cookie del panel.
+   */
+  v1?: V1Dependencies;
   /** Flujo de cita: mensajes de pacientes con una cita abierta. */
   patients?: {
     decode(

@@ -1,0 +1,178 @@
+# API v1 · Decisiones
+
+La app móvil (Expo) y el dashboard web (React) son canales completos, igual que
+WhatsApp: alta, entrar, chat con el asistente, planes, cobros, pagos,
+pacientes, memoria, conexiones y push. El contrato es
+[`openapi.yaml`](openapi.yaml); aquí está el porqué.
+
+Reglas que no cambian por ser otro canal:
+
+- **Nada que mueva dinero o le escriba a un paciente se ejecuta sin un plan
+  aprobado.** El toque en «Aprobar» es la aprobación, pero pasa por los mismos
+  casos de uso que el `Sí` de WhatsApp (`claimPlanSteps` +
+  `executeAssistantOperation`). `POST /v1/plans` solo propone; sus pasos pasan por
+  `parseOperation` y la misma lista permitida que el asistente.
+- **Una captura o un «ya pagué» nunca cuenta.** `payment.verified` y
+  `verifiedAt` solo salen de un pago confirmado por pey (webhook firmado +
+  conciliación).
+- **Aislamiento por consultorio.** El `businessId` sale del registro de
+  operadoras (`deps.v1.operators.resolve`), nunca de algo que mande el cliente.
+  Cada store se abre con `mongo.forBusiness(caller.businessId)`.
+- **Tu número es tu cuenta.** La identidad es el teléfono verificado por un
+  código de WhatsApp. No hay contraseña ni correo.
+
+## D1 · Tokens opacos guardados como digest
+
+**Decisión.** Access token y refresh token son 32 bytes aleatorios en base64url
+(43 caracteres). Mongo guarda solo su SHA-256 (`app_sessions`). Access: 15 min.
+Refresh: 30 días, **rota en cada uso**; si llega un refresh ya canjeado se
+revoca toda la familia (todas las rotaciones de ese inicio de sesión) y la app
+debe pedir otro código. TTL index en `refreshExpiresAt`.
+
+**Por qué no JWT.**
+
+- Necesitamos revocar al instante: teléfono perdido, cuenta dada de baja,
+  «cerrar sesión en otros dispositivos». Con JWT eso exige una lista negra en
+  Mongo, que es la misma consulta que un token opaco pero con más piezas.
+- Ya revalidamos a la operadora contra el registro en cada petición (como el
+  panel con su cookie): la lectura a Mongo se hace igual.
+- Mismo patrón que la cookie del panel (`hashToken`, ADR 0020): una sola forma
+  de pensar las sesiones.
+- Sin llaves de firma que rotar ni ataques de algoritmo; nada legible en el
+  token.
+
+El costo es una lectura por índice por petición; con el volumen esperado no
+importa. El SHA-256 sin pimienta basta porque el token tiene 256 bits de
+entropía (no hay fuerza bruta posible); el OTP sí lleva HMAC (D2).
+
+**Alcances.** `signup` (teléfono verificado sin cuenta activa: solo `/signup`,
+`/auth/logout`, `/auth/sessions`) y `operator`. Al confirmar el alta,
+`AppSessionStore.promote` sube las sesiones `signup` a `operator` sin pedir otro
+código.
+
+**Cookie del panel.** `/v1` también acepta la cookie de 8 h del panel, para que
+el dashboard servido en el mismo origen no necesite otro login. Con cookie, los
+métodos con efecto exigen `Origin` del panel (igual que `/panel/api`). Con
+`Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
+cookie.
+
+## D2 · Código por WhatsApp con plantilla de autenticación
+
+**Decisión.** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
+6 dígitos, lo manda con una **plantilla de autenticación** de WhatsApp (categoría
+*Authentication*, botón «copiar código») y guarda su HMAC-SHA256 con
+`APP_OTP_SECRET`. Mismo patrón que el enlace de «Entrar» (`queueLogin` →
+`claimLogin` → `issueLink`): el api no tiene credenciales para enviar y api y
+worker solo se hablan por Mongo. Vigencia 5 min, 5 intentos, un código nuevo
+invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
+
+- **Meta tiene que aprobar la plantilla** (`KAPSO_TEMPLATE_OTP`) antes de
+  producción. Mientras no esté, el endpoint responde 503 `unavailable` en live.
+- **Modo de prueba.** Solo con `TEMPLATE_TEST_MODE=preview`, el api genera el
+  código él mismo, lo escribe en el log (teléfono enmascarado) y lo devuelve en
+  `testCode`. En live nunca aparece en log ni en respuesta.
+- El WhatsApp «Entrar» de hoy sigue igual; el OTP es solo para la app.
+
+## D3 · Topes
+
+`deps.v1.limiter(bucket, key, now)` → 0 o segundos de espera; los handlers usan
+`throttle(ctx, bucket, key)` (429 con `Retry-After`). Implementación en Mongo con
+el mismo contador por ventana que `reserveExchange`. Las llaves de IP se guardan
+como HMAC (como hoy).
+
+| Bucket | Llave | Tope |
+| --- | --- | --- |
+| `otp.phone` | teléfono | 1/min, 5/h |
+| `otp.ip` | IP | 20/h |
+| `otp.verify` | teléfono | 10/h (además de 5 intentos por código) |
+| `refresh` | sesión | 30/min |
+| `chat` | operadora | 20/min |
+| `plans.create` | operadora | 30/min |
+| `default` | operadora | 300/min |
+
+## D4 · Eventos: outbox en Mongo con sondeo
+
+**Decisión.** Colección `app_events` (outbox). Quien cambia el estado (api o
+worker) publica con `EventOutbox.publish`; `/v1/events` lee por cursor. **Sondeo,
+no change streams.**
+
+- Funciona igual en Atlas M0, en el replica set local y en las pruebas en
+  memoria; no depende de la retención del oplog ni de reanudar *resume tokens*.
+- Un solo sondeador por proceso del api (cada ~1 s, consulta por índice
+  `{ seq: { $gt: último } }` para todos los consultorios) reparte a las
+  conexiones SSE abiertas en memoria. Son ~1 consulta/s por instancia, sin
+  importar cuántas apps estén conectadas.
+- **Cursor:** `seq` creciente de un contador (`findOneAndUpdate` + `$inc`), no
+  el `ObjectId` (que no es monotónico entre procesos). Como dos inserciones
+  pueden confirmarse fuera de orden, el sondeador detecta huecos (`seq` 5 visto
+  sin el 4) y no avanza su cursor más allá del hueco hasta que aparezca o pasen
+  5 s. Sin esto se perderían eventos.
+- TTL de 7 días. Un `Last-Event-ID` más viejo recibe `event: reset` y la app
+  recarga por REST.
+- El evento lleva solo IDs y estados (nada de teléfonos ni CLABE); el cliente
+  pide el detalle por REST.
+
+SSE con bearer en cabecera (nunca en la URL, para no dejarlo en logs): en web se
+usa un cliente SSE basado en `fetch` y en Expo uno que acepte cabeceras.
+`: ping` cada 25 s (el balanceador corta conexiones inactivas) y corte a los
+10 min.
+
+## D5 · Push con Expo desde el worker
+
+**Decisión.** El worker reclama eventos del outbox (`claimForPush`), aplica las
+preferencias de la operadora, busca sus dispositivos (`DeviceStore.forEvent`) y
+manda por la Expo Push API (lotes de 100). Un ticket o recibo
+`DeviceNotRegistered` borra el token (`invalidate`). El api solo registra
+dispositivos. El texto del push no lleva el teléfono del paciente; «¡Ya cayó!»
+lleva alias e importe.
+
+## D6 · Chat durable
+
+**Decisión.** Colección `chat_messages` por consultorio con todo lo que la
+operadora ve: lo que escribe y lo que responde el asistente, por WhatsApp o por
+la app (`channel`). Es independiente de la conversación de contexto del modelo
+(8 turnos, 30 min, por sesión), que sigue igual.
+
+`POST /v1/chat/messages` guarda el mensaje, encola una tarea en la cola del
+worker con canal `app` (sin `grantId` de WhatsApp: la autorización es la sesión
+de la app, que el worker revalida al procesar) y responde 202. El worker corre el
+mismo planner; la respuesta se guarda en el historial y se publica
+`chat.message` (y `plan.created` si propuso pasos). No se manda por WhatsApp.
+Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
+
+## D7 · «¡Ya cayó!» sin sesión de WhatsApp abierta
+
+Hoy el aviso depende de que la operadora tenga una sesión «Entrar» vigente y de
+la ventana de 24 h de WhatsApp. Con la app:
+
+1. Al verificar el pago (webhook de pey + conciliación, sin cambios), quien lo
+   verifica publica `payment.verified` en el outbox en la misma operación que
+   marca el cobro `verified`.
+2. Llega por SSE si la app está abierta y por push siempre (D5), con o sin
+   WhatsApp.
+3. WhatsApp sigue avisando como hoy cuando puede; deja de ser el único canal.
+
+## Variables de entorno nuevas
+
+| Variable | Dónde | Qué |
+| --- | --- | --- |
+| `API_V1` | api | `on` monta `/v1` (sin esto no existe). |
+| `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
+| `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
+| `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (puede reutilizar el de `reserveExchange`). |
+| `KAPSO_TEMPLATE_OTP` | worker | Nombre de la plantilla de autenticación aprobada por Meta. |
+| `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
+| `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
+| `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
+
+## Costuras en el código
+
+- Dominio puro: `packages/domain/src/app/` (sesión, OTP, dispositivo, evento,
+  mensaje de chat).
+- Puertos: `AppSessionStore`, `OtpStore`/`OtpSender`, `DeviceStore`/`PushSender`,
+  `EventOutbox`, `ChatHistoryStore` en `packages/application/src/ports/`, con
+  fakes en memoria en `src/testing/memory.ts`.
+- HTTP: `apps/api/src/http/v1/`. Un archivo por recurso en `routes/`, cada uno con
+  su tipo `XDeps` (`deps.v1.<recurso>`) y sus operaciones; `registry.ts` las
+  junta; `router.ts` autentica y da forma a los errores. Hoy todo responde 501.
+  `contract.test.ts` falla si el spec y el registro no coinciden.
