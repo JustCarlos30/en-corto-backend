@@ -68,28 +68,61 @@ export function paymentNoticePorts(options: {
 }
 
 /**
+ * Push en preview: nada sale a Expo (como las plantillas y el código, que en
+ * preview tampoco salen a WhatsApp). Acepta cada mensaje con un ticket local,
+ * sin recibos, y deja una línea en el log con el tipo y cuántos dispositivos;
+ * nunca el token ni el texto.
+ */
+export function createPreviewPushSender(
+  log: (line: string) => void = console.log,
+): PushSender {
+  let n = 0;
+  return {
+    async send(messages) {
+      const types = [
+        ...new Set(messages.map((m) => m.data?.type ?? "aviso")),
+      ].join(", ");
+      log(
+        `Push (preview): ${types} a ${messages.length} dispositivo(s), sin enviar a Expo.`,
+      );
+      return messages.map((m) => ({
+        to: m.to,
+        status: "ok" as const,
+        ticketId: `preview-${++n}`,
+      }));
+    },
+  };
+}
+
+/**
  * Paso de push para `runWorker({ processPush })`: corre como mucho cada
- * APP_PUSH_POLL_MS aunque el bucle del worker gire más rápido.
+ * APP_PUSH_POLL_MS aunque el bucle del worker gire más rápido. Solo en live
+ * habla con Expo; en preview usa `createPreviewPushSender`.
  */
 export function createPushStep(options: {
   config: AppPushConfig;
+  mode: "preview" | "live";
   outbox: EventOutbox;
   devices: (businessId: string) => DeviceStore | Promise<DeviceStore>;
   sender?: PushSender;
   now?: () => Date;
   onError?: () => void;
+  log?: (line: string) => void;
 }): () => Promise<void> {
   const now = options.now ?? (() => new Date());
+  const sender =
+    options.sender ??
+    (options.mode === "live"
+      ? createExpoPushSender(
+          options.config.accessToken
+            ? { accessToken: options.config.accessToken }
+            : {},
+        )
+      : createPreviewPushSender(options.log));
   const delivery = createPushDelivery({
     outbox: options.outbox,
     devices: options.devices,
-    sender:
-      options.sender ??
-      createExpoPushSender(
-        options.config.accessToken
-          ? { accessToken: options.config.accessToken }
-          : {},
-      ),
+    sender,
     now,
     ...(options.onError ? { onError: options.onError } : {}),
   });
