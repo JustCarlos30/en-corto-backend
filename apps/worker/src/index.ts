@@ -14,6 +14,8 @@ export interface WorkerDependencies {
   processWebLogin?: () => Promise<boolean>;
   processChat?: () => Promise<boolean>;
   processPayments?: () => Promise<void>;
+  /** Push de la app por Expo desde el outbox (DECISIONS.md, D5). */
+  processPush?: () => Promise<void>;
   templatesEnabled?: boolean;
   pollMs: number;
   signal: AbortSignal;
@@ -31,6 +33,7 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     if (deps.processWebLogin) work.push(deps.processWebLogin());
     if (deps.processChat) work.push(deps.processChat());
     if (deps.processPayments) work.push(deps.processPayments());
+    if (deps.processPush) work.push(deps.processPush());
     if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
     for (const task of await Promise.allSettled(work)) {
       if (task.status === "rejected") deps.onError?.();

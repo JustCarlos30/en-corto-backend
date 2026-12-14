@@ -151,6 +151,12 @@ la ventana de 24 h de WhatsApp. Con la app:
 2. Llega por SSE si la app está abierta y por push siempre (D5), con o sin
    WhatsApp.
 3. WhatsApp sigue avisando como hoy cuando puede; deja de ser el único canal.
+   Sin sesión «Entrar» vigente sale por la plantilla aprobada
+   (`KAPSO_TEMPLATE_YA_CAYO`, variables {{1}} alias y {{2}} importe) si está
+   configurada; si no, el aviso queda `pending` en el cobro y sale en su
+   próximo «Entrar». Nunca se descarta en silencio, y un cobro sin verificar
+   nunca avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
+   (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
 
 ## Variables de entorno nuevas
 
@@ -164,6 +170,7 @@ la ventana de 24 h de WhatsApp. Con la app:
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
+| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» fuera de la sesión de WhatsApp; opcional. |
 
 ## Costuras en el código
 

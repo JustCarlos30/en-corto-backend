@@ -7,8 +7,10 @@ import type {
   ChatTask,
   Operation,
   PatientSender,
+  PaymentEvents,
   PaymentGateway,
   PaymentStore,
+  YaCayoTemplate,
 } from "@encorto/application";
 import type { readWorkerConfig } from "@encorto/config";
 import type { ConnectionFlows } from "../connections.js";
@@ -44,6 +46,10 @@ export interface PaymentPorts {
   connections?: ConnectionFlows;
   // «Vincular Google» pedido en lenguaje natural (ADR 0020).
   linkGoogle?: (task: ChatTask) => Promise<string>;
+  // Outbox de eventos de la app del consultorio (DECISIONS.md, D4 y D7).
+  events?: PaymentEvents;
+  // «¡Ya cayó!» por plantilla aprobada cuando no hay sesión de WhatsApp.
+  yaCayoTemplate?: YaCayoTemplate;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

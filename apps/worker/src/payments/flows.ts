@@ -159,6 +159,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
         hasOperator: ports.hasOperator,
         notify: ports.notify,
         simulated,
+        ...(ports.events ? { events: ports.events } : {}),
+        ...(ports.yaCayoTemplate ? { template: ports.yaCayoTemplate } : {}),
         remind: async (phone) => {
           if (simulated) return true;
           return ports.sendReminder(phone);

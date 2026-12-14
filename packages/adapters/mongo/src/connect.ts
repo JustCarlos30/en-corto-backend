@@ -6,6 +6,7 @@ import type {
   ClaimChatTemplate,
   ConnectionCloseQueue,
   ConnectionStore,
+  EventOutbox,
   OperatorChatStore,
   PatientInbox,
   PaymentStore,
@@ -15,6 +16,7 @@ import type {
   WebLoginStore,
 } from "@encorto/application";
 import { openAccountStore } from "./accounts/store.js";
+import { openEventOutbox } from "./events/outbox.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";
 import { OPEN_STEPS } from "./payments/flow.js";
@@ -66,6 +68,8 @@ export async function connectTemplateStore(
   openPatientInbox: () => Promise<PatientInbox>;
   /** BAJA en todos los consultorios que tengan ese teléfono. */
   optOutEverywhere: (phone: string, now: Date) => Promise<void>;
+  /** Outbox de eventos de la app, de todos los consultorios (D4). */
+  openEventOutbox: () => Promise<EventOutbox>;
 }> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant
@@ -89,6 +93,7 @@ export async function connectTemplateStore(
     let accounts: Promise<AccountStore> | undefined;
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
+    let outbox: Promise<EventOutbox> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
       openAccountStore: () => {
@@ -154,6 +159,17 @@ export async function connectTemplateStore(
           },
         );
         return patientInbox;
+      },
+      openEventOutbox: () => {
+        if (!configuredTenant)
+          return Promise.reject(new Error("Business required"));
+        outbox ??= openEventOutbox(db, configuredTenant.mode).catch(
+          (error: unknown) => {
+            outbox = undefined;
+            throw error;
+          },
+        );
+        return outbox;
       },
       optOutEverywhere: async (phone, now) => {
         if (!configuredTenant || !/^\d{10}$/.test(phone)) return;

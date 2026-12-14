@@ -28,6 +28,17 @@ export interface EventOutbox {
     cursor: string | null,
     limit: number,
   ): Promise<{ events: AppEvent[]; cursor: string; reset?: boolean }>;
+  /**
+   * Para el sondeador del api: eventos de todos los consultorios posteriores
+   * a `cursor`, en orden de cursor (null = solo la cabeza actual, sin
+   * eventos). Puede devolver huecos (cursores confirmados fuera de orden);
+   * quien lee decide cuánto esperar. El cursor es el `seq` en decimal con
+   * ceros a la izquierda (12 dígitos), comparable como texto.
+   */
+  tail(
+    cursor: string | null,
+    limit: number,
+  ): Promise<{ events: AppEvent[]; cursor: string }>;
   /** Para el worker de push: reclama eventos sin notificar, una vez. */
   claimForPush(now: Date, limit: number): Promise<AppEvent[]>;
 }
