@@ -17,7 +17,7 @@ type Signal = "web_login_limited" | "web_login_unavailable";
 
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-/** `{}` o `{ "token": "…43…" }`: nada más grande llega a parsearse. */
+/** `{}`, `{ "token": "…43…" }` y/o `{ "return": "app" }`: nada más grande llega a parsearse. */
 const START_BODY_LIMIT = 256;
 
 /** Lo que el panel muestra al volver de Google (`/panel#login=…`). */
@@ -42,6 +42,31 @@ export function loginBinding(origin: string) {
   return { name, cookie };
 }
 
+/**
+ * Cookie que recuerda a dónde volver tras Google cuando el login empezó en el
+ * dashboard (`/app/`). Solo vale `app`: el destino es fijo y no hay redirección
+ * abierta. `__Host-` exige Path=/, así que se usa `__Secure-` con Path=/login
+ * para que solo viaje al callback.
+ */
+export function loginReturn(origin: string) {
+  const secure = origin.startsWith("https:");
+  const name = secure
+    ? "__Secure-encorto-login-return"
+    : "encorto-login-return-preview";
+  const cookie = (value: string, maxAge: number) =>
+    `${name}=${value}; HttpOnly; SameSite=Lax; Path=/login; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  return { name, cookie };
+}
+
+/** Valores de una cookie en la cabecera `cookie` (puede repetirse). */
+function cookieValues(header: string | undefined, name: string) {
+  return (header ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${name}=`))
+    .map((part) => part.slice(name.length + 1));
+}
+
 function redirect(
   res: ServerResponse,
   location: string,
@@ -58,10 +83,13 @@ function redirect(
   res.end();
 }
 
-/** Cuerpo exacto `{}` o `{ token }`; cualquier otra forma es 400. */
+/**
+ * Cuerpo exacto `{}`, `{ token }`, `{ return: "app" }` o ambos; cualquier
+ * otra forma es 400.
+ */
 async function startToken(
   raw: Buffer,
-): Promise<{ token?: string } | undefined> {
+): Promise<{ token?: string; app?: true } | undefined> {
   let body: unknown;
   try {
     body = JSON.parse(raw.toString("utf8"));
@@ -69,14 +97,20 @@ async function startToken(
     return undefined;
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) return;
-  const keys = Object.keys(body);
-  if (keys.length === 0) return {};
-  const token = (body as Record<string, unknown>).token;
-  return keys.length === 1 &&
-    typeof token === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(token)
-    ? { token }
-    : undefined;
+  const fields = body as Record<string, unknown>;
+  const result: { token?: string; app?: true } = {};
+  for (const key of Object.keys(fields)) {
+    const value = fields[key];
+    if (
+      key === "token" &&
+      typeof value === "string" &&
+      /^[A-Za-z0-9_-]{43}$/.test(value)
+    )
+      result.token = value;
+    else if (key === "return" && value === "app") result.app = true;
+    else return undefined;
+  }
+  return result;
 }
 
 // Entrar con Google (ADR 0020): GET /vincular(.js), POST /login/start y
@@ -92,6 +126,7 @@ export function loginRoute(
 ): Route {
   const signal = throttledSignal<Signal>();
   const binding = loginBinding(business.origin);
+  const back = loginReturn(business.origin);
   /** Tope por minuto; devuelve los segundos de espera o 0. */
   const limited = async (peer: string | undefined, at: Date) => {
     try {
@@ -136,23 +171,30 @@ export function loginRoute(
       }
       const started = await login.start(body.token, at);
       if (!started) throw new HttpError(410);
-      res.setHeader("set-cookie", binding.cookie(started.binding, 600));
+      res.setHeader(
+        "set-cookie",
+        body.app
+          ? [binding.cookie(started.binding, 600), back.cookie("app", 600)]
+          : binding.cookie(started.binding, 600),
+      );
       reply(res, 200, { url: started.url });
       return true;
     }
     if (req.method === "GET" && path === "/login/callback") {
-      const clear = binding.cookie("", 0);
+      // Siempre se borran el vínculo y el destino de vuelta.
+      const clear = [binding.cookie("", 0), back.cookie("", 0)];
+      // Solo el valor fijo `app` cambia el destino: nunca una URL arbitraria.
+      const home = cookieValues(req.headers.cookie, back.name).includes("app")
+        ? "/app/"
+        : "/panel";
+      const fail = (outcome: string) => `${home}#login=${outcome}`;
       const at = clock.date();
       if ((await limited(clientIp(req, trustProxyHops), at)) > 0) {
-        redirect(res, "/panel#login=limite", [clear]);
+        redirect(res, fail("limite"), clear);
         return true;
       }
       const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
-      const bound = (req.headers.cookie ?? "")
-        .split(";")
-        .map((part) => part.trim())
-        .filter((part) => part.startsWith(`${binding.name}=`))
-        .map((part) => part.slice(binding.name.length + 1));
+      const bound = cookieValues(req.headers.cookie, binding.name);
       const state = query.get("state") ?? "";
       const code = query.get("code") ?? "";
       const result: GoogleLoginResult =
@@ -166,7 +208,7 @@ export function loginRoute(
           result.kind === "pending" && /^\d{4}$/.test(result.code)
             ? `&codigo=${result.code}`
             : "";
-        redirect(res, `/panel#login=${OUTCOME[result.kind]}${code}`, [clear]);
+        redirect(res, `${fail(OUTCOME[result.kind])}${code}`, clear);
         return true;
       }
       // La operadora se revalida al abrir la sesión (fija o cuenta activa).
@@ -181,13 +223,13 @@ export function loginRoute(
         );
       } catch {
         signal("web_login_unavailable", at);
-        redirect(res, "/panel#login=error", [clear]);
+        redirect(res, fail("error"), clear);
         return true;
       }
       redirect(
         res,
-        session ? "/panel" : "/panel#login=sin-vincular",
-        session ? [session, clear] : [clear],
+        session ? home : fail("sin-vincular"),
+        session ? [session, ...clear] : clear,
       );
       return true;
     }
