@@ -1,25 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
+import type {
+  AssistantOperation,
+  Charge,
+  ChatTask,
+  PaymentGateway,
+  PaymentStore,
+} from "./index.js";
 import {
   ASSISTANT_PERSONA,
   ASSISTANT_SKILLS,
   type AssistantPlan,
   type AssistantStore,
   type ChatTurn,
-  type MemoryFact,
-  type PlanStep,
-  type Planner,
   executeAssistantOperation,
   isPlanPrompt,
+  type MemoryFact,
+  memoryProblem,
+  type Planner,
+  type PlanStep,
+  parseOperation,
   planFromMessage,
   recordConversation,
-} from "./index.js";
-import { memoryProblem, parseOperation } from "./index.js";
-import type { ChatTask } from "./index.js";
-import type {
-  AssistantOperation,
-  Charge,
-  PaymentGateway,
-  PaymentStore,
 } from "./index.js";
 
 const now = new Date("2026-12-09T15:00:00Z");

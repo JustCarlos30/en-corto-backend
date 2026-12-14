@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   type AppEvent,
-  type EventOutbox,
   createEventFanout,
+  type EventOutbox,
   eventCursor,
   memoryEventOutbox,
 } from "./index.js";

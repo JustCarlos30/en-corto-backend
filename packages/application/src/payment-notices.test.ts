@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type Charge,
   type EventOutbox,
-  type PaymentStore,
   memoryEventOutbox,
+  type PaymentStore,
   runPaymentMaintenance,
 } from "./index.js";
 

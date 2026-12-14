@@ -1,29 +1,26 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import type { ChatTask, PaymentGateway, PaymentStore } from "./index.js";
 import {
   type AssistantStore,
-  type Planner,
-  executeAssistantOperation,
-  planFromMessage,
-} from "./index.js";
-import {
-  type ConnectionStore,
-  type McpCaller,
-  type OAuthProvider,
-  type StoredConnection,
-  type TokenCipher,
   accessToken,
+  type ConnectionStore,
   completeConnection,
   connectionAad,
   disconnect,
+  executeAssistantOperation,
+  type McpCaller,
   mcpCalendarWriter,
   mcpSkills,
+  type OAuthProvider,
+  type Planner,
+  parseOperation,
+  planFromMessage,
   requestConnection,
+  type StoredConnection,
   startConnection,
+  type TokenCipher,
 } from "./index.js";
-import { parseOperation } from "./index.js";
-import type { ChatTask } from "./index.js";
-import type { PaymentGateway, PaymentStore } from "./index.js";
 
 const now = new Date("2026-12-09T15:00:00Z");
 const later = (ms: number) => new Date(now.getTime() + ms);

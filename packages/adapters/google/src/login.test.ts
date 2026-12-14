@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_SCOPES, createGoogleLogin, jwtClaims } from "./index.js";
+import { createGoogleLogin, jwtClaims, LOGIN_SCOPES } from "./index.js";
 
 const jwt = (claims: unknown) =>
   [

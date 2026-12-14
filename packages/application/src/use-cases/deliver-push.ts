@@ -1,7 +1,7 @@
 import {
   type AppEvent,
-  type NotificationPreferences,
   formatPesos,
+  type NotificationPreferences,
 } from "@encorto/domain";
 import type {
   DeviceStore,

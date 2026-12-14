@@ -2,10 +2,10 @@ import type { AddressInfo } from "node:net";
 import {
   type Account,
   type AccountStore,
-  type TemplateStore,
   memoryAppSessions,
   memoryDevices,
   memoryOtp,
+  type TemplateStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../index.js";
@@ -266,7 +266,9 @@ describe("v1 auth", () => {
       body: { phone: PHONE, code: "000000" },
     });
     expect(wrong.status).toBe(401);
-    expect((wrong.body?.error as { code: string }).code).toBe("unauthorized");
+    expect((wrong.body?.error as { code: string } | undefined)?.code).toBe(
+      "unauthorized",
+    );
     f.limiter.mockResolvedValueOnce(42);
     const limited = await f.call("/auth/otp", {
       method: "POST",
@@ -283,7 +285,9 @@ describe("v1 auth", () => {
       body: { phone: PHONE },
     });
     expect(res.status).toBe(503);
-    expect((res.body?.error as { code: string }).code).toBe("unavailable");
+    expect((res.body?.error as { code: string } | undefined)?.code).toBe(
+      "unavailable",
+    );
     const on = await fixture({ preview: false, canSend: true });
     const ok = await on.call("/auth/otp", {
       method: "POST",
@@ -342,7 +346,7 @@ describe("v1 auth", () => {
     expect(reg.status).toBe(201);
     expect(f.devices.devices).toHaveLength(1);
     const list = await f.call("/auth/sessions", { token: a.accessToken });
-    const [mine] = list.body?.items as { id: string }[];
+    const [mine] = (list.body?.items ?? []) as { id: string }[];
     expect(
       (
         await f.call("/auth/sessions/nope", {
@@ -395,7 +399,7 @@ describe("v1 signup", () => {
       body: { ...input, clabe: "002010077777777772" },
     });
     expect(bad.status).toBe(422);
-    expect((bad.body?.error as { message: string }).message).toBe(
+    expect((bad.body?.error as { message: string } | undefined)?.message).toBe(
       "Revisa tu CLABE.",
     );
     const saved = await f.call("/signup/draft", {
@@ -414,9 +418,9 @@ describe("v1 signup", () => {
     });
     // Las sesiones signup suben a operator sin pedir otro código.
     const sessions = await f.call("/auth/sessions", { token });
-    expect((sessions.body?.items as { scope: string }[])[0]?.scope).toBe(
-      "operator",
-    );
+    expect(
+      (sessions.body?.items as { scope: string }[] | undefined)?.[0]?.scope,
+    ).toBe("operator");
     expect(
       (await f.call("/notifications/preferences", { token })).body,
     ).toMatchObject({ paymentVerified: true });

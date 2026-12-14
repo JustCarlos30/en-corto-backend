@@ -1,13 +1,13 @@
 // /v1 · Agenda de un día: mismas reglas que /panel/api/agenda (cobros del día
 // por hora de la cita), con cada cobro en el formato `Charge` del contrato.
 import {
+  appAgenda,
   type PatientIds,
   type PaymentStore,
-  appAgenda,
 } from "@encorto/application";
 import { V1Error } from "../errors.js";
 import { need, send } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 /** Deps de este recurso (`deps.v1.agenda`). */
 export type AgendaDeps = {

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { readApiPayments, readWorkerPayments } from "./payments.js";
+
 const common = {
   BUSINESS_ID: "test",
   PAYMENTS_ENABLED: "1",

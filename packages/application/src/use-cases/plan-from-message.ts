@@ -2,11 +2,11 @@
 import { createHash } from "node:crypto";
 import { type Attendance, formatPesos } from "@encorto/domain";
 import {
-  type SkippedDraft,
   formatPhone,
   formatWhen,
   prepareDrafts,
   resolveDrafts,
+  type SkippedDraft,
 } from "../operations/handlers/drafts.js";
 import {
   MAX_DRAFTS,

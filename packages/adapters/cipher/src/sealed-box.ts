@@ -5,7 +5,6 @@
 //   empresa no se descifra.
 // - Sin llamadas a AWS: las llaves llegan como secretos de ECS.
 import {
-  type KeyObject,
   createCipheriv,
   createDecipheriv,
   createHash,
@@ -14,6 +13,7 @@ import {
   diffieHellman,
   generateKeyPairSync,
   hkdfSync,
+  type KeyObject,
   randomBytes,
 } from "node:crypto";
 import type { Sealed, TokenCipher } from "@encorto/application";

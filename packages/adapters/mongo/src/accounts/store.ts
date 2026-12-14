@@ -6,7 +6,7 @@ import {
   type TestMode,
 } from "@encorto/application";
 import type { Db } from "mongodb";
-import { type StoredBank, publicBank } from "./bank-registration.js";
+import { publicBank, type StoredBank } from "./bank-registration.js";
 
 // Cuentas de la plataforma (ADR 0017): no van por consultorio, van por número del bot.
 

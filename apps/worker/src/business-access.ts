@@ -6,10 +6,10 @@ import {
 } from "@encorto/adapter-kapso";
 import {
   GOOGLE_LINK_ANSWER,
-  TYPE_ANSWER,
-  type WebLoginStore,
   isGoogleLinkPrompt,
   isPlanPrompt,
+  TYPE_ANSWER,
+  type WebLoginStore,
 } from "@encorto/application";
 import { writePreview } from "./preview-outbox.js";
 

@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createOperatorDecoder, createPatientOptOutDecoder } from "./index.js";
 import { createMediaDownloader } from "./media.js";
+
 const now = new Date("2026-12-08T12:00:00Z");
 const options = {
   businessId: "test",

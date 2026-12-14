@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
+  appChatTaskId,
   type ChatMessage,
   InvalidChatCursor,
-  appChatTaskId,
 } from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

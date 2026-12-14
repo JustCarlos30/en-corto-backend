@@ -5,15 +5,15 @@ import {
   CHAT_CLIENT_ID_MAX,
   CHAT_TEXT_MAX,
   type ChatHistoryStore,
+  chatMessageWire,
   type EventOutbox,
   InvalidChatCursor,
-  chatMessageWire,
   sendAppChatMessage,
   validChatText,
 } from "@encorto/application";
 import { V1Error } from "../errors.js";
 import { need, page, pageLimit, readJson, send, throttle } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 /** Deps de este recurso (`deps.v1.chat`); ver compose/chat.ts. */
 export type ChatDeps = {

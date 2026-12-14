@@ -1,4 +1,4 @@
-import { type EventOutbox, createEventFanout } from "@encorto/application";
+import { createEventFanout, type EventOutbox } from "@encorto/application";
 import type { EventsDeps } from "../routes/events.js";
 
 // Composición de /v1/events (DECISIONS.md, D4): un sondeador por proceso

@@ -15,7 +15,7 @@ import type { ChatTask } from "../ports/operator-chat-store.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 import { runPlanSteps } from "./assistant-commands.js";
 import type { AssistantDeps } from "./assistant-skills.js";
-import { PLAN_MS, buildPlanSteps } from "./plan-from-message.js";
+import { buildPlanSteps, PLAN_MS } from "./plan-from-message.js";
 
 /** Estado interno del plan (ver `PlanStatus`). */
 export function planStatus(plan: PlanRecord, now: Date): PlanStatus {

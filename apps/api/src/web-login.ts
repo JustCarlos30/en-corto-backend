@@ -1,8 +1,8 @@
 import { createGoogleLogin } from "@encorto/adapter-google";
 import {
-  type WebLoginStore,
   completeGoogleLogin,
   startGoogleLogin,
+  type WebLoginStore,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
 import type { ApiDependencies } from "./http/types.js";

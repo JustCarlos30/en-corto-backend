@@ -3,9 +3,9 @@ import {
   APP_ACCESS_MS,
   APP_REFRESH_MS,
   type EventOutbox,
-  type TemplateStore,
   memoryAppSessions,
   memoryEventOutbox,
+  type TemplateStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApi } from "../../index.js";

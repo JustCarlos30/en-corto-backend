@@ -2,13 +2,13 @@
 // Contrato: docs/api/openapi.yaml. Mismos casos de uso que /panel/api/memoria:
 // olvidar borra el contenido y deja quién y cuándo (auditoría).
 import {
-  type PanelMemoryStore,
   forgetPanelFact,
   listPanelMemory,
+  type PanelMemoryStore,
 } from "@encorto/application";
 import { V1Error } from "../errors.js";
 import { need, send, throttle } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 /** Deps de este recurso (`deps.v1.memory`). */
 export type MemoryDeps = {

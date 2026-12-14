@@ -24,6 +24,6 @@ describe("historial para Claude", () => {
       { role: "asistente", text: "ok" },
     ]);
     expect(out).toHaveLength(2);
-    expect((out[0]?.content as string).length).toBe(600);
+    expect((out[0]?.content as string | undefined)?.length).toBe(600);
   });
 });

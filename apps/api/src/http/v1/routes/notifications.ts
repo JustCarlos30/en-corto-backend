@@ -3,7 +3,7 @@
 import { type DeviceStore, parseNotificationPatch } from "@encorto/application";
 import { V1Error } from "../errors.js";
 import { need, readJson, send } from "../http.js";
-import { type V1Operation, operation } from "../types.js";
+import { operation, type V1Operation } from "../types.js";
 
 /** Deps de este recurso (`deps.v1.notifications`). */
 export type NotificationsDeps = {

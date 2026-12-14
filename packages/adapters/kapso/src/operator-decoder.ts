@@ -1,7 +1,7 @@
 import {
   type OperatorMessage,
-  WA_MESSAGE_ID,
   parseOperation,
+  WA_MESSAGE_ID,
 } from "@encorto/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";

@@ -73,9 +73,7 @@ export function composeV1Resources(d: {
       stores.openPatientDirectory(),
       stores.openPaymentHistory(),
       // Sin permisos en Atlas la memoria queda «no disponible», como el panel.
-      stores
-        .openBusinessMemory()
-        .catch(() => undefined),
+      stores.openBusinessMemory().catch(() => undefined),
       d.connections ? stores.openConnectionStore() : undefined,
     ]);
     return {

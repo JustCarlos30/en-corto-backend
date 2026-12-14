@@ -1,7 +1,7 @@
 // Utilidades para los handlers v1: JSON de entrada y salida, paginación y topes.
 import { readRawBody } from "../body.js";
 import { HttpError } from "../respond.js";
-import { V1Error, codeForStatus } from "./errors.js";
+import { codeForStatus, V1Error } from "./errors.js";
 import type { V1Context } from "./types.js";
 
 export const V1_BODY_LIMIT = 16 * 1024;

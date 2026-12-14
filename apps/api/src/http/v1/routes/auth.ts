@@ -4,9 +4,9 @@
 import {
   type DeviceStore,
   type IdentityDeps,
-  type OtpStore,
   identifyAppPhone,
   normalizePhone,
+  type OtpStore,
   refreshAppSession,
   requestAppOtp,
   revokeAppSession,
@@ -17,7 +17,7 @@ import {
 import { clientIp } from "../../client-ip.js";
 import { V1Error } from "../errors.js";
 import { need, readJson, send, throttle } from "../http.js";
-import { type V1Context, type V1Operation, operation } from "../types.js";
+import { operation, type V1Context, type V1Operation } from "../types.js";
 
 /** Deps de este recurso (`deps.v1.auth`). */
 export type AuthDeps = {
