@@ -52,13 +52,17 @@ export function createOperatorDecoder(options: {
   mode: "preview" | "live";
   /** Acepta también números desconocidos (prospectos, ADR 0017). */
   open?: boolean;
+  /** operatorId sobre el número canónico (API_V1=on; ver operatorDirectory). */
+  canonical?: boolean;
 }): (raw: Buffer, headers: Headers, now: Date) => OperatorMessage | null {
+  const canonical = { canonical: options.canonical === true };
   // Build once and snapshot the entire allowlist, never identities from the payload.
   const receivers = [
     ...operatorDirectory(
       options.businessId,
       options.phoneNumberId,
       options.phones,
+      canonical,
     ),
   ].map(([operatorId, recipient]) => ({
     operatorId,
@@ -83,6 +87,7 @@ export function createOperatorDecoder(options: {
         options.businessId,
         options.phoneNumberId,
         [from],
+        canonical,
       );
       if (!entry || fixed.has(entry[0])) return [];
       return [

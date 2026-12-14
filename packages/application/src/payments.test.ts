@@ -53,6 +53,7 @@ function store(overrides: Partial<PaymentStore> = {}): PaymentStore {
     eventResult: vi.fn(),
     expiring: vi.fn(async () => []),
     notification: vi.fn(async () => null),
+    pendingNotification: vi.fn(async () => null),
     reminders: vi.fn(async () => []),
     ...overrides,
   } as unknown as PaymentStore;

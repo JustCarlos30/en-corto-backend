@@ -1,0 +1,479 @@
+# API v1 · Decisiones
+
+La app móvil (Expo) y el dashboard web (React) son canales completos, igual que
+WhatsApp: alta, entrar, chat con el asistente, planes, cobros, pagos,
+pacientes, memoria, conexiones y push. El contrato es
+[`openapi.yaml`](openapi.yaml); aquí está el porqué.
+
+Reglas que no cambian por ser otro canal:
+
+- **Nada que mueva dinero o le escriba a un paciente se ejecuta sin un plan
+  aprobado.** El toque en «Aprobar» es la aprobación, pero pasa por los mismos
+  casos de uso que el `Sí` de WhatsApp (`claimPlanSteps` +
+  `executeAssistantOperation`). `POST /v1/plans` solo propone; sus pasos pasan por
+  `parseOperation` y la misma lista permitida que el asistente.
+- **Una captura o un «ya pagué» nunca cuenta.** `payment.verified` y
+  `verifiedAt` solo salen de un pago confirmado por pey (webhook firmado +
+  conciliación).
+- **Aislamiento por consultorio.** El `businessId` sale del registro de
+  operadoras (`deps.v1.operators.resolve`), nunca de algo que mande el cliente.
+  Cada store se abre con `mongo.forBusiness(caller.businessId)`.
+- **Tu número es tu cuenta.** La identidad es el teléfono verificado por un
+  código de WhatsApp. No hay contraseña ni correo.
+
+## D1 · Tokens opacos guardados como digest
+
+**Decisión.** Access token y refresh token son 32 bytes aleatorios en base64url
+(43 caracteres). Mongo guarda solo su SHA-256 (`app_sessions`). Access: 15 min.
+Refresh: 30 días, **rota en cada uso**; si llega un refresh ya canjeado se
+revoca toda la familia (todas las rotaciones de ese inicio de sesión) y la app
+debe pedir otro código. TTL index en `refreshExpiresAt`.
+
+**Por qué no JWT.**
+
+- Necesitamos revocar al instante: teléfono perdido, cuenta dada de baja,
+  «cerrar sesión en otros dispositivos». Con JWT eso exige una lista negra en
+  Mongo, que es la misma consulta que un token opaco pero con más piezas.
+- Ya revalidamos a la operadora contra el registro en cada petición (como el
+  panel con su cookie): la lectura a Mongo se hace igual.
+- Mismo patrón que la cookie del panel (`hashToken`, ADR 0020): una sola forma
+  de pensar las sesiones.
+- Sin llaves de firma que rotar ni ataques de algoritmo; nada legible en el
+  token.
+
+El costo es una lectura por índice por petición; con el volumen esperado no
+importa. El SHA-256 sin pimienta basta porque el token tiene 256 bits de
+entropía (no hay fuerza bruta posible); el OTP sí lleva HMAC (D2).
+
+**Alcances.** `signup` (teléfono verificado sin cuenta activa: solo `/signup`,
+`/auth/logout`, `/auth/sessions`) y `operator`. Al confirmar el alta,
+`AppSessionStore.promote` sube las sesiones `signup` a `operator` sin pedir otro
+código.
+
+**Cookie del panel.** `/v1` también acepta la cookie de 8 h del panel, para que
+el dashboard servido en el mismo origen no necesite otro login. Con cookie, los
+métodos con efecto exigen `Origin` del panel (igual que `/panel/api`). Con
+`Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
+cookie.
+
+**Entrar con Google desde el dashboard.** El dashboard (`/app/`) usa el mismo
+login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
+otro valor es 400). Además de la cookie de vínculo, deja
+`__Secure-encorto-login-return=app` (HttpOnly, SameSite=Lax, `Path=/login`,
+10 min; `__Host-` exige `Path=/`). Si `GET /login/callback` la recibe con el
+valor fijo `app`, vuelve a `/app/` o `/app/#login=<resultado>[&codigo=NNNN]` en
+vez de `/panel…`; siempre la borra. No hay URL de destino libre, así que no hay
+redirección abierta. Sin ella, todo sigue yendo al panel.
+
+## D2 · Código por WhatsApp con plantilla de autenticación
+
+**Decisión.** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
+6 dígitos, lo manda con una **plantilla de autenticación** de WhatsApp (categoría
+*Authentication*, botón «copiar código») y guarda su HMAC-SHA256 con
+`APP_OTP_SECRET`. Mismo patrón que el enlace de «Entrar» (`queueLogin` →
+`claimLogin` → `issueLink`): el api no tiene credenciales para enviar y api y
+worker solo se hablan por Mongo. Vigencia 5 min, 5 intentos, un código nuevo
+invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
+
+- **Meta tiene que aprobar la plantilla** (`KAPSO_TEMPLATE_OTP`) antes de
+  producción. Mientras no esté, el endpoint responde 503 `unavailable` en live.
+- **Modo de prueba.** Solo con `TEMPLATE_TEST_MODE=preview`, el api genera el
+  código él mismo, lo escribe en el log (teléfono enmascarado) y lo devuelve en
+  `testCode`. En live nunca aparece en log ni en respuesta.
+- El WhatsApp «Entrar» de hoy sigue igual; el OTP es solo para la app.
+
+## D3 · Topes
+
+`deps.v1.limiter(bucket, key, now)` → 0 o segundos de espera; los handlers usan
+`throttle(ctx, bucket, key)` (429 con `Retry-After`). Implementación en Mongo con
+el mismo contador por ventana que `reserveExchange`. Las llaves de IP se guardan
+como HMAC (como hoy).
+
+**IP del cliente detrás del ALB.** `remoteAddress` es el balanceador, así que
+todas las apps compartirían un solo tope por IP. `TRUST_PROXY_HOPS` (0 en local,
+1 en AWS) dice cuántos proxies de confianza hay delante; `clientIp` toma de
+`X-Forwarded-For` la entrada más a la derecha que no puso un proxy de confianza
+(la que agregó el ALB), la valida como IP y, si falta o no es válida, usa el
+socket. Las entradas a la izquierda las controla el cliente y nunca se usan. Se
+aplica a todas las llaves por IP: `otp.ip` de `/v1` y `reserveExchange` de
+`/auth/exchange`.
+
+| Bucket | Llave | Tope |
+| --- | --- | --- |
+| `otp.phone` | teléfono | 1/min, 5/h |
+| `otp.ip` | IP | 20/h |
+| `otp.verify` | teléfono | 10/h (además de 5 intentos por código) |
+| `refresh` | sesión | 30/min |
+| `chat` | operadora | 20/min |
+| `plans.create` | operadora | 30/min |
+| `default` | operadora | 300/min |
+
+## D4 · Eventos: outbox en Mongo con sondeo
+
+**Decisión.** Colección `app_events` (outbox). Quien cambia el estado (api o
+worker) publica con `EventOutbox.publish`; `/v1/events` lee por cursor. **Sondeo,
+no change streams.**
+
+- Funciona igual en Atlas M0, en el replica set local y en las pruebas en
+  memoria; no depende de la retención del oplog ni de reanudar *resume tokens*.
+- Un solo sondeador por proceso del api (cada ~1 s, consulta por índice
+  `{ seq: { $gt: último } }` para todos los consultorios) reparte a las
+  conexiones SSE abiertas en memoria. Son ~1 consulta/s por instancia, sin
+  importar cuántas apps estén conectadas.
+- **Cursor:** `seq` creciente de un contador (`findOneAndUpdate` + `$inc`), no
+  el `ObjectId` (que no es monotónico entre procesos). Como dos inserciones
+  pueden confirmarse fuera de orden, el sondeador detecta huecos (`seq` 5 visto
+  sin el 4) y no avanza su cursor más allá del hueco hasta que aparezca o pasen
+  5 s. Sin esto se perderían eventos.
+- TTL de 7 días. Un `Last-Event-ID` más viejo recibe `event: reset` y la app
+  recarga por REST.
+- El evento lleva solo IDs y estados (nada de teléfonos ni CLABE); el cliente
+  pide el detalle por REST.
+
+SSE con bearer en cabecera (nunca en la URL, para no dejarlo en logs): en web se
+usa un cliente SSE basado en `fetch` y en Expo uno que acepte cabeceras.
+`: ping` cada 25 s (el balanceador corta conexiones inactivas) y corte a los
+10 min.
+
+## D5 · Push con Expo desde el worker
+
+**Decisión.** El worker reclama eventos del outbox (`claimForPush`), aplica las
+preferencias de la operadora, busca sus dispositivos (`DeviceStore.forEvent`) y
+manda por la Expo Push API (lotes de 100). Un ticket o recibo
+`DeviceNotRegistered` borra el token (`invalidate`). El api solo registra
+dispositivos. El texto del push no lleva el teléfono del paciente; «¡Ya cayó!»
+lleva alias e importe.
+
+**Qué dispara push** (cada uno con su preferencia, todas en
+`app_notification_preferences`):
+
+| Evento | Preferencia (omisión) | Título · cuerpo | `data` |
+| --- | --- | --- | --- |
+| `payment.verified` | `paymentVerified` (sí) | «¡Ya cayó!» · «<alias> pagó $X» | `{type, chargeId}` |
+| `plan.created` | `planCreated` (sí) | «En Corto» · «Tienes un plan por aprobar» | `{type, planId}` |
+| `chat.message` (solo respuestas del asistente) | `chatMessage` (sí) | «En Corto» · inicio de la respuesta | `{type, messageId}` |
+
+`charge.updated` y `plan.updated` no mandan push (la app abierta los recibe por
+SSE); `chargeUpdated` queda reservada. El esquema `PushData` del spec fija el
+`data`: la app móvil navega con `chargeId`/`planId` y nunca recibe teléfonos ni
+CLABE. El worker manda a los dispositivos de `app_devices` (el `DeviceStore` de
+Mongo, a nivel plataforma), y cerrar sesión borra los de esa sesión
+(`removeForSession`).
+
+## D6 · Chat durable
+
+**Decisión.** Colección `chat_messages` por consultorio con todo lo que la
+operadora ve: lo que escribe y lo que responde el asistente, por WhatsApp o por
+la app (`channel`). Es independiente de la conversación de contexto del modelo
+(8 turnos, 30 min, por sesión), que sigue igual.
+
+`POST /v1/chat/messages` guarda el mensaje, encola una tarea en la cola del
+worker con canal `app` (sin `grantId` de WhatsApp: la autorización es la sesión
+de la app, que el worker revalida al procesar) y responde 202. El worker corre el
+mismo planner; la respuesta se guarda en el historial y se publica
+`chat.message` (y `plan.created` si propuso pasos). No se manda por WhatsApp.
+Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
+
+- **Retención:** 90 días (`CHAT_RETENTION_DAYS`, TTL por `purgeAt`). Solo
+  texto de la conversación operadora↔asistente: de un audio, foto o archivo
+  por WhatsApp queda «(nota de voz)», «(foto)» o «(archivo)», nunca la
+  transcripción, el pie ni el contenido. Cada mensaje se recorta a 8000
+  caracteres.
+- **Cola:** la tarea de la app vive en `operator_chat_commands` con
+  `channel: "app"` (ámbito de la plataforma, como WhatsApp) y `grantId: null`.
+  El procesador de WhatsApp la excluye (`channel: { $ne: "app" }`), así que su
+  respuesta nunca sale por WhatsApp. Su propio procesador revalida al atender:
+  operadora activa, mismo consultorio y, con bearer, que la sesión de la app
+  siga vigente (con la cookie del panel basta el registro).
+- **Siempre texto libre:** el mensaje de la app entra como propuesta al
+  planner; los comandos exactos de WhatsApp no aplican. Los planes que
+  propone se aprueban con `POST /v1/plans/{id}/approve` o con el «Sí» de
+  WhatsApp; el plan store no cambia.
+- **Idempotencia:** `clientId` es único por consultorio + operadora; repetirlo
+  devuelve el mismo mensaje sin encolar otra vez.
+- **Cursor:** el `ObjectId` del mensaje (orden por `_id` descendente).
+- Los turnos de WhatsApp (`operacion`) también se guardan, con canal
+  `whatsapp`, y publican `chat.message` / `plan.created`: la app ve una sola
+  conversación.
+
+## D7 · «¡Ya cayó!» sin sesión de WhatsApp abierta
+
+Hoy el aviso depende de que la operadora tenga una sesión «Entrar» vigente y de
+la ventana de 24 h de WhatsApp. Con la app:
+
+1. Al verificar el pago (webhook de pey + conciliación, sin cambios), quien lo
+   verifica publica `payment.verified` en el outbox en la misma operación que
+   marca el cobro `verified`.
+2. Llega por SSE si la app está abierta y por push siempre (D5), con o sin
+   WhatsApp.
+3. WhatsApp sigue avisando como hoy cuando puede; deja de ser el único canal.
+   Sin sesión «Entrar» vigente sale por la plantilla aprobada
+   (`KAPSO_TEMPLATE_YA_CAYO`, variables {{1}} alias y {{2}} importe) si está
+   configurada; si no, el aviso queda `pending` en el cobro y sale en su
+   próximo «Entrar». Nunca se descarta en silencio, y un cobro sin verificar
+   nunca avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
+   (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
+
+## D8 · Conectar desde la app sin cookie de vínculo
+
+**Hoy.** `POST /v1/connections/{provider}/connect` funciona con la cookie del
+panel (mismo flujo que `/panel/api/conexiones/conectar`: `state` + PKCE + cookie
+de vínculo `__Host-encorto-oauth`). Con bearer responde **501** con el mensaje
+«Conecta tu calendario desde el panel web por ahora.» Listar y desconectar
+funcionan con ambos.
+
+**Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
+comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
+Eso abre el ataque de «conecta tu calendario en mi cuenta»: cualquiera con una
+cuenta (el alta es abierta) pide un enlace y se lo manda a otra persona; si la
+víctima autoriza, el calendario de la víctima queda conectado al consultorio
+del atacante, que lo lee con el asistente. La cookie de vínculo lo impide hoy:
+el regreso solo vale en el navegador que empezó.
+
+**Diseño (pendiente).** El vínculo pasa de la cookie a la sesión de la app que
+empezó, y el código nunca se completa en el navegador:
+
+1. `connect` con bearer emite la solicitud de un uso (10 min) ligada a la
+   operadora **y** a su `sessionId`, y devuelve `url` + `binding` (32 bytes,
+   solo su digest en Mongo). La app guarda `binding` en memoria.
+2. `/oauth/callback` sin cookie y con un `state` de solicitud «app» no canjea
+   el código: lo guarda cifrado junto a la solicitud y redirige a un enlace
+   universal (`https://<origen>/app/oauth?state=…`, App Links / Universal Links;
+   no un esquema propio, que otra app podría registrar).
+3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
+   `state` y `binding`. El servidor exige: la misma sesión que empezó,
+   `binding` correcto, solicitud vigente y sin usar; entonces canjea el código
+   (PKCE) y publica el evento de conexión.
+
+Con esto, si la víctima autoriza un enlace ajeno, el regreso llega a *su*
+teléfono, cuya sesión no es la que empezó, y su app no tiene el `binding`: el
+código expira sin canjearse. Robar `state` del enlace universal no basta sin
+`binding` y la sesión. Riesgo residual: que la víctima le reenvíe a la
+atacante la URL de regreso y esta la abra en su propia app; se mitiga con la
+pantalla de Google (muestra la cuenta) y la vigencia de 10 min.
+
+Requiere: ruta nueva en el contrato (`complete`), almacenamiento del código
+cifrado con la llave pública (el api ya puede cifrar, no descifrar) y
+configurar los enlaces universales en la app. Por eso queda fuera de esta fase.
+
+## D9 · Pacientes con id opaco
+
+`payment_patients` usa como `_id` una llave que incluye el teléfono. La API v1
+no la expone: cada paciente lleva `publicId` (ObjectId en hex) que `savePatient`
+pone al insertar (`$setOnInsert`); los pacientes anteriores lo reciben la
+primera vez que se lista el consultorio (una pasada por proceso). El cursor de
+`/v1/patients` es ese id (el servidor busca su nombre para seguir el orden), así
+que ni el teléfono ni el nombre viajan en URLs ni quedan en logs.
+
+`/v1/payments` solo lista cobros `verified` (los marca la conciliación del aviso
+firmado de pey) con cursor `[verifiedAt, chargeId]` en base64url. `from`/`to` son
+días en hora de la Ciudad de México (UTC−6, sin horario de verano). Si la
+operadora adjuntó un CEP, sale `evidence` con sus huellas: el documento no se
+guarda, así que no hay enlace.
+
+`PATCH /v1/me` revalida el perfil completo con `parseSignup` (dígito verificador
+de la CLABE). Cambiar CLABE o titular pone `bank.status: por-registrar` en la
+misma escritura, que además exige que CLABE y titular sigan siendo los leídos
+(un cambio concurrente responde 409). `bank.peyId` se conserva para quien
+registre en pey.
+
+## D10 · Planes con identidad; aprobar desde la app ejecuta en el worker
+
+**Decisión.** `assistant_plans` guarda la historia de cada plan: `source`
+(`assistant`, `app`, `patient`), `approved`, `results`, `rejectedAt`,
+`supersededAt` (un plan nuevo reemplaza a los anteriores de esa operadora) y
+`missing`. El estado sale de esos campos: `pending`, `approved`,
+`partially_approved`, `rejected`, `expired`; la app ve `done` en lugar de los
+dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
+`Sí`, `Aprobar 1,3` y `No` siguen actuando sobre el plan vigente más reciente.
+
+- **Aprobar por id** (`POST /v1/plans/{id}/approve`) reclama los pasos con el
+  mismo `claimPlanSteps` atómico, solo si ese id es el plan vigente más
+  reciente (si no, 409), y los deja en cola (`queued`).
+- **El api no ejecuta.** No tiene credenciales de pey ni de WhatsApp (D2), así
+  que el worker toma la cola en su ciclo de mantenimiento y corre
+  `runPlanSteps`, el mismo código que ejecuta el `Sí` de WhatsApp, y guarda el
+  resultado de cada paso. El api espera hasta 4 s a que termine; lo que no
+  alcance sale `pending` y la app lo ve con `GET /v1/plans/{id}`.
+- `POST /v1/plans` usa `buildPlanSteps`, la misma validación del asistente
+  (`parseOperation` + lista permitida); un paso inválido rechaza todo (422).
+  El api **solo escribe `assistant_plans`**: los cobros de pacientes conocidos
+  quedan como pasos `chargeNew` y el borrador lo crea el worker al ejecutar el
+  paso aprobado, como con WhatsApp (D11).
+- El id del paciente en `Charge` es el mismo `publicId` de D9 (`null` si el
+  paciente ya no está en el directorio). No hay un segundo id derivado del
+  teléfono.
+- **`plan.updated`.** Aprobar, rechazar o vencer un plan (desde la app, desde
+  WhatsApp o al terminar de ejecutar en el worker) publica
+  `plan.updated {planId, status}` para que la app y el dashboard se actualicen
+  sin recargar. Los vencidos se detectan en el ciclo del worker
+  (`claimExpiredPlans`: una marca `expiryWatch` que se reclama una vez).
+
+## D11 · El api nunca escribe cobros
+
+**Decisión.** El rol de Atlas del api no tiene INSERT ni UPDATE en
+`payment_charges` y `contract.test.ts` lo exige: un webhook o un api
+comprometido no puede acreditar ni alterar cobros. El api los lee.
+
+- Crear un plan escribe solo `assistant_plans` (D10).
+- `POST /v1/charges/{id}/cancel` deja un pedido en `app_charge_requests`
+  (uno abierto por cobro, índice único parcial). El worker lo reclama con
+  arrendamiento de 60 s, cancela con el mismo `cancel` de WhatsApp, publica
+  `charge.updated` y marca el pedido. El api espera hasta 4 s: si terminó
+  responde 200 con el cobro; si no, **202** con el estado actual. Un cobro que
+  ya no se puede cancelar responde 409.
+- En código, el `PaymentStore` que reciben las rutas de `/v1` pasa por
+  `readOnlyPayments`: cualquier método que no sea de lectura falla antes de
+  llegar a Mongo (en `/v1/patients` solo se permite además `savePatient`, que
+  escribe `payment_patients`).
+
+## D12 · Un solo teléfono por operadora
+
+Los números de México llegan como `52XXXXXXXXXX` o `521XXXXXXXXXX` según el
+origen (Kapso, el código, el alta, la configuración). Con `API_V1=on`, todos los
+bordes (código y alta de la app, `operators.resolve`, el webhook de Kapso y el
+directorio de operadoras fijas) pasan por `canonicalWhatsAppPhone`, que reutiliza
+`normalizePhone` y devuelve `52` + 10 dígitos; el `operatorId` se calcula sobre
+esa forma. El número tal cual se conserva para enviar por WhatsApp.
+
+**Migración.** Una operadora fija configurada como `521…` (o una cuenta cuyo id
+se calculó con esa forma) cambia de `operatorId` al encender `API_V1`; antes de
+encenderla en producción hay que normalizar `BUSINESS_OPERATOR_PHONES` y migrar
+los ids existentes con `pnpm migrate:phones` (ver «Migrar teléfonos antes de
+encender API_V1», abajo).
+
+## D13 · Registro de CLABE sin carreras
+
+Si la operadora cambia la CLABE (`PATCH /v1/me`) mientras el worker registra la
+anterior en pey, `finishBank` solo aplica el resultado si `profile.clabe` y
+`profile.holder` siguen siendo los que se registraron; si no, lo descarta y la
+cuenta queda `por-registrar` con la CLABE nueva. El `PATCH` además limpia el
+reclamo en curso (`bank.claim`, intentos y motivo).
+
+## Migrar teléfonos antes de encender API_V1
+
+`scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
+calculado sobre `521` + 10 dígitos por el calculado sobre `52` + 10 dígitos.
+
+**Qué toca.** Junta los teléfonos `521…` de `BUSINESS_OPERATOR_PHONES` y de
+`accounts.phone`, calcula el id viejo y el nuevo (el mismo hash que
+`operatorDirectory`) y busca el id viejo en **todas** las colecciones, en
+cualquier campo, en `_id` y en llaves compuestas. Hoy eso es:
+
+| Colección | Dónde está el id |
+| --- | --- |
+| `accounts` | `_id` (la cuenta es el operatorId) |
+| `app_notification_preferences` | `_id` (`<modo>:<id>`) y `operatorId` |
+| `assistant_conversations` | `_id` (`[negocio, modo, "chat:<id>"]`) y `operatorId` |
+| `business_auth_requests` (solicitudes, sesiones, grants) | `operatorId` |
+| `web_identities`, `web_login_requests` | `operatorId` |
+| `app_sessions`, `app_devices` | `operatorId` |
+| `operator_chat_commands`, `chat_messages` | `operatorId` |
+| `assistant_plans` | `operatorId` |
+| `business_memory` | `forgottenBy` |
+| `payment_patients`, `payment_charges`, `app_charge_requests` | `operatorId` (y `openKey` en pedidos de cancelación) |
+| `app_events`, `oauth_requests`, `template_jobs`/`tenant_template_jobs` | `operatorId` |
+
+Los teléfonos de pacientes, cobros, `patient_inbox` y `app_otp` ya se guardan a
+10 dígitos (`normalizePhone`) y no cambian: el `_id` de `payment_patients` lleva
+el teléfono, pero a 10 dígitos. `accounts.phone` se conserva tal cual (es el
+número al que se escribe por WhatsApp); el reporte solo lo cuenta. Las llaves
+de topes (`app_rate_limits`, `business_exchange_limits`) son HMAC efímeros con
+TTL y no se migran.
+
+**Pasos** (con el api y el worker detenidos o con `API_V1` apagada y sin
+tráfico, y con un usuario de Mongo que escriba en todas las colecciones; el rol
+del api no puede escribir `payment_charges`, D11):
+
+```sh
+# 0. Respaldo (Atlas: snapshot bajo demanda; local: mongodump).
+mongodump --uri "$MONGO_URI" --out ./respaldo-antes-de-api-v1
+
+# 1. Variables: las mismas del api.
+export MONGO_URI='mongodb+srv://…/yacayo?replicaSet=…'
+export BUSINESS_ID=… KAPSO_PHONE_NUMBER_ID=… BUSINESS_OPERATOR_PHONES=…
+
+# 2. Dry-run (por omisión): no escribe; imprime por colección cuántos
+#    documentos cambiarían, colisiones y el valor normalizado de
+#    BUSINESS_OPERATOR_PHONES. Deja un reporte JSON.
+pnpm migrate:phones --report ./migrate-phones-dry-run.json
+
+# 3. Aplicar.
+pnpm migrate:phones --apply --report ./migrate-phones-apply.json
+
+# 4. Segunda corrida: debe decir «cambiarían 0» (idempotente).
+pnpm migrate:phones
+
+# 5. Poner BUSINESS_OPERATOR_PHONES en forma 52 + 10 dígitos y encender API_V1=on.
+```
+
+Opciones: `--db <nombre>` (o `MONGO_DB`) si el URI no trae base; `--report
+<ruta>` para el JSON (por omisión `migrate-phones-<fecha>.json`, permisos
+600). El reporte y la salida nunca traen teléfonos completos (solo los últimos
+4) ni ids completos (primeros 8).
+
+**Seguridad.**
+
+- `--apply` exige replica set (o mongos): si cambia `_id`, inserta el documento
+  nuevo y borra el viejo en una transacción por documento. Sin replica set
+  aborta antes de escribir.
+- Si alguna cuenta `521…` no coincide con `BUSINESS_ID`/`KAPSO_PHONE_NUMBER_ID`
+  (variables equivocadas), `--apply` aborta sin escribir.
+- Es idempotente: lo ya migrado ya no tiene el id viejo; correrlo otra vez no
+  cambia nada.
+- `BUSINESS_OPERATOR_PHONES` no se modifica: el script imprime el valor
+  normalizado enmascarado (`52***1234,…`); a cada `521XXXXXXXXXX` hay que
+  quitarle el `1` que sigue al `52`. Si queda el mismo número dos veces, la
+  config lo rechaza y el script lo avisa.
+
+**Colisiones.** Si un mismo teléfono ya tiene datos con el id viejo **y** con el
+nuevo (por ejemplo, una cuenta `521…` y otra creada por la app ya con `52…`),
+el script no toca ningún documento de ese teléfono y lo lista en `collisions`
+(teléfono enmascarado, ids y documentos con el id viejo). La única estrategia
+implementada es `--merge-strategy report` (la de omisión). Para resolver a mano:
+
+1. Con el reporte, decide qué identidad se queda (normalmente la del id nuevo,
+   que es la que usará la app).
+2. En `accounts`, conserva una sola cuenta: si la vieja tiene perfil, banco o
+   `businessId` y la nueva no, copia esos campos a la nueva y borra la vieja;
+   si ambas tienen consultorio, decide con la operadora.
+3. Para los demás documentos con el id viejo: los efímeros (sesiones,
+   solicitudes, `web_login_requests`, conversaciones) se pueden borrar; los que
+   valen (pacientes, cobros, planes, mensajes, identidades web) se pasan al id
+   nuevo con `updateMany({ operatorId: <viejo> }, { $set: { operatorId: <nuevo> } })`
+   después de revisar que no choquen con índices únicos.
+4. Vuelve a correr el script: el teléfono debe quedar como `migrado`.
+
+## Variables de entorno nuevas
+
+| Variable | Dónde | Qué |
+| --- | --- | --- |
+| `API_V1` | api | `on` monta `/v1` (sin esto no existe). |
+| `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
+| `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
+| `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
+| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. El worker la manda; el api solo mira si está para responder 503 en live sin ella. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
+| `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
+| `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
+| `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
+| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» fuera de la sesión de WhatsApp; opcional. |
+| `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0, 1 detrás del ALB). Define la IP de los topes (D3). |
+| `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
+| `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
+
+Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
+variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`, que por omisión dejan el
+comportamiento de hoy) y se comportan igual que antes.
+
+## Costuras en el código
+
+- Dominio puro: `packages/domain/src/app/` (sesión, OTP, dispositivo, evento,
+  mensaje de chat).
+- Puertos: `AppSessionStore`, `OtpStore`/`OtpSender`, `DeviceStore`/`PushSender`,
+  `EventOutbox`, `ChatHistoryStore` en `packages/application/src/ports/`, con
+  fakes en memoria en `src/testing/memory.ts`.
+- HTTP: `apps/api/src/http/v1/`. Un archivo por recurso en `routes/`, cada uno con
+  su tipo `XDeps` (`deps.v1.<recurso>`) y sus operaciones; `registry.ts` las
+  junta; `router.ts` autentica y da forma a los errores. `compose/index.ts`
+  arma todas las `deps.v1` para `main.ts`.
+  `contract.test.ts` falla si el spec y el registro no coinciden.
