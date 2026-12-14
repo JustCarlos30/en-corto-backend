@@ -144,6 +144,11 @@ manda por la Expo Push API (lotes de 100). Un ticket o recibo
 dispositivos. El texto del push no lleva el teléfono del paciente; «¡Ya cayó!»
 lleva alias e importe.
 
+**Preview.** Con `TEMPLATE_TEST_MODE=preview` nada sale a Expo, igual que las
+plantillas y el código (D2): el worker usa un emisor local que acepta cada
+mensaje y deja en el log «Push (preview): <tipo> a N dispositivo(s)», sin
+token ni texto. Solo live habla con la Expo Push API.
+
 **Qué dispara push** (cada uno con su preferencia, todas en
 `app_notification_preferences`):
 

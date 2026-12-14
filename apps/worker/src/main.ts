@@ -391,6 +391,8 @@ async function main() {
       v1 && outbox && devices
         ? createPushStep({
             config: v1.push,
+            // En preview el push no sale a Expo (solo queda en el log).
+            mode: cfg.mode,
             outbox,
             devices: () => devices,
             onError: () => console.error("Push failed"),
