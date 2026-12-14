@@ -89,7 +89,15 @@ export function createApi(deps: ApiDependencies) {
         ),
       );
       if (deps.webLogin)
-        routes.push(loginRoute(deps.business, deps.webLogin, sessions, clock));
+        routes.push(
+          loginRoute(
+            deps.business,
+            deps.webLogin,
+            sessions,
+            clock,
+            deps.trustProxyHops ?? 0,
+          ),
+        );
     }
     if (deps.connections)
       routes.push(

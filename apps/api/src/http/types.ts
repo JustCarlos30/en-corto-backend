@@ -28,6 +28,11 @@ export interface TestReplyReceiver {
 }
 
 export interface ApiDependencies {
+  /**
+   * Proxies de confianza delante del api (TRUST_PROXY_HOPS): 0 en local, 1
+   * detrás del ALB de AWS. Define la IP del cliente para los topes por IP.
+   */
+  trustProxyHops?: number;
   store: TemplateStore;
   mode: TestMode;
   token?: string;

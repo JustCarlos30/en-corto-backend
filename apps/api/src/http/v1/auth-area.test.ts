@@ -105,7 +105,9 @@ afterEach(async () => {
   );
 });
 
-async function fixture(over: { preview?: boolean; canSend?: boolean } = {}) {
+async function fixture(
+  over: { preview?: boolean; canSend?: boolean; hops?: number } = {},
+) {
   const { accounts, rows } = accountsDouble();
   const appSessions = memoryAppSessions();
   const otp = memoryOtp();
@@ -117,6 +119,7 @@ async function fixture(over: { preview?: boolean; canSend?: boolean } = {}) {
     appSessions,
     operators,
     limiter,
+    ...(over.hops !== undefined ? { trustProxyHops: over.hops } : {}),
     auth: {
       otp,
       otpSecret: "o".repeat(32),
@@ -145,7 +148,12 @@ async function fixture(over: { preview?: boolean; canSend?: boolean } = {}) {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async (
     path: string,
-    init: { method?: string; body?: unknown; token?: string } = {},
+    init: {
+      method?: string;
+      body?: unknown;
+      token?: string;
+      headers?: Record<string, string>;
+    } = {},
   ) => {
     const res = await fetch(`${base}/v1${path}`, {
       method: init.method ?? "GET",
@@ -154,6 +162,7 @@ async function fixture(over: { preview?: boolean; canSend?: boolean } = {}) {
           ? {}
           : { "content-type": "application/json" }),
         ...(init.token ? { authorization: `Bearer ${init.token}` } : {}),
+        ...(init.headers ?? {}),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
@@ -185,6 +194,21 @@ async function fixture(over: { preview?: boolean; canSend?: boolean } = {}) {
 }
 
 describe("v1 auth", () => {
+  it("detrás del ALB (TRUST_PROXY_HOPS=1) el tope por IP usa la IP del cliente", async () => {
+    const f = await fixture({ hops: 1 });
+    const sent = await f.call("/auth/otp", {
+      method: "POST",
+      body: { phone: "5599990000" },
+      headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.7" },
+    });
+    expect(sent.status).toBe(202);
+    expect(f.limiter).toHaveBeenCalledWith(
+      "otp.ip",
+      "203.0.113.7",
+      expect.any(Date),
+    );
+  });
+
   it("una operadora fija entra con el código de preview", async () => {
     const f = await fixture();
     const pair = await f.login("5599990000");

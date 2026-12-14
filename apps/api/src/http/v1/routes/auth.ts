@@ -14,6 +14,7 @@ import {
   validOtpCode,
   verifyAppOtp,
 } from "@encorto/application";
+import { clientIp } from "../../client-ip.js";
 import { V1Error } from "../errors.js";
 import { need, readJson, send, throttle } from "../http.js";
 import { type V1Context, type V1Operation, operation } from "../types.js";
@@ -54,8 +55,9 @@ export function bodyPhone(value: unknown): string {
   return phone;
 }
 
-const peer = (ctx: Pick<V1Context, "req">) =>
-  ctx.req.socket.remoteAddress ?? "unknown";
+/** IP del cliente detrás del ALB (TRUST_PROXY_HOPS), para los topes. */
+const peer = (ctx: Pick<V1Context, "req" | "deps">) =>
+  clientIp(ctx.req, ctx.deps.trustProxyHops ?? 0);
 
 // POST /v1/auth/otp
 export const requestOtp = operation<"public">({
