@@ -15,6 +15,7 @@ import type {
   WebLoginStore,
 } from "@encorto/application";
 import { openAccountStore } from "./accounts/store.js";
+import { type AppStores, appStores } from "./app/index.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";
 import { OPEN_STEPS } from "./payments/flow.js";
@@ -30,43 +31,47 @@ type Tenant = { businessId: string; mode: TestMode };
 export async function connectTemplateStore(
   uri: string,
   tenant?: Tenant,
-): Promise<{
-  store: TemplateStore;
-  openReplyStore: () => Promise<TestReplyStore>;
-  openBusinessAuthStore: () => Promise<BusinessAuthStore>;
-  openOperatorChatStore: () => Promise<OperatorChatStore>;
-  claimChatTemplateById: ClaimChatTemplate;
-  usage: () => Promise<BusinessUsage>;
-  close: () => Promise<void>;
-  openPaymentStore: () => Promise<PaymentStore>;
-  openAssistantStore: () => Promise<AssistantStore>;
-  openConnectionStore: () => Promise<ConnectionStore & ConnectionCloseQueue>;
-  /** Memoria del negocio para el panel: lee y olvida, nada más. */
-  openBusinessMemory: () => Promise<Pick<AssistantStore, "recall" | "forget">>;
-  /** Cuentas por número del bot (ADR 0017). */
-  openAccountStore: () => Promise<AccountStore>;
-  /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */
-  openWebLoginStore: () => Promise<WebLoginStore>;
-  /**
-   * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
-   * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
-   */
-  chargeOwner: (event: {
-    transactionId: string;
-    chargeId?: string;
-  }) => Promise<string | undefined>;
-  /** Datos de un consultorio dado de alta; memoizado por id. */
-  forBusiness: (businessId: string) => ReturnType<typeof scopedStores>;
-  /**
-   * Consultorio con una cita abierta para ese teléfono (10 dígitos) en el
-   * flujo del paciente; undefined si no hay.
-   */
-  patientOwner: (phone: string) => Promise<string | undefined>;
-  /** Mensajes de pacientes por atender (de todos los consultorios). */
-  openPatientInbox: () => Promise<PatientInbox>;
-  /** BAJA en todos los consultorios que tengan ese teléfono. */
-  optOutEverywhere: (phone: string, now: Date) => Promise<void>;
-}> {
+): Promise<
+  {
+    store: TemplateStore;
+    openReplyStore: () => Promise<TestReplyStore>;
+    openBusinessAuthStore: () => Promise<BusinessAuthStore>;
+    openOperatorChatStore: () => Promise<OperatorChatStore>;
+    claimChatTemplateById: ClaimChatTemplate;
+    usage: () => Promise<BusinessUsage>;
+    close: () => Promise<void>;
+    openPaymentStore: () => Promise<PaymentStore>;
+    openAssistantStore: () => Promise<AssistantStore>;
+    openConnectionStore: () => Promise<ConnectionStore & ConnectionCloseQueue>;
+    /** Memoria del negocio para el panel: lee y olvida, nada más. */
+    openBusinessMemory: () => Promise<
+      Pick<AssistantStore, "recall" | "forget">
+    >;
+    /** Cuentas por número del bot (ADR 0017). */
+    openAccountStore: () => Promise<AccountStore>;
+    /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */
+    openWebLoginStore: () => Promise<WebLoginStore>;
+    /**
+     * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
+     * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
+     */
+    chargeOwner: (event: {
+      transactionId: string;
+      chargeId?: string;
+    }) => Promise<string | undefined>;
+    /** Datos de un consultorio dado de alta; memoizado por id. */
+    forBusiness: (businessId: string) => ReturnType<typeof scopedStores>;
+    /**
+     * Consultorio con una cita abierta para ese teléfono (10 dígitos) en el
+     * flujo del paciente; undefined si no hay.
+     */
+    patientOwner: (phone: string) => Promise<string | undefined>;
+    /** Mensajes de pacientes por atender (de todos los consultorios). */
+    openPatientInbox: () => Promise<PatientInbox>;
+    /** BAJA en todos los consultorios que tengan ese teléfono. */
+    optOutEverywhere: (phone: string, now: Date) => Promise<void>;
+  } & AppStores
+> {
   // Snapshot server configuration: later caller mutations cannot change scope.
   const configuredTenant = tenant
     ? { businessId: tenant.businessId, mode: tenant.mode }
@@ -91,6 +96,7 @@ export async function connectTemplateStore(
     let patientInbox: Promise<PatientInbox> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
+      ...appStores(db, configuredTenant),
       openAccountStore: () => {
         if (!configuredTenant) throw new Error("Business required");
         accounts ??= openAccountStore(db, configuredTenant.mode).catch(
