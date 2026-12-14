@@ -23,11 +23,24 @@ import {
   requestGoogleLink,
   sendNextGoogleLinkPrompt,
 } from "@encorto/application";
-import { readWorkerConfig } from "@encorto/config";
+import {
+  readBankRegistration,
+  readWorkerConfig,
+  readWorkerV1Config,
+} from "@encorto/config";
 import {
   createOperatorReply,
   openOptionalWebLogin,
 } from "./business-access.js";
+import { composeOtpDelivery } from "./compose/app-auth.js";
+import { composeBankRegistration } from "./compose/bank.js";
+import { composeAppChat } from "./compose/chat.js";
+import {
+  createPushStep,
+  createYaCayoTemplate,
+  paymentNoticePorts,
+} from "./compose/notifications.js";
+import { chargeUpdatedPublisher } from "./compose/plans.js";
 import { type ConnectionFlows, createConnectionFlows } from "./connections.js";
 import { runWorker } from "./index.js";
 import { createPaymentFlows } from "./payments/flows.js";
@@ -43,9 +56,20 @@ function paymentFlows(
   store: PaymentStore,
   notify: (operatorId: string, id: string, text: string) => Promise<void>,
   hasOperator: (id: string) => boolean,
-  extras: Pick<PaymentPorts, "assistant" | "connections" | "linkGoogle">,
+  extras: Pick<
+    PaymentPorts,
+    | "assistant"
+    | "connections"
+    | "linkGoogle"
+    | "events"
+    | "yaCayoTemplate"
+    | "chargeUpdated"
+    | "chargeRequests"
+  >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
+  /** Cobros a la cuenta propia ya activa (BANK_ROUTING=on). */
+  bankAccountFor?: Parameters<typeof createPeyGateway>[0]["bankAccountFor"],
 ) {
   const config = cfg.payments;
   const business = cfg.business;
@@ -55,7 +79,10 @@ function paymentFlows(
     store,
     gateway:
       cfg.mode === "live"
-        ? createPeyGateway(config)
+        ? createPeyGateway({
+            ...config,
+            ...(bankAccountFor ? { bankAccountFor } : {}),
+          })
         : createPreviewPeyGateway(),
     llm: config.llm ? createProposalInterpreter(config.llm) : undefined,
     download: createMediaDownloader({
@@ -106,6 +133,10 @@ function paymentFlows(
 // Composition root: lee config, crea adapters e inyecta puertos en el bucle.
 async function main() {
   const cfg = readWorkerConfig(process.env);
+  // API v1 (app y dashboard): sin API_V1=on no se lee ni corre nada nuevo.
+  const v1 = readWorkerV1Config(process.env);
+  // Registro de la CLABE en pey (BANK_REGISTRATION, por omisión apagado).
+  const bankConfig = readBankRegistration(process.env, cfg.mode);
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGTERM", stop);
@@ -125,12 +156,15 @@ async function main() {
       ? await mongo.openAccountStore()
       : undefined;
     const chat = business && (await mongo.openOperatorChatStore());
+    // Con API_V1=on, un mismo teléfono (52…/521…) da un solo operatorId.
+    const canonical = Boolean(v1);
     const directory =
       business &&
       operatorDirectory(
         business.businessId,
         business.phoneNumberId,
         business.phones,
+        { canonical },
       );
     const registry = directory && createOperatorRegistry(directory, accounts);
     await registry?.refresh();
@@ -144,9 +178,57 @@ async function main() {
       business &&
       createOperatorReply({
         ...business,
+        canonical,
         phoneOf: async (id) =>
           registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
       });
+    // ── API v1: outbox de eventos, push, «¡Ya cayó!», chat y códigos ──
+    const outbox = v1 && business ? await mongo.openEventOutbox() : undefined;
+    const yaCayo =
+      v1 && business
+        ? createYaCayoTemplate({
+            config: v1.push,
+            mode: cfg.mode,
+            ...("apiKey" in business ? { apiKey: business.apiKey } : {}),
+            phoneNumberId: business.phoneNumberId,
+            phoneOf: async (id) =>
+              registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
+          })
+        : undefined;
+    /** Puertos v1 de los flujos de pagos de un consultorio. */
+    const v1Ports = async (
+      businessId: string,
+      stores: Pick<typeof mongo, "openChargeRequests">,
+      store: PaymentStore,
+    ): Promise<
+      Pick<
+        PaymentPorts,
+        "events" | "yaCayoTemplate" | "chargeUpdated" | "chargeRequests"
+      >
+    > =>
+      outbox
+        ? {
+            ...paymentNoticePorts({
+              outbox,
+              businessId,
+              ...(yaCayo ? { template: yaCayo } : {}),
+            }),
+            chargeUpdated: chargeUpdatedPublisher({
+              businessId,
+              store,
+              events: outbox,
+            }),
+            chargeRequests: await stores.openChargeRequests(),
+          }
+        : {};
+    const bank =
+      bankConfig && accounts
+        ? composeBankRegistration({
+            config: bankConfig,
+            accounts,
+            store: await mongo.openBankRegistrationStore(),
+          })
+        : undefined;
     const platformAssistant =
       cfg.payments && business ? await mongo.openAssistantStore() : undefined;
     // Los enlaces de Conectar viven en la plataforma; cada consultorio guarda
@@ -196,11 +278,15 @@ async function main() {
             return undefined;
           })
         : undefined;
-    const payments =
+    const platformStore =
       cfg.payments && reply && directory
+        ? await mongo.openPaymentStore()
+        : undefined;
+    const payments =
+      cfg.payments && reply && directory && business && platformStore
         ? paymentFlows(
             cfg,
-            await mongo.openPaymentStore(),
+            platformStore,
             reply,
             hasOperator,
             {
@@ -209,9 +295,11 @@ async function main() {
                 ? { connections: platformConnections }
                 : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
+              ...(await v1Ports(business.businessId, mongo, platformStore)),
             },
             clinicOf,
             Boolean(patientInbox),
+            bank?.bankAccountFor,
           )
         : undefined;
     // Cada cuenta activa opera su propio consultorio (ADR 0017), también sus
@@ -247,18 +335,21 @@ async function main() {
         const stores = mongo.forBusiness(businessId);
         flows = (async () => {
           const connections = await connectionsOf(businessId);
+          const store = await stores.openPaymentStore();
           return paymentFlows(
             cfg,
-            await stores.openPaymentStore(),
+            store,
             reply,
             hasOperator,
             {
               assistant: await stores.openAssistantStore(),
               ...(connections ? { connections } : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
+              ...(await v1Ports(businessId, stores, store)),
             },
             clinicOf,
             Boolean(patientInbox),
+            bank?.bankAccountFor,
           );
         })();
         flows.catch(() => tenants.delete(businessId));
@@ -267,7 +358,8 @@ async function main() {
       if (!flows) throw new Error("Payments configuration required");
       return flows;
     };
-    const operation =
+    // El `operation` de siempre: rutea al consultorio de la operadora.
+    const rawOperation =
       payments &&
       (async (task: ChatTask, allowed: () => Promise<boolean>) => {
         const businessId = registry?.get(task.operatorId)?.businessId;
@@ -275,6 +367,50 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
+    // Chat de la app (D6): mismo `operation`, sin envolver, para las tareas de
+    // la app; los turnos de WhatsApp también quedan en el historial.
+    const appChat =
+      v1 && business && outbox
+        ? composeAppChat({
+            stores: await mongo.openAppChat(),
+            events: outbox,
+            appSessions: await mongo.openAppSessionStore(),
+            hasOperator,
+            businessOf: (id) =>
+              registry?.get(id)?.businessId ?? business.businessId,
+            ...(rawOperation ? { operation: rawOperation } : {}),
+          })
+        : undefined;
+    const operation =
+      rawOperation && appChat
+        ? appChat.recordWhatsApp(rawOperation)
+        : rawOperation;
+    // Push con Expo (D5) a los dispositivos de la operadora.
+    const devices = outbox ? await mongo.openDeviceStore() : undefined;
+    const processPush =
+      v1 && outbox && devices
+        ? createPushStep({
+            config: v1.push,
+            outbox,
+            devices: () => devices,
+            onError: () => console.error("Push failed"),
+          })
+        : undefined;
+    // Códigos para entrar a la app (D2): solo en live con plantilla aprobada.
+    const processOtp = v1
+      ? await composeOtpDelivery({
+          mongo,
+          mode: cfg.mode,
+          business:
+            business && "apiKey" in business
+              ? {
+                  phoneNumberId: business.phoneNumberId,
+                  apiKey: business.apiKey,
+                }
+              : undefined,
+          config: v1,
+        })
+      : undefined;
     const maintain =
       payments &&
       (async () => {
@@ -396,6 +532,10 @@ async function main() {
           }
         : {}),
       ...(maintain ? { processPayments: maintain } : {}),
+      ...(appChat ? { processAppChat: appChat.processAppChat } : {}),
+      ...(processPush ? { processPush } : {}),
+      ...(processOtp ? { processOtp } : {}),
+      ...(bank ? { processBanks: bank.processBanks } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,
       onError: () => console.error("Worker processing failed"),

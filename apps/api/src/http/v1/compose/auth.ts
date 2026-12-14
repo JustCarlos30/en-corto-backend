@@ -14,8 +14,6 @@ import {
 } from "@encorto/application";
 import type { V1Dependencies } from "../types.js";
 
-type Env = Readonly<Record<string, string | undefined>>;
-
 export type V1AuthInput = {
   mongo: AppStores;
   mode: TestMode;
@@ -30,7 +28,8 @@ export type V1AuthInput = {
   accounts?: AccountStore;
   /** `registry.add` del proceso para que una cuenta recién activada opere ya. */
   onActivated?: (account: Account) => void;
-  env: Env;
+  /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET, KAPSO_TEMPLATE_OTP). */
+  config: { otpSecret: string; rateSecret?: string; canSendOtp: boolean };
   log?: (line: string) => void;
 };
 
@@ -96,25 +95,13 @@ export function phoneCandidates(
   };
 }
 
-/** Lee APP_OTP_SECRET, APP_RATE_SECRET y KAPSO_TEMPLATE_OTP. */
-export function readV1AuthEnv(env: Env, fallbackRateSecret: string) {
-  const otpSecret = env.APP_OTP_SECRET?.trim();
-  if (!validOtpSecret(otpSecret)) throw new Error("Revisa APP_OTP_SECRET");
-  const rateSecret = env.APP_RATE_SECRET?.trim() || fallbackRateSecret;
-  if (Buffer.byteLength(rateSecret) < 16)
-    throw new Error("Revisa APP_RATE_SECRET");
-  const template = env.KAPSO_TEMPLATE_OTP?.trim();
-  if (template && !/^[a-z0-9_]{1,512}$/.test(template))
-    throw new Error("Revisa KAPSO_TEMPLATE_OTP");
-  return { otpSecret, rateSecret, canSend: Boolean(template) };
-}
-
 /** Núcleo de /v1 (sesiones, operadoras, topes) y los recursos de esta área. */
 export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
-  const { otpSecret, rateSecret, canSend } = readV1AuthEnv(
-    input.env,
-    input.business.secret,
-  );
+  const { otpSecret, canSendOtp: canSend } = input.config;
+  if (!validOtpSecret(otpSecret)) throw new Error("Revisa APP_OTP_SECRET");
+  // Sin APP_RATE_SECRET, las llaves de IP usan el secreto del webhook (como
+  // `reserveExchange`).
+  const rateSecret = input.config.rateSecret || input.business.secret;
   const [appSessions, otp, devices, limiter] = await Promise.all([
     input.mongo.openAppSessionStore(),
     input.mongo.openOtpStore(),

@@ -20,6 +20,8 @@ export interface WorkerDependencies {
   processPush?: () => Promise<void>;
   /** Registro de CLABE en pey (compose/bank.ts). */
   processBanks?: () => Promise<boolean>;
+  /** Códigos para entrar a la app por WhatsApp (DECISIONS.md, D2). */
+  processOtp?: () => Promise<boolean>;
   templatesEnabled?: boolean;
   pollMs: number;
   signal: AbortSignal;
@@ -40,6 +42,7 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     if (deps.processPayments) work.push(deps.processPayments());
     if (deps.processPush) work.push(deps.processPush());
     if (deps.processBanks) work.push(deps.processBanks());
+    if (deps.processOtp) work.push(deps.processOtp());
     if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
     for (const task of await Promise.allSettled(work)) {
       if (task.status === "rejected") deps.onError?.();

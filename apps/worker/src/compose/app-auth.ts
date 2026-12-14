@@ -11,8 +11,6 @@ import {
   validOtpSecret,
 } from "@encorto/application";
 
-type Env = Readonly<Record<string, string | undefined>>;
-
 /** Paso del bucle: true si mandó (o intentó) un código. */
 export type OtpStep = () => Promise<boolean>;
 
@@ -45,18 +43,22 @@ export async function composeOtpDelivery(input: {
   mode: TestMode;
   /** `cfg.business` del worker en live (trae `apiKey`). */
   business: { phoneNumberId: string; apiKey?: string } | undefined;
-  env: Env;
+  /** `readWorkerV1Config(process.env)`: APP_OTP_SECRET y KAPSO_TEMPLATE_OTP. */
+  config: {
+    otpSecret: string;
+    otpTemplate?: { name: string; language: string };
+  };
 }): Promise<OtpStep | undefined> {
-  const template = input.env.KAPSO_TEMPLATE_OTP?.trim();
+  const template = input.config.otpTemplate;
   if (input.mode !== "live" || !template || !input.business?.apiKey)
     return undefined;
-  const secret = input.env.APP_OTP_SECRET?.trim();
+  const secret = input.config.otpSecret;
   if (!validOtpSecret(secret)) throw new Error("Revisa APP_OTP_SECRET");
   const sender = createKapsoOtpSender({
     apiKey: input.business.apiKey,
     phoneNumberId: input.business.phoneNumberId,
-    language: input.env.KAPSO_TEMPLATE_LANGUAGE?.trim() || "es_MX",
-    template,
+    language: template.language,
+    template: template.name,
   });
   return otpStep({ otp: await input.mongo.openOtpStore(), sender, secret });
 }

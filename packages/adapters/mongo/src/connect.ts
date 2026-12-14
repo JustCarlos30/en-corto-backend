@@ -5,6 +5,8 @@ import type {
   BankRegistrationStore,
   BusinessAuthStore,
   BusinessUsage,
+  ChargeRequestQueue,
+  ChargeRequestWorker,
   ClaimChatTemplate,
   ConnectionCloseQueue,
   ConnectionStore,
@@ -89,6 +91,8 @@ export async function connectTemplateStore(
     openPatientDirectory: () => Promise<PatientDirectory>;
     /** Pagos verificados del consultorio de la plataforma (API v1). */
     openPaymentHistory: () => Promise<PaymentHistory>;
+    /** Pedidos de la app sobre cobros (cancelar), de la plataforma (API v1). */
+    openChargeRequests: () => Promise<ChargeRequestQueue & ChargeRequestWorker>;
     /** Cola del registro de CLABE en pey, sobre las mismas cuentas. */
     openBankRegistrationStore: () => Promise<BankRegistrationStore>;
   } & AppStores

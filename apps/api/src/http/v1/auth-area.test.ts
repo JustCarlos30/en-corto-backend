@@ -10,9 +10,9 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../index.js";
 import {
+  composeV1Auth,
   createOperatorResolver,
   phoneCandidates,
-  readV1AuthEnv,
 } from "./compose/auth.js";
 import type { V1Dependencies } from "./types.js";
 
@@ -502,16 +502,13 @@ describe("composición", () => {
       phone: "5599990000",
     });
     expect(await operators.resolve("nadie")).toBeNull();
-    expect(() => readV1AuthEnv({}, business.secret)).toThrow("APP_OTP_SECRET");
-    expect(
-      readV1AuthEnv(
-        { APP_OTP_SECRET: "s".repeat(32), KAPSO_TEMPLATE_OTP: "codigo_app" },
-        business.secret,
-      ),
-    ).toEqual({
-      otpSecret: "s".repeat(32),
-      rateSecret: business.secret,
-      canSend: true,
-    });
+    await expect(
+      composeV1Auth({
+        mongo: {} as never,
+        mode: "preview",
+        business,
+        config: { otpSecret: "corto", canSendOtp: false },
+      }),
+    ).rejects.toThrow("APP_OTP_SECRET");
   });
 });

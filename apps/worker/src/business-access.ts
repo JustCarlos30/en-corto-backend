@@ -24,11 +24,14 @@ export function createOperatorReply(options: {
   apiKey?: string;
   /** Cuentas y prospectos (ADR 0017): teléfono de quien no es operadora fija. */
   phoneOf?: (operatorId: string) => Promise<string | undefined>;
+  /** operatorId sobre el número canónico (API_V1=on; ver operatorDirectory). */
+  canonical?: boolean;
 }): (operatorId: string, commandId: string, text: string) => Promise<void> {
   const directory = operatorDirectory(
     options.businessId,
     options.phoneNumberId,
     options.phones,
+    { canonical: options.canonical === true },
   );
   const { mode, apiKey, phoneNumberId } = options;
   if (

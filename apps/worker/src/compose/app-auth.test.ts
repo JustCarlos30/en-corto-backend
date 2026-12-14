@@ -29,16 +29,19 @@ describe("envío de códigos (worker)", () => {
   it("no se arma en preview ni sin plantilla; exige APP_OTP_SECRET", async () => {
     const mongo = { openOtpStore: async () => memoryOtp() };
     const business = { phoneNumberId: "123", apiKey: "key" };
-    const env = { KAPSO_TEMPLATE_OTP: "codigo_app", APP_OTP_SECRET: SECRET };
+    const config = {
+      otpSecret: SECRET,
+      otpTemplate: { name: "codigo_app", language: "es_MX" },
+    };
     expect(
-      await composeOtpDelivery({ mongo, mode: "preview", business, env }),
+      await composeOtpDelivery({ mongo, mode: "preview", business, config }),
     ).toBeUndefined();
     expect(
       await composeOtpDelivery({
         mongo,
         mode: "live",
         business,
-        env: { APP_OTP_SECRET: SECRET },
+        config: { otpSecret: SECRET },
       }),
     ).toBeUndefined();
     await expect(
@@ -46,11 +49,16 @@ describe("envío de códigos (worker)", () => {
         mongo,
         mode: "live",
         business,
-        env: { KAPSO_TEMPLATE_OTP: "codigo_app" },
+        config: { ...config, otpSecret: "corto" },
       }),
     ).rejects.toThrow("APP_OTP_SECRET");
     expect(
-      typeof (await composeOtpDelivery({ mongo, mode: "live", business, env })),
+      typeof (await composeOtpDelivery({
+        mongo,
+        mode: "live",
+        business,
+        config,
+      })),
     ).toBe("function");
   });
 });
