@@ -17,6 +17,7 @@ import type {
 } from "@encorto/application";
 import { openAccountStore } from "./accounts/store.js";
 import { type AppStores, appStores } from "./app/index.js";
+import { type AppChatStores, openAppChat } from "./chat/index.js";
 import { openEventOutbox } from "./events/outbox.js";
 import { createTemplateClient } from "./live-mongo.js";
 import { openPatientInbox } from "./patient-inbox.js";
@@ -74,6 +75,8 @@ export async function connectTemplateStore(
     optOutEverywhere: (phone: string, now: Date) => Promise<void>;
     /** Outbox de eventos de la app, de todos los consultorios (D4). */
     openEventOutbox: () => Promise<EventOutbox>;
+    /** Chat de la app: historial durable, cola canal `app` y planes (D6). */
+    openAppChat: () => Promise<AppChatStores>;
   } & AppStores
 > {
   // Snapshot server configuration: later caller mutations cannot change scope.
@@ -99,6 +102,7 @@ export async function connectTemplateStore(
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
     let outbox: Promise<EventOutbox> | undefined;
+    let appChat: Promise<AppChatStores> | undefined;
     return {
       ...scopedStores(db, configuredTenant),
       ...appStores(db, configuredTenant),
@@ -122,6 +126,17 @@ export async function connectTemplateStore(
           },
         );
         return webLogin;
+      },
+      openAppChat: () => {
+        if (!configuredTenant)
+          return Promise.reject(new Error("Business required"));
+        appChat ??= openAppChat(db, configuredTenant).catch(
+          (error: unknown) => {
+            appChat = undefined;
+            throw error;
+          },
+        );
+        return appChat;
       },
       chargeOwner: async (event) => {
         if (!configuredTenant) return undefined;

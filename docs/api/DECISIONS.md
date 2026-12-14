@@ -140,6 +140,28 @@ mismo planner; la respuesta se guarda en el historial y se publica
 `chat.message` (y `plan.created` si propuso pasos). No se manda por WhatsApp.
 Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
 
+- **Retención:** 90 días (`CHAT_RETENTION_DAYS`, TTL por `purgeAt`). Solo
+  texto de la conversación operadora↔asistente: de un audio, foto o archivo
+  por WhatsApp queda «(nota de voz)», «(foto)» o «(archivo)», nunca la
+  transcripción, el pie ni el contenido. Cada mensaje se recorta a 8000
+  caracteres.
+- **Cola:** la tarea de la app vive en `operator_chat_commands` con
+  `channel: "app"` (ámbito de la plataforma, como WhatsApp) y `grantId: null`.
+  El procesador de WhatsApp la excluye (`channel: { $ne: "app" }`), así que su
+  respuesta nunca sale por WhatsApp. Su propio procesador revalida al atender:
+  operadora activa, mismo consultorio y, con bearer, que la sesión de la app
+  siga vigente (con la cookie del panel basta el registro).
+- **Siempre texto libre:** el mensaje de la app entra como propuesta al
+  planner; los comandos exactos de WhatsApp no aplican. Los planes que
+  propone se aprueban con `POST /v1/plans/{id}/approve` o con el «Sí» de
+  WhatsApp; el plan store no cambia.
+- **Idempotencia:** `clientId` es único por consultorio + operadora; repetirlo
+  devuelve el mismo mensaje sin encolar otra vez.
+- **Cursor:** el `ObjectId` del mensaje (orden por `_id` descendente).
+- Los turnos de WhatsApp (`operacion`) también se guardan, con canal
+  `whatsapp`, y publican `chat.message` / `plan.created`: la app ve una sola
+  conversación.
+
 ## D7 · «¡Ya cayó!» sin sesión de WhatsApp abierta
 
 Hoy el aviso depende de que la operadora tenga una sesión «Entrar» vigente y de

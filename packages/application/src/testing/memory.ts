@@ -2,11 +2,16 @@
 // contrato (rotación con revocación de familia, cursor creciente), no Mongo.
 import { randomUUID } from "node:crypto";
 import type { AppEvent, AppSession, ChatMessage } from "@encorto/domain";
+import type { AppChatQueue, AppChatTask } from "../ports/app-chat-queue.js";
+import { appChatTaskId } from "../ports/app-chat-queue.js";
 import type {
   AppSessionAccess,
   AppSessionStore,
 } from "../ports/app-session-store.js";
-import type { ChatHistoryStore } from "../ports/chat-history-store.js";
+import {
+  type ChatHistoryStore,
+  InvalidChatCursor,
+} from "../ports/chat-history-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 
 type Row = AppSession & {
@@ -144,17 +149,39 @@ export function memoryChatHistory(): ChatHistoryStore & {
   messages: ChatMessage[];
 } {
   const messages: ChatMessage[] = [];
+  const clients = new Map<string, string>();
+  const append: ChatHistoryStore["append"] = async (message) => {
+    const saved = {
+      ...message,
+      id: String(messages.length + 1).padStart(12, "0"),
+    };
+    messages.push(saved);
+    return saved;
+  };
   return {
     messages,
-    async append(message) {
-      const saved = {
-        ...message,
-        id: String(messages.length + 1).padStart(12, "0"),
-      };
-      messages.push(saved);
-      return saved;
+    append,
+    async appendOnce(message, clientId, now) {
+      const key = JSON.stringify([
+        message.businessId,
+        message.operatorId,
+        clientId,
+      ]);
+      const found = messages.find((m) => m.id === clients.get(key));
+      if (found) return { message: found, created: false };
+      const saved = await append(message, now);
+      clients.set(key, saved.id);
+      return { message: saved, created: true };
+    },
+    async setStatus(businessId, id, status) {
+      const found = messages.find(
+        (m) => m.id === id && m.businessId === businessId,
+      );
+      if (found) found.status = status;
     },
     async page(businessId, operatorId, { before, limit }) {
+      if (before !== undefined && !/^\d{12}$/.test(before))
+        throw new InvalidChatCursor();
       const mine = messages
         .filter(
           (m) =>
@@ -168,6 +195,32 @@ export function memoryChatHistory(): ChatHistoryStore & {
         messages: page,
         next: mine.length > limit ? (page.at(-1)?.id ?? null) : null,
       };
+    },
+  };
+}
+
+export function memoryAppChatQueue(): AppChatQueue & {
+  tasks: (AppChatTask & { status: string })[];
+} {
+  const tasks: (AppChatTask & { status: string })[] = [];
+  return {
+    tasks,
+    async enqueue(task) {
+      const id = appChatTaskId(task.historyId);
+      if (tasks.some((t) => t.id === id)) return "duplicate";
+      tasks.push({ ...task, id, status: "queued" });
+      return "queued";
+    },
+    async claim() {
+      const next = tasks.find((t) => t.status === "queued");
+      if (!next) return null;
+      next.status = "processing";
+      const { status: _, ...task } = next;
+      return task;
+    },
+    async finish(id, status) {
+      const found = tasks.find((t) => t.id === id && t.status === "processing");
+      if (found) found.status = status;
     },
   };
 }
