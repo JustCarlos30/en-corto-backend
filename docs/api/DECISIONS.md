@@ -344,7 +344,9 @@ que ni el teléfono ni el nombre viajan en URLs ni quedan en logs.
 firmado de pey) con cursor `[verifiedAt, chargeId]` en base64url. `from`/`to` son
 días en hora de la Ciudad de México (UTC−6, sin horario de verano). Si la
 operadora adjuntó un CEP, sale `evidence` con sus huellas: el documento no se
-guarda, así que no hay enlace.
+guarda, así que no hay enlace. Hoy no hay forma de adjuntar uno nuevo (el XML
+por WhatsApp se retiró; `docs/deuda.md`): solo lo traen los cobros que ya lo
+tenían.
 
 `PATCH /v1/me` revalida el perfil completo con `parseSignup` (dígito verificador
 de la CLABE). Cambiar CLABE o titular pone `bank.status: por-registrar` en la

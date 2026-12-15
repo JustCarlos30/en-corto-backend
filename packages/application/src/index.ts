@@ -190,7 +190,7 @@ export type {
   OperatorCommand,
   OperatorMessage,
 } from "./ports/operator-chat-store.js";
-export { isCepDocument, WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
+export { WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
 export type {
   OtpCheck,
   OtpRequest,
@@ -521,10 +521,7 @@ export {
   planFromMessage,
   planIdFor,
 } from "./use-cases/plan-from-message.js";
-export {
-  CEP_NEEDS_SESSION,
-  processNextOperatorCommand,
-} from "./use-cases/process-next-operator-command.js";
+export { processNextOperatorCommand } from "./use-cases/process-next-operator-command.js";
 export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";

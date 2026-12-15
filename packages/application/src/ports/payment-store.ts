@@ -118,10 +118,5 @@ export interface PaymentStore {
   claimReminder(id: string, now: Date): Promise<boolean>;
   finishReminder(id: string, status: "accepted" | "unknown"): Promise<void>;
   attendance(id: string, value: Attendance): Promise<boolean>;
-  evidenceEvent(id: string): Promise<PaymentEvent | null>;
   recheck(id: string, now: Date): Promise<void>;
-  attachEvidence(
-    id: string,
-    evidence: NonNullable<Charge["evidence"]>,
-  ): Promise<"attached" | "duplicate" | "unavailable">;
 }

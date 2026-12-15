@@ -3,7 +3,6 @@ import type { Db } from "mongodb";
 import { chargeOperations } from "./charges.js";
 import type { Scope } from "./documents.js";
 import { eventOperations } from "./events.js";
-import { evidenceOperations } from "./evidence.js";
 import { flowOperations } from "./flow.js";
 import { ensurePaymentIndexes, paymentCollections } from "./indexes.js";
 import { lifecycleOperations } from "./lifecycle.js";
@@ -25,7 +24,6 @@ export async function openPaymentStore(
     ...eventOperations(context),
     ...notificationOperations(context),
     ...reminderOperations(context),
-    ...evidenceOperations(context),
     ...flowOperations(context),
   };
 }

@@ -334,8 +334,6 @@ async function fixture() {
     chat: {
       enqueue: vi.fn(async () => "queued" as const),
       claim: vi.fn(async () => null),
-      authorized: vi.fn(async () => false),
-      signOut: vi.fn(async () => {}),
       finish: vi.fn(async () => {}),
     },
   };

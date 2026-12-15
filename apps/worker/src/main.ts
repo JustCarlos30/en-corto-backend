@@ -1,8 +1,6 @@
-import { createCepVerifier } from "@encorto/adapter-cep";
 import {
   createKapsoPatientSender,
   createKapsoTemplateSender,
-  createMediaDownloader,
   operatorDirectory,
 } from "@encorto/adapter-kapso";
 import { createProposalInterpreter } from "@encorto/adapter-llm";
@@ -44,7 +42,7 @@ import { templatesEnabled } from "./tasks/templates.js";
 
 type WorkerConfig = ReturnType<typeof readWorkerConfig>;
 
-// Construye los adapters de pagos (PEY, LLM, medios, CEP, recordatorios).
+// Construye los adapters de pagos (PEY, LLM, recordatorios).
 function paymentFlows(
   cfg: WorkerConfig,
   store: PaymentStore,
@@ -79,15 +77,8 @@ function paymentFlows(
           })
         : createPreviewPeyGateway(),
     llm: config.llm ? createProposalInterpreter(config.llm) : undefined,
-    download: createMediaDownloader({
-      apiKey: kapsoApiKey,
-      phoneNumberId: business.phoneNumberId,
-      hosts: config.mediaHosts,
-    }),
-    verifyCep: createCepVerifier(),
     simulated: cfg.mode === "preview",
     reminderTemplate: config.reminderTemplate,
-    cep: config.cep,
     sendReminder: async (phone) => {
       if (!config.reminderTemplate || !kapsoApiKey) return false;
       const sender = createKapsoTemplateSender({
@@ -367,15 +358,6 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
-    // XML del CEP por WhatsApp, también ruteado al consultorio de la operadora.
-    const evidence =
-      payments &&
-      (async (task: ChatTask, allowed: () => Promise<boolean>) => {
-        const businessId = registry?.get(task.operatorId)?.businessId;
-        return businessId
-          ? (await tenantFlows(businessId)).evidence(task, allowed)
-          : payments.evidence(task, allowed);
-      });
     // Chat de la app (D6): el asistente de la operadora vive aquí.
     const appChat =
       v1 && business && outbox
@@ -456,7 +438,6 @@ async function main() {
                   : Promise.resolve(false),
               operator: operatorPointer(business.origin),
               stranger: strangerPointer,
-              ...(evidence ? { evidence } : {}),
             }),
           }
         : {}),

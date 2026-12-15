@@ -1,4 +1,3 @@
-export { createMediaDownloader } from "./media.js";
 export {
   createLoginDecoder,
   createOperatorDecoder,

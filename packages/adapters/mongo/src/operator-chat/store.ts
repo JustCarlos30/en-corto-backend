@@ -1,11 +1,9 @@
 import {
-  type ChatTask,
   type OperatorChatStore,
   type TestMode,
   WA_MESSAGE_ID,
 } from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
-import type { LoginRequest } from "../business-access/records.js";
 import { ensureChatIndexes } from "./indexes.js";
 import {
   type ChatRecord,
@@ -24,7 +22,9 @@ type PointerRecord = {
   purgeAt: Date;
 };
 
-// Cola de comandos del operador autorizada por el grant de sesión vigente.
+// Cola de mensajes al WhatsApp del consultorio de operadoras y números sin
+// cita (D16): solo quién y cuándo; el worker contesta dónde está la app. Nada
+// de lo que llega aquí se ejecuta, así que no hay grant de sesión.
 export async function openOperatorChatStore(
   db: Db,
   businessId: string,
@@ -35,7 +35,6 @@ export async function openOperatorChatStore(
   }
   const scope = { businessId, mode };
   const collection = db.collection<ChatRecord>("operator_chat_commands");
-  const grants = db.collection<LoginRequest>("business_auth_requests");
   // Cuándo se le contestó «la app está en…» a cada
   // remitente. Solo el id opaco y la hora; se purga sola.
   const pointers = db.collection<PointerRecord>("operator_chat_pointers");
@@ -75,26 +74,6 @@ export async function openOperatorChatStore(
         !Number.isFinite(now.getTime())
       )
         throw new Error("Invalid operator command");
-      const grant = await grants.findOne(
-        {
-          ...scope,
-          operatorId: message.operatorId,
-          status: "active",
-          grantId: { $type: "string" },
-          // Do not round authentication backwards: an ambiguous same-second
-          // message must not gain privileges from a later browser exchange.
-          authenticatedAt: { $type: "date", $lte: sentAt },
-          sessionExpiresAt: {
-            $gt: new Date(Math.max(now.getTime(), sentAt.getTime())),
-          },
-          purgeAt: { $gt: now },
-        },
-        {
-          sort: { authenticatedAt: -1, _id: 1 },
-          projection: { grantId: 1 },
-          timeoutMS,
-        },
-      );
       try {
         await collection.insertOne(
           {
@@ -103,13 +82,11 @@ export async function openOperatorChatStore(
             messageKey: message.messageKey,
             operatorId: message.operatorId,
             command: message.command,
-            ...(grant && message.operation
-              ? { operation: message.operation }
-              : {}),
             ...(message.waMessageId && WA_MESSAGE_ID.test(message.waMessageId)
               ? { waMessageId: message.waMessageId }
               : {}),
-            grantId: grant?.grantId ?? null,
+            // Lo de WhatsApp nunca se ejecuta: ni operación ni grant.
+            grantId: null,
             status: "queued",
             sentAt,
             createdAt: now,
@@ -155,48 +132,6 @@ export async function openOperatorChatStore(
             ...(record.waMessageId ? { waMessageId: record.waMessageId } : {}),
           }
         : null;
-    },
-    async authorized(task, now) {
-      if (!task.grantId) return false;
-      const record = await collection.findOne(
-        {
-          ...scope,
-          _id: key(task.id),
-          status: "processing",
-          operatorId: task.operatorId,
-          command: task.command,
-          grantId: task.grantId,
-          claimedAt: { $gt: new Date(now.getTime() - CLAIM_MS), $lte: now },
-          purgeAt: { $gt: now },
-        },
-        { timeoutMS },
-      );
-      if (!record) return false;
-      return (
-        (await grants.findOne(
-          {
-            ...scope,
-            status: "active",
-            operatorId: task.operatorId,
-            grantId: task.grantId,
-            authenticatedAt: { $type: "date", $lte: record.sentAt },
-            sessionExpiresAt: { $gt: now },
-            purgeAt: { $gt: now },
-          },
-          { projection: { _id: 1 }, timeoutMS },
-        )) !== null
-      );
-    },
-    async signOut(task: ChatTask, now) {
-      if (!(await store.authorized(task, now))) return;
-      await grants.updateMany(
-        { ...scope, operatorId: task.operatorId, status: "active" },
-        {
-          $set: { status: "revoked", revokedAt: now, updatedAt: now },
-          $unset: { sessionHash: "", sessionExpiresAt: "" },
-        },
-        writeOptions,
-      );
     },
     async reservePointer(operatorId, now, windowMs) {
       if (!operatorId || !Number.isFinite(now.getTime()) || !(windowMs > 0))

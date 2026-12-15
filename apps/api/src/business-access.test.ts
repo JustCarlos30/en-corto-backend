@@ -114,8 +114,6 @@ async function fixture(
     chat: {
       enqueue: vi.fn(async () => "queued" as const),
       claim: vi.fn(async () => null),
-      authorized: vi.fn(async () => false),
-      signOut: vi.fn(async () => {}),
       finish: vi.fn(async () => {}),
     },
   };
@@ -1056,7 +1054,7 @@ describe("WhatsApp solo para pacientes", () => {
     expect(api.auth.openSignupSession).not.toHaveBeenCalled();
   });
 
-  it("el XML del CEP de una operadora conserva su operación; de un desconocido no", async () => {
+  it("el XML del CEP ya no conserva su operación: de nadie (D16)", async () => {
     const api = await fixture();
     const operation = {
       kind: "media" as const,
@@ -1077,8 +1075,7 @@ describe("WhatsApp solo para pacientes", () => {
         operatorId: "operator-1",
         messageKey: "m-cep",
         sentAt: at,
-        command: "operacion",
-        operation,
+        command: "ayuda",
       },
       new Date(at),
     );
