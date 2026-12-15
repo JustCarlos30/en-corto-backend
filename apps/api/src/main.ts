@@ -16,7 +16,10 @@ import {
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
-import { composeV1, type V1Composition } from "./http/v1/compose/index.js";
+import {
+  composeV1OrUnavailable,
+  type V1Composition,
+} from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
@@ -25,8 +28,10 @@ async function main() {
   const cfg = readApiConfig(process.env);
   // API v1 (app y dashboard): sin API_V1=on no se lee ni se monta nada nuevo.
   const v1Config = readApiV1Config(process.env);
-  // Proxies delante del api (1 detrás del ALB); 0 = remoteAddress, como hoy.
+  // Proxies delante del api (2 detrás de CloudFront + ALB); 0 = remoteAddress.
   const trustProxyHops = readTrustProxyHops(process.env);
+  // Un valor equivocado junta a todos en un solo tope por IP: que se vea.
+  console.info(`api: TRUST_PROXY_HOPS=${trustProxyHops}`);
   // Se aborta al apagar: detiene el sondeador de /v1/events.
   const shutdownController = new AbortController();
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
@@ -67,9 +72,11 @@ async function main() {
     // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
     const panel = business && operators && authStore && payments;
     // /v1 para la app móvil y el dashboard (docs/api/DECISIONS.md).
-    const v1: V1Composition | undefined =
+    // Si sus colecciones no abren, /v1 responde 503 y el api sigue arriba
+    // (webhooks de pey y Kapso incluidos): ver v1StartupFailure en el log.
+    const v1Composed =
       v1Config && business
-        ? await composeV1({
+        ? await composeV1OrUnavailable({
             mongo,
             mode: cfg.mode,
             business,
@@ -84,12 +91,15 @@ async function main() {
             trustProxyHops,
           })
         : undefined;
+    const v1: V1Composition | undefined =
+      v1Composed === "unavailable" ? undefined : v1Composed;
     v1?.start(shutdownController.signal);
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
       ...(trustProxyHops > 0 ? { trustProxyHops } : {}),
       ...(v1 ? { v1: v1.deps } : {}),
+      ...(v1Composed === "unavailable" ? { v1Unavailable: true } : {}),
       ...(payments && decodePayment
         ? {
             payments: {

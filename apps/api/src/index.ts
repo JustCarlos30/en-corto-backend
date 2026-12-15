@@ -21,7 +21,7 @@ import {
   type Route,
 } from "./http/types.js";
 import { V1_OPERATIONS } from "./http/v1/registry.js";
-import { v1Route } from "./http/v1/router.js";
+import { v1Route, v1UnavailableRoute } from "./http/v1/router.js";
 
 export type { BusinessApiAccess } from "./business-access.js";
 export type {
@@ -70,6 +70,9 @@ export function createApi(deps: ApiDependencies) {
   // /v1 solo existe si la composición lo pide; acepta la cookie del panel
   // cuando hay business, y siempre el bearer de la app.
   if (deps.v1) routes.push(v1Route(deps.v1, V1_OPERATIONS, clock, sessions));
+  // API_V1=on pero sus colecciones no abrieron: /v1 responde 503 y lo demás
+  // (webhooks de pey y Kapso, panel) sigue arriba.
+  else if (deps.v1Unavailable) routes.push(v1UnavailableRoute());
   if (deps.business && sessions) {
     routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
     if (deps.panel) {
