@@ -18,19 +18,15 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       return true;
     }
     const message = deps.business?.decodeOperator(raw, req.headers, receivedAt);
-    // Paciente con cita abierta (flujo de cita): va a su conversación, no al
-    // bot de ventas. Si el número es de una operadora que se prueba a sí misma,
-    // solo se enrutan los botones del paciente y un celular de 10 dígitos.
+    // Paciente con cita abierta (flujo de cita, incluida una invitación por
+    // entregar): va a su conversación. Gana aunque el número también sea de
+    // una operadora (quien se prueba a sí misma como cliente, D24): todo lo
+    // que escriba (botones, texto, dígitos) es del cliente y no recibe el
+    // aviso de dónde está la app. Sin cita abierta, operadora como siempre.
     const patient = deps.patients?.decode(raw, req.headers, receivedAt);
     if (patient && deps.patients) {
       const owner = await deps.patients.owner(patient.phone);
-      const fromOperator = deps.patients.isOperator(patient.phone);
-      if (
-        owner &&
-        (!fromOperator ||
-          patient.input.kind === "button" ||
-          /^[\d\s+-]{10,16}$/.test(patient.input.text))
-      ) {
+      if (owner) {
         const status = await deps.patients.enqueue(
           {
             id: patient.messageKey,
@@ -43,8 +39,8 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         reply(res, 200, { status });
         return true;
       }
-      // Paciente del consultorio sin cita abierta (o una operadora que se
-      // escribe a sí misma): no entra a ninguna conversación, pero su mensaje
+      // Paciente del consultorio sin cita abierta (o una operadora sin cita
+      // abierta como cliente): no entra a ninguna conversación, pero su mensaje
       // abre la ventana de 24 h de WhatsApp. Solo la hora, sin texto; lo
       // demás sigue igual que antes. Una falla aquí no frena el webhook.
       await recordWindow(deps.patients, owner, patient, receivedAt);

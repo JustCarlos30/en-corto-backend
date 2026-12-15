@@ -23,6 +23,8 @@ export function flowOperations({
 }: PaymentContext): Pick<
   PaymentStore,
   | "offer"
+  | "markOfferPending"
+  | "pendingOffers"
   | "activeFlow"
   | "advanceFlow"
   | "startPayment"
@@ -52,6 +54,59 @@ export function flowOperations({
         after,
       );
     },
+    async markOfferPending(id, pending, now) {
+      if (pending)
+        return (
+          (
+            await charges.updateOne(
+              {
+                _id: key(id),
+                ...scope,
+                status: "offered",
+                "flow.step": "offer",
+              },
+              {
+                $set: {
+                  "flow.offerPending": true,
+                  "flow.updatedAt": now.toISOString(),
+                },
+              },
+              options,
+            )
+          ).matchedCount === 1
+        );
+      // Desmarcar es el «reclamo»: solo quien la quita la manda.
+      return (
+        (
+          await charges.updateOne(
+            { _id: key(id), ...scope, "flow.offerPending": true },
+            { $unset: { "flow.offerPending": "" } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async pendingOffers(now) {
+      // appointmentAt guarda la zona que escribió la operadora: se compara
+      // como instante. Usa el índice { businessId, mode, status, … }.
+      return (
+        await charges
+          .find({
+            ...scope,
+            status: "offered",
+            "flow.step": "offer",
+            "flow.offerPending": true,
+            attendance: { $ne: "cancelled" },
+          })
+          .limit(200)
+          .toArray()
+      )
+        .filter((c) => Date.parse(c.appointmentAt) > now.getTime())
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .slice(0, 50);
+    },
     async activeFlow(phone) {
       if (!/^\d{10}$/.test(phone)) return null;
       return charges.findOne(
@@ -73,6 +128,8 @@ export function flowOperations({
                 ...(confirmed ? { "flow.confirmed": confirmed } : {}),
                 ...charge,
               },
+              // El paciente ya está en la conversación: nada pendiente.
+              $unset: { "flow.offerPending": "" },
             },
             options,
           )

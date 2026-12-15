@@ -44,11 +44,17 @@ export function lifecycleOperations({
             {
               _id: key(charge.id),
               ...scope,
-              status: { $in: ["sending", "pending", "unknown", "expired"] },
               approvedAt: { $type: "string" },
               $or: [
-                { transactionId: event.transactionId },
-                { transactionId: { $exists: false } },
+                {
+                  status: { $in: ["sending", "pending", "unknown", "expired"] },
+                  $or: [
+                    { transactionId: event.transactionId },
+                    { transactionId: { $exists: false } },
+                  ],
+                },
+                // Cancelado con cobro CoDi ya creado (D24): un pago real cuenta.
+                { status: "cancelled", transactionId: event.transactionId },
               ],
             },
             {

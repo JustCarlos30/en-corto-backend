@@ -71,8 +71,15 @@ export function readApiV1Config(env: Env) {
     throw new Error("Revisa APP_RATE_SECRET");
   // Entrar con correo, solo usuarios de prueba (D23). Solo la lee el api.
   const testLoginUsers = readTestLoginUsers(env);
+  // D26: cómo le llega la invitación al cliente. Solo importa si hay un
+  // nombre de plantilla de invitación (las mismas variables del worker).
+  const clientChannel: "template" | "window" =
+    env.KAPSO_TEMPLATE_CITA?.trim() || env.KAPSO_TEMPLATE_CITA_HOY?.trim()
+      ? "template"
+      : "window";
   return {
     otpSecret: otpSecret(env),
+    clientChannel,
     /** Sin ella, los topes usan KAPSO_WEBHOOK_SECRET (como `reserveExchange`). */
     ...(rateSecret ? { rateSecret } : {}),
     corsOrigins: corsOrigins(env),

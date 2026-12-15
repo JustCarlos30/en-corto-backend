@@ -73,6 +73,8 @@ export function composeV1Resources(d: {
   accounts?: AppProfileStore;
   /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
   platformClabe?: PlatformClabe;
+  /** Cómo le llega la invitación al cliente (D26). */
+  clientChannel?: "template" | "window";
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
   connections?: {
     config: ConnectionsConfig;
@@ -144,12 +146,13 @@ export function composeV1Resources(d: {
     payments: {
       open: async (businessId) => (await tenant(businessId)).history,
     },
-    me: d.accounts
-      ? {
-          accounts: d.accounts,
-          ...(d.platformClabe ? { platformClabe: d.platformClabe } : {}),
-        }
-      : {},
+    me: {
+      ...(d.accounts ? { accounts: d.accounts } : {}),
+      ...(d.accounts && d.platformClabe
+        ? { platformClabe: d.platformClabe }
+        : {}),
+      ...(d.clientChannel ? { clientChannel: d.clientChannel } : {}),
+    },
     memory: { open: async (businessId) => (await tenant(businessId)).memory },
     soul: { open: async (businessId) => (await tenant(businessId)).soul },
     connections: {

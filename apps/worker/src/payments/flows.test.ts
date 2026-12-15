@@ -245,7 +245,10 @@ describe("Recordar sin plantilla aprobada (flows.ts)", () => {
   }) => {
     const scheduleReminder = vi.fn(async () => true);
     const flows = createPaymentFlows({
-      store: { scheduleReminder } as unknown as PaymentStore,
+      store: {
+        scheduleReminder,
+        get: vi.fn(async () => ({ id: "a1b2c3d4e5f60718", status: "pending" })),
+      } as unknown as PaymentStore,
       gateway: { create: vi.fn(), get: vi.fn(async () => null) },
       simulated: false,
       now: () => now,

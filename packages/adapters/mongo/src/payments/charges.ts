@@ -1,4 +1,4 @@
-import type { PaymentStore } from "@encorto/application";
+import { CANCELLABLE_STATUSES, type PaymentStore } from "@encorto/application";
 import { duplicate, options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
@@ -86,11 +86,33 @@ export function chargeOperations({
       );
     },
     async cancel(id, operatorId) {
+      // Una sola escritura: el cobro queda cancelado y, si tenía
+      // conversación con el cliente, se cierra sin invitación pendiente (D24).
       return (
         (
           await charges.updateOne(
-            { _id: key(id), ...scope, operatorId, status: "draft" },
-            { $set: { status: "cancelled", attendance: "cancelled" } },
+            {
+              _id: key(id),
+              ...scope,
+              operatorId,
+              status: { $in: [...CANCELLABLE_STATUSES] },
+            },
+            [
+              {
+                $set: {
+                  status: "cancelled",
+                  attendance: "cancelled",
+                  flow: {
+                    $cond: [
+                      { $eq: [{ $type: "$flow" }, "object"] },
+                      { $mergeObjects: ["$flow", { step: "closed" }] },
+                      "$$REMOVE",
+                    ],
+                  },
+                },
+              },
+              { $unset: ["flow.offerPending", "flow.slots"] },
+            ],
             options,
           )
         ).modifiedCount === 1

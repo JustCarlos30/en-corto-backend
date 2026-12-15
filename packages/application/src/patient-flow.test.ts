@@ -362,6 +362,7 @@ describe("approve with the patient flow", () => {
       patients: vi.fn(async () => [base.patient]),
       offer: vi.fn(async () => offered),
       approve: vi.fn(),
+      list: vi.fn(async () => []),
     } as unknown as PaymentStore;
     const gateway = {
       create: vi.fn(),

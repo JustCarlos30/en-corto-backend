@@ -102,8 +102,6 @@ export interface ApiDependencies {
     ): { phone: string; messageKey: string; input: PatientInput } | null;
     /** Consultorio con cita abierta para ese teléfono (10 dígitos). */
     owner(phone: string): Promise<string | undefined>;
-    /** ¿Ese teléfono es de una operadora? Entonces solo se enrutan sus botones. */
-    isOperator(phone: string): boolean;
     enqueue(
       message: {
         id: string;

@@ -1,9 +1,13 @@
 // Aprobación, cancelación, reconciliación y estado de cobros existentes.
 import { type Charge, formatPesos } from "@encorto/domain";
 import type { CreationResult } from "../../ports/payment-gateway.js";
-import { unreachableText } from "../../use-cases/patient-channel.js";
+import type { PaymentStore } from "../../ports/payment-store.js";
+import { cancelBlocked, cancelledText } from "../../use-cases/app-charges.js";
+import { pendingOfferText } from "../../use-cases/patient-channel.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
+import { formatWhen } from "./drafts.js";
+import { statusLabel } from "./schedule.js";
 
 // Las cuatro operaciones comparten la misma forma: una lista de IDs.
 type ByIds = OperationOf<"approve" | "cancel" | "status" | "recheck">;
@@ -24,6 +28,16 @@ export async function approveCharges(
       lines.push(
         `⚠️ ${who} no tiene permiso para cobros. Dale de alta con permiso y vuelve a pedirlo.`,
       );
+      continue;
+    }
+    // Reintento de la misma cita: no se crea un segundo cobro (D24).
+    const twin =
+      existing?.status === "draft"
+        ? await liveTwin(d.store, existing)
+        : undefined;
+    if (existing && twin) {
+      await d.store.cancel(existing.id, existing.operatorId);
+      lines.push(await sameAppointment(twin, d));
       continue;
     }
     if (d.offer) {
@@ -76,27 +90,126 @@ async function offerCharge(
     : `*$${formatPesos(charge.amountMinor)}*`;
   const sent = await offer(charge);
   // Sin plantilla y fuera de la ventana de 24 h: no se intentó y se dice por
-  // qué. La cita queda ofrecida: si el paciente escribe, el flujo le contesta
-  // con la misma invitación.
-  if (typeof sent === "object")
-    return `⚠️ ${unreachableText(charge.patient.alias, sent.reason)}`;
+  // qué. La invitación queda pendiente en el cobro y el worker la manda en
+  // cuanto el cliente escriba (D24).
+  if (typeof sent === "object") {
+    await d.store.markOfferPending(charge.id, true, d.now());
+    return `⚠️ ${pendingOfferText(charge.patient.alias, sent.reason)}`;
+  }
   return sent
     ? `📨 Le mandé a ${who} su cita para apartarla (${amount}). Elige cómo pagar por CoDi; te aviso cuando caiga.`
     : `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;
 }
 
+/**
+ * Cobros que cuentan como «ya cobrada esa cita»: la invitación o el cobro
+ * siguen vivos y sin pagar. `rejected`, `expired` y `cancelled` no: ahí sí
+ * se puede mandar uno nuevo.
+ */
+const LIVE_UNPAID = new Set(["offered", "sending", "pending", "unknown"]);
+
+/**
+ * Otro cobro vivo sin pagar del mismo cliente para la misma cita (mismo
+ * instante, aunque la zona venga escrita distinto). Lo usan la preparación
+ * del plan y la ejecución: un reintento nunca crea un segundo cobro (D24).
+ */
+export async function liveTwin(
+  store: Pick<PaymentStore, "list">,
+  charge: Pick<Charge, "id" | "patient" | "appointmentAt">,
+): Promise<Charge | undefined> {
+  const at = Date.parse(charge.appointmentAt);
+  if (!Number.isFinite(at)) return undefined;
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const rows = await store.list({
+    phone: charge.patient.phone,
+    from: day(at - 86_400_000),
+    to: day(at + 86_400_000),
+    limit: 50,
+  });
+  return rows
+    .filter(
+      (c) =>
+        c.id !== charge.id &&
+        LIVE_UNPAID.has(c.status) &&
+        Date.parse(c.appointmentAt) === at,
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+}
+
+/** Ya había cobro para esa cita: se reofrece o se dice en qué va. */
+export async function sameAppointment(
+  twin: Charge,
+  d: OperationContext,
+): Promise<string> {
+  const head = `*${twin.patient.alias}* ya tiene un cobro para su cita del ${formatWhen(twin.appointmentAt)}; no creé otro.`;
+  if (twin.status === "offered") {
+    const again = await reofferCharge(twin, d);
+    // Si la invitación no salió, el paso se ve como aviso (⚠️ al inicio).
+    return again.startsWith("⚠️ ")
+      ? `⚠️ ${head} ${again.slice(3)}`
+      : `${head} ${again}`;
+  }
+  return `${head} Va en «${statusLabel(twin.status)}».`;
+}
+
+/**
+ * Reenvía la invitación de un cobro `offered` cuyo cliente aún no la contesta
+ * (`Recordar` y reintentos, D24). Mismo canal que al aprobar: plantilla →
+ * ventana de 24 h → queda pendiente y sale en cuanto el cliente escriba.
+ */
+export async function reofferCharge(
+  charge: Charge,
+  d: OperationContext,
+): Promise<string> {
+  const who = `*${charge.patient.alias}*`;
+  if (charge.flow?.step !== "offer")
+    return `${who} ya recibió su invitación y está eligiendo cómo pagar; no se la reenvío.`;
+  if (Date.parse(charge.appointmentAt) <= d.now().getTime())
+    return `⚠️ No le reenvié la invitación a ${who}: la cita ya pasó.`;
+  const patient = (await d.store.patients(charge.patient.phone))[0];
+  if (!patient?.consent)
+    return `⚠️ ${who} no tiene permiso para mensajes y cobros. Dale de alta con permiso y vuelve a pedirlo.`;
+  if (!d.offer)
+    return `⚠️ No le reenvié la invitación a ${who}: los mensajes a clientes no están activados en tu negocio.`;
+  const sent = await d.offer(charge);
+  if (typeof sent === "object") {
+    await d.store.markOfferPending(charge.id, true, d.now());
+    return `⚠️ ${pendingOfferText(charge.patient.alias, sent.reason)}`;
+  }
+  if (!sent)
+    return `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;
+  await d.store.markOfferPending(charge.id, false, d.now());
+  return `📨 Le reenvié a ${who} la invitación de su cita del ${formatWhen(charge.appointmentAt)}. Te aviso cuando pague.`;
+}
+
+/**
+ * Cancela cobros sin pagar (`CANCELLABLE_STATUSES`, D24): el paso «Cancelar»
+ * de un plan aprobado. Cierra el flujo del cliente; un pago verificado nunca.
+ */
 export async function cancelCharges(
   op: ByIds,
   { store, task }: OperationContext,
 ): Promise<string> {
-  return (
-    await Promise.all(
-      op.ids.map(
-        async (id) =>
-          `${id}: ${(await store.cancel(id, task.operatorId)) ? "propuesta cancelada" : "no cancelado; un push enviado no se revoca aquí"}.`,
-      ),
-    )
-  ).join("\n");
+  const lines: string[] = [];
+  for (const id of op.ids) {
+    const charge = await store.get(id);
+    if (!charge) {
+      lines.push("⚠️ No encontré ese cobro.");
+      continue;
+    }
+    const blocked = cancelBlocked(charge, task.operatorId);
+    if (blocked) {
+      lines.push(`⚠️ *${charge.patient.alias}*: ${blocked}`);
+      continue;
+    }
+    const before = { status: charge.status, patient: charge.patient };
+    lines.push(
+      (await store.cancel(id, task.operatorId))
+        ? cancelledText(before)
+        : `⚠️ No cancelé el cobro de *${charge.patient.alias}*: cambió mientras tanto. Revisa su estado.`,
+    );
+  }
+  return lines.join("\n");
 }
 
 export async function recheckCharges(

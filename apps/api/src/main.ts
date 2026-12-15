@@ -206,17 +206,6 @@ async function main() {
             patients: {
               decode: createPatientDecoder(business),
               owner: (phone: string) => mongo.patientOwner(phone),
-              // Una operadora puede estar dada de alta como 52… o como 521….
-              isOperator: (phone: string) =>
-                [`52${phone}`, `521${phone}`].some((form) => {
-                  const [entry] = operatorDirectory(
-                    business.businessId,
-                    business.phoneNumberId,
-                    [form],
-                    canonical,
-                  );
-                  return entry ? (registry?.has(entry[0]) ?? false) : false;
-                }),
               enqueue: async (message, now) =>
                 (await mongo.openPatientInbox()).enqueue(message, now),
               // Ventana de 24 h: un paciente sin cita abierta que escribe

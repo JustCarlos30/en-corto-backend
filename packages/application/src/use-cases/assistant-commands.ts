@@ -131,7 +131,9 @@ export async function runPlanSteps(
               kind: "approve",
               ids: prepared.charges.map((c) => c.id),
             });
-    } else if (step.kind === "remind")
+    } else if (step.kind === "cancel")
+      result = await run({ kind: "cancel", ids: [step.chargeId] });
+    else if (step.kind === "remind")
       result = await run({ kind: "remind", id: step.id, at: step.at });
     else if (step.kind === "attendance")
       result = await run({

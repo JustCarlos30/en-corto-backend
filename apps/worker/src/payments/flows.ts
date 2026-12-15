@@ -1,6 +1,7 @@
 import {
   type Charge,
   type ChatTask,
+  deliverPendingOffers,
   executeAssistantOperation,
   executeOperation,
   freeSlots,
@@ -334,6 +335,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
         ...patient,
         ...(assistant ? { plans: assistant } : {}),
       }).catch(() => undefined);
+      // Invitaciones que no salieron por la ventana cerrada: en cuanto el
+      // cliente escribe (o hay plantilla), salen una sola vez (D24).
+      await deliverPendingOffers(patient).catch(() => 0);
       // Comprobante al paciente y recordatorio del día anterior.
       for (const charge of await store.receipts(now()))
         await sendReceipt(patient, charge);

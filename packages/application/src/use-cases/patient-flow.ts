@@ -28,7 +28,11 @@ import type {
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { FlowChange, PaymentStore } from "../ports/payment-store.js";
-import { type PatientPurpose, patientChannel } from "./patient-channel.js";
+import {
+  type PatientPurpose,
+  patientChannel,
+  WINDOW_CLOSED_TODAY_ONLY_REASON,
+} from "./patient-channel.js";
 
 /** IDs de los botones del paciente; la API solo enruta estos. */
 export const PATIENT_BUTTONS = {
@@ -72,6 +76,61 @@ const offerParams = (c: Charge, clinic: string) => [
   formatWhen(c.appointmentAt),
   amountText(c),
 ];
+
+/** Zona del negocio: hora del centro de México, como `formatWhen`. */
+const BUSINESS_TZ = "America/Mexico_City";
+const dayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: BUSINESS_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const timeFormat = new Intl.DateTimeFormat("es-MX", {
+  timeZone: BUSINESS_TZ,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+/** AAAA-MM-DD del instante en la zona del negocio. */
+export const businessDay = (at: Date) => dayFormat.format(at);
+/** «17:00»: solo la hora, para plantillas que ya dicen «hoy» o «mañana». */
+export const businessTime = (iso: string) => timeFormat.format(new Date(iso));
+
+/**
+ * Qué día es la cita respecto a ahora, en la zona del negocio: `today` (y aún
+ * no pasa), `tomorrow` u `other`. Decide qué plantilla de hora sirve (D25).
+ */
+export function appointmentDay(
+  appointmentAt: string,
+  now: Date,
+): "today" | "tomorrow" | "other" {
+  const at = Date.parse(appointmentAt);
+  if (!Number.isFinite(at) || at <= now.getTime()) return "other";
+  const day = businessDay(new Date(at));
+  if (day === businessDay(now)) return "today";
+  // Mañana: el día del negocio siguiente (sin horario de verano desde 2022).
+  if (day === businessDay(new Date(now.getTime() + 86_400_000)))
+    return "tomorrow";
+  return "other";
+}
+
+/**
+ * Plantilla de la invitación: `apartar` si está configurada; si no, la de
+ * citas de HOY solo cuando la cita es hoy y aún no pasa. Nunca la de hoy para
+ * otro día (su texto dice «hoy a las»).
+ */
+function offerTemplate(
+  d: Pick<PatientFlowDeps, "send" | "now">,
+  c: Charge,
+): "apartar" | "apartarHoy" | undefined {
+  if (d.send.hasTemplate("apartar")) return "apartar";
+  if (
+    d.send.hasTemplate("apartarHoy") &&
+    appointmentDay(c.appointmentAt, d.now()) === "today"
+  )
+    return "apartarHoy";
+  return undefined;
+}
 
 /** Pregunta que corresponde a cada paso; se repite si la respuesta no aplica. */
 export function promptFor(
@@ -360,22 +419,28 @@ export async function offerToPatient(
   c: Charge,
 ): Promise<boolean | PatientUnreachable> {
   if (d.simulated) return true;
-  const channel = await patientChannel(
-    d,
-    c.patient.phone,
-    d.send.hasTemplate("apartar"),
-  );
+  const template = offerTemplate(d, c);
+  const channel = await patientChannel(d, c.patient.phone, Boolean(template));
   if (channel.kind === "none") {
     d.skipped?.("offer");
-    return { reason: channel.reason };
+    // Hay plantilla, pero solo para citas de hoy: se dice tal cual (D25).
+    return {
+      reason: d.send.hasTemplate("apartarHoy")
+        ? WINDOW_CLOSED_TODAY_ONLY_REASON
+        : channel.reason,
+    };
   }
   const clinic = await d.clinic(c);
   try {
-    if (channel.kind === "template")
+    // «Sí, confirmo» lleva el mismo payload que «Confirmar y apartar»: el
+    // flujo sigue con anticipo/total y CoDi como mensajes libres (D25).
+    if (channel.kind === "template" && template)
       return await d.send.sendTemplate(
         c.patient.phone,
-        "apartar",
-        offerParams(c, clinic),
+        template,
+        template === "apartar"
+          ? offerParams(c, clinic)
+          : [firstName(c), clinic, businessTime(c.appointmentAt)],
         [B.pagar, B.cambiar],
       );
     await d.send.send(c.patient.phone, promptFor("offer", c, clinic));
@@ -431,7 +496,94 @@ export async function handlePatientMessage(
     return true;
   }
   await reply(promptFor(from, charge, clinic));
+  // La invitación que estaba pendiente acaba de salir como respuesta (D24).
+  if (from === "offer" && charge.flow.offerPending && !d.simulated)
+    await d.store
+      .markOfferPending(charge.id, false, d.now())
+      .catch(() => false);
   return true;
+}
+
+/** «La misma invitación»: cliente, instante de la cita y montos. */
+const offerKey = (c: Charge) =>
+  JSON.stringify([
+    c.patient.phone,
+    Date.parse(c.appointmentAt),
+    c.amountMinor,
+    c.depositMinor ?? 0,
+    total(c),
+  ]);
+
+/**
+ * Worker (D24): manda las invitaciones a apartar que no salieron por la
+ * ventana cerrada, en cuanto se puede (el cliente escribió o ya hay plantilla
+ * aprobada). Solo cobros `offered` en el paso `offer`, con cita futura, sin
+ * cancelar y con permiso; cada una una sola vez (desmarcar es el reclamo), en
+ * orden de cita, y un duplicado idéntico (mismo cliente, hora y monto) no se
+ * manda. Con la ventana cerrada no hace nada ni deja log. Devuelve cuántas
+ * salieron.
+ */
+export async function deliverPendingOffers(
+  d: Pick<
+    PatientFlowDeps,
+    "store" | "send" | "clinic" | "simulated" | "now" | "window"
+  >,
+): Promise<number> {
+  const now = d.now();
+  const byPhone = new Map<string, Charge[]>();
+  for (const c of await d.store.pendingOffers(now)) {
+    if (
+      c.status !== "offered" ||
+      c.flow?.step !== "offer" ||
+      !c.flow.offerPending ||
+      c.attendance === "cancelled" ||
+      !(Date.parse(c.appointmentAt) > now.getTime())
+    )
+      continue;
+    byPhone.set(c.patient.phone, [...(byPhone.get(c.patient.phone) ?? []), c]);
+  }
+  let sent = 0;
+  for (const [phone, offers] of byPhone) {
+    const [first] = offers;
+    if (!first) continue;
+    // BAJA o sin permiso: nunca se manda y no queda nada pendiente.
+    if (!(await hasConsent(d.store, first))) {
+      for (const c of offers)
+        await d.store.markOfferPending(c.id, false, now).catch(() => false);
+      continue;
+    }
+    // Con ventana cerrada, solo si alguna sale por plantilla.
+    const channel = await patientChannel(
+      d,
+      phone,
+      offers.some((c) => offerTemplate(d, c)),
+    );
+    if (channel.kind === "none") continue;
+    // Las invitaciones que ya salieron (sin marca) cuentan como enviadas.
+    const delivered = new Set(
+      (await d.store.list({ phone, status: "offered", limit: 50 }))
+        .filter((c) => c.flow?.step === "offer" && !c.flow.offerPending)
+        .map(offerKey),
+    );
+    for (const c of offers.sort(
+      (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+    )) {
+      if (!(await d.store.markOfferPending(c.id, false, now))) continue;
+      const key = offerKey(c);
+      if (delivered.has(key)) continue;
+      delivered.add(key);
+      const result = await offerToPatient(d, c);
+      if (typeof result === "object") {
+        // La ventana se cerró a medio camino: queda pendiente otra vez.
+        await d.store.markOfferPending(c.id, true, now).catch(() => false);
+        break;
+      }
+      // WhatsApp no la aceptó: no se reintenta sola (el cobro sigue
+      // ofrecido; «Recuérdale» la vuelve a intentar).
+      if (result) sent++;
+    }
+  }
+  return sent;
 }
 
 const pickCharge = (change: FlowChange) => ({
@@ -624,11 +776,16 @@ export async function sendConfirmation(
   if (!(await hasConsent(d.store, c))) return false;
   if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
   if (d.simulated) return true;
-  const channel = await patientChannel(
-    d,
-    c.patient.phone,
-    d.send.hasTemplate("recordatorio"),
-  );
+  // Las plantillas dicen «mañana a las» o «hoy a las»: solo la que corresponde
+  // al día de la cita, y la variable es solo la hora (D25).
+  const day = appointmentDay(c.appointmentAt, d.now());
+  const template =
+    day === "tomorrow" && d.send.hasTemplate("recordatorio")
+      ? "recordatorio"
+      : day === "today" && d.send.hasTemplate("recordatorioHoy")
+        ? "recordatorioHoy"
+        : undefined;
+  const channel = await patientChannel(d, c.patient.phone, Boolean(template));
   if (channel.kind === "none") {
     d.skipped?.("confirmation");
     await tell(d, c, "patient_unreachable");
@@ -636,11 +793,11 @@ export async function sendConfirmation(
   }
   const clinic = await d.clinic(c);
   try {
-    if (channel.kind === "template")
+    if (channel.kind === "template" && template)
       return await d.send.sendTemplate(
         c.patient.phone,
-        "recordatorio",
-        [firstName(c), clinic, formatWhen(c.appointmentAt)],
+        template,
+        [firstName(c), clinic, businessTime(c.appointmentAt)],
         [B.vengo, B.cambiar],
       );
     await d.send.send(c.patient.phone, promptFor("remind", c, clinic));

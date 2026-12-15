@@ -67,6 +67,18 @@ describe("payment evidence", () => {
     expect(paymentMatches({ ...charge, status: "expired" }, event, tx)).toBe(
       true,
     );
+    // D24: cancelado con cobro CoDi ya creado, solo con su transacción.
+    expect(
+      paymentMatches(
+        { ...charge, status: "cancelled", transactionId: "transaction" },
+        event,
+        tx,
+      ),
+    ).toBe(true);
+    const { transactionId: _t, ...withoutTx } = charge;
+    expect(
+      paymentMatches({ ...withoutTx, status: "cancelled" }, event, tx),
+    ).toBe(false);
     for (const mutation of [
       { amountMinor: 50001 },
       { currency: "USD" },

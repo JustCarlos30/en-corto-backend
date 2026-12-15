@@ -533,10 +533,15 @@ paths:
       tags: [charges]
       summary: Cancela un cobro que aún no se paga (igual que el comando Cancelar).
       description: |
-        Solo borradores y solo quien lo preparó. El api no escribe cobros: el
-        pedido se encola y lo ejecuta el worker. Se espera hasta ~4 s; si el
-        worker no alcanza, responde 202 con el estado actual y el cambio llega
-        después como `charge.updated` en /events.
+        Solo quien lo preparó y solo cobros sin pagar: `draft`, `offered`,
+        `pending`, `unknown`, `rejected` o `expired` (D24). Cierra la
+        conversación del cliente y quita la invitación pendiente. Si ya había
+        un cobro CoDi en pey (`pending`, `unknown`, `expired`), no se retira
+        del banco del cliente: si lo paga, el pago se verifica igual y se
+        avisa como siempre; nunca se cobra dos veces. El api no escribe
+        cobros: el pedido se encola y lo ejecuta el worker. Se espera hasta
+        ~4 s; si el worker no alcanza, responde 202 con el estado actual y el
+        cambio llega después como `charge.updated` en /events.
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
@@ -553,7 +558,12 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: Ya está pagado, vencido o cancelado.
+          description: |
+            No se puede cancelar; `error.message` dice por qué: «Ese cobro ya
+            se pagó; no se puede cancelar.» (`verified`), «Ese cobro ya estaba
+            cancelado.», «Ese cobro se está enviando al banco en este momento;
+            intenta de nuevo en un minuto.» (`sending`) o «Solo quien preparó
+            el cobro puede cancelarlo.».
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -601,7 +611,15 @@ paths:
         Pasos de formulario (además de `Cobrar`, `Paciente`, `Recuerda`,
         `Evento`):
         - `Recordar <chargeId> | <fecha ISO con zona>` y
-          `Asistencia <chargeId> | asistio|falto|cancelada`.
+          `Asistencia <chargeId> | asistio|falto|cancelada`. Un `Recordar` de
+          un cobro `offered` reenvía la invitación al ejecutarse (D24).
+        - `Cancelar <chargeId>` (paso `cancel`, D24): cancela un cobro suyo sin
+          pagar (mismos estados y mensajes que POST /charges/{id}/cancel); si
+          no se puede, 422 «Paso N: <motivo>».
+        - Un `Cobrar` para un cliente y una cita (mismo instante) que ya tienen
+          un cobro `offered` o `pending` no crea otro: queda como paso `remind`
+          de ese cobro (reenvía la invitación o recuerda el pago). Con uno
+          `sending` o `unknown`, va a `missing` (D24).
         - `Mover <chargeId> | <fecha ISO con zona>` (paso `move`): la operadora
           reagenda la cita por su cuenta (no hace falta que el paciente lo pida).
           Solo una cita suya, con fecha nueva futura, sin asistencia registrada
@@ -1508,7 +1526,7 @@ components:
       description: |
         `profile` y `bank` faltan para una operadora fija de la plataforma (sin
         cuenta propia, ADR 0017): no tiene perfil editable ni cuenta en pey.
-      required: [operatorId, businessId, phone, channel]
+      required: [operatorId, businessId, phone, channel, clientChannel]
       properties:
         operatorId: { type: string }
         businessId: { type: string }
@@ -1556,6 +1574,18 @@ components:
               type: boolean
               description: true solo con `rechazada`; habilita `POST /me/bank/retry`.
         channel: { type: string, enum: [en-corto, propio] }
+        clientChannel:
+          type: string
+          enum: [template, window]
+          description: |
+            Cómo le llega la invitación al cliente (D26). `template`: hay una
+            plantilla de invitación aprobada configurada (`KAPSO_TEMPLATE_CITA`
+            o la de citas de hoy, `KAPSO_TEMPLATE_CITA_HOY`); la app no le pide
+            a la profesional que el cliente escriba primero. `window`: sin
+            plantilla de invitación, el cliente debe escribir al WhatsApp del
+            negocio para abrir la ventana de 24 h. Aun con `template`, una
+            invitación puede quedar pendiente (p. ej. solo hay plantilla de hoy
+            y la cita es otro día); el resultado del paso lo dice.
     PaymentStatus:
       type: string
       enum: [draft, offered, sending, pending, verified, expired, rejected, unknown, cancelled]
@@ -1617,12 +1647,13 @@ components:
         n: { type: integer, minimum: 1 }
         kind:
           type: string
-          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event, message]
+          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event, message, cancel]
           description: |
             `message`: texto de la operadora a un paciente; `summary` lleva el
             nombre del paciente y el texto exacto que se enviará.
             `move`: cambio de horario, pedido por el paciente (planes `patient`)
             o decidido por la operadora (planes `app`/`assistant`).
+            `cancel`: cancelar un cobro sin pagar (D24).
         summary:
           type: string
           description: Texto que la operadora aprueba; mismo que en WhatsApp.

@@ -39,6 +39,11 @@ export interface PaymentStore {
    */
   list(options: ChargeListOptions): Promise<Charge[]>;
   approve(id: string, operatorId: string, now: Date): Promise<Charge | null>;
+  /**
+   * Cancela un cobro aún sin pagar de esa operadora (`CANCELLABLE_STATUSES`):
+   * cierra el flujo del cliente y quita la invitación pendiente (D24). false
+   * si ya no se puede (pagado, enviándose, cancelado o de otra operadora).
+   */
   cancel(id: string, operatorId: string): Promise<boolean>;
   creationResult(
     id: string,
@@ -47,6 +52,17 @@ export interface PaymentStore {
   ): Promise<void>;
   /** Borrador → offered: el paciente elige monto y forma de pago (flujo de cita). */
   offer(id: string, operatorId: string, now: Date): Promise<Charge | null>;
+  /**
+   * Invitación a apartar que no salió (`pending: true`) o que ya salió o se
+   * descarta (`false`). Marcar exige `offered` en el paso `offer`; desmarcar
+   * devuelve true solo si estaba marcada (así se manda una sola vez).
+   */
+  markOfferPending(id: string, pending: boolean, now: Date): Promise<boolean>;
+  /**
+   * Invitaciones pendientes (`flow.offerPending`) de cobros `offered` en el
+   * paso `offer`, cita más próxima primero (hasta 50).
+   */
+  pendingOffers(now: Date): Promise<Charge[]>;
   /** Cita abierta más reciente de ese teléfono (10 dígitos). */
   activeFlow(phone: string): Promise<Charge | null>;
   /** Avanza el flujo solo si sigue en `from` (sin carreras entre mensajes). */

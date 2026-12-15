@@ -22,6 +22,12 @@ export type PatientDelivery =
 /** Motivo cuando la ventana está cerrada y no hay plantilla aprobada. */
 export const WINDOW_CLOSED_REASON =
   "no te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada";
+/**
+ * Motivo cuando la única plantilla de invitación aprobada es la de citas de
+ * hoy y la cita es otro día (D25).
+ */
+export const WINDOW_CLOSED_TODAY_ONLY_REASON =
+  "no te ha escrito en las últimas 24 horas y la plantilla aprobada solo sirve para citas de hoy";
 /** Motivo cuando esa clase de mensaje no tiene plantilla (solo sale libre). */
 export const WINDOW_CLOSED_FREE_ONLY_REASON =
   "no te ha escrito en las últimas 24 horas";
@@ -74,6 +80,13 @@ export async function patientChannel(
 /** «No le pude escribir a *Alias*: <motivo>. Pídele que te mande…». */
 export const unreachableText = (alias: string, reason: string) =>
   `No le pude escribir a *${alias}*: ${reason}. ${OPEN_WINDOW_HINT}`;
+
+/**
+ * La invitación a apartar no salió pero queda guardada (D24): el worker se la
+ * manda en cuanto el cliente escriba (o haya plantilla aprobada).
+ */
+export const pendingOfferText = (alias: string, reason: string) =>
+  `No le pude escribir a *${alias}*: ${reason}. La invitación queda lista: le llegará en cuanto te escriba por WhatsApp. ${OPEN_WINDOW_HINT}`;
 
 /** Línea de log sin datos personales: solo qué clase de mensaje no salió. */
 export const skippedLogLine = (purpose: PatientPurpose) =>

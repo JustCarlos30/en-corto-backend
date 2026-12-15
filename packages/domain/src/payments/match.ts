@@ -9,9 +9,14 @@ export function paymentMatches(
 ): boolean {
   return (
     !!charge.approvedAt &&
-    ["sending", "pending", "unknown", "expired", "verified"].includes(
+    (["sending", "pending", "unknown", "expired", "verified"].includes(
       charge.status,
-    ) &&
+    ) ||
+      // Cancelado con un cobro CoDi ya creado en pey (D24): si de verdad se
+      // pagó, el pago cuenta igual; solo con el id de transacción guardado.
+      (charge.status === "cancelled" &&
+        !!charge.transactionId &&
+        charge.transactionId === event.transactionId)) &&
     (!charge.transactionId || charge.transactionId === event.transactionId) &&
     event.transactionId === tx.id &&
     tx.status === "PAID" &&

@@ -10,7 +10,7 @@ import {
 /**
  * `chargeUpdated` para `PaymentPorts`: tras ejecutar los pasos aprobados desde
  * la app, publica `charge.updated` con el estado actual de cada cobro que
- * tocaron (aprobar, mover, asistencia, recordatorio). Solo IDs y estado.
+ * tocaron (aprobar, mover, cancelar, asistencia, recordatorio). Solo IDs y estado.
  */
 export function chargeUpdatedPublisher(o: {
   businessId: string;
@@ -21,7 +21,11 @@ export function chargeUpdatedPublisher(o: {
   return async (steps: readonly PlanStep[], taskId?: string) => {
     const ids = new Set<string>();
     for (const step of steps) {
-      if (step.kind === "charge" || step.kind === "move")
+      if (
+        step.kind === "charge" ||
+        step.kind === "move" ||
+        step.kind === "cancel"
+      )
         ids.add(step.chargeId);
       else if (step.kind === "chargeNew" && taskId)
         // El borrador lo creó el worker al ejecutar (planes de la app).

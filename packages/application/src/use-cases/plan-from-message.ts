@@ -1,6 +1,7 @@
 // Mensaje libre → plan numerado. Lo que escribe queda pendiente de aprobación.
 import { createHash } from "node:crypto";
 import { type Attendance, formatPesos, type Patient } from "@encorto/domain";
+import { liveTwin } from "../operations/handlers/charges.js";
 import {
   formatPhone,
   formatWhen,
@@ -8,6 +9,7 @@ import {
   resolveDrafts,
   type SkippedDraft,
 } from "../operations/handlers/drafts.js";
+import { statusLabel } from "../operations/handlers/schedule.js";
 import {
   MAX_DRAFTS,
   MAX_MESSAGE_STEPS,
@@ -19,6 +21,7 @@ import type { PlanStep } from "../ports/assistant-store.js";
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { Planner } from "../ports/planner.js";
 import type { SoulReader } from "../ports/soul-store.js";
+import { cancelBlocked } from "./app-charges.js";
 import {
   ASSISTANT_PERSONA,
   ASSISTANT_SKILLS,
@@ -300,6 +303,28 @@ export async function buildPlanSteps(
         ...op,
         summary: `⏰ Recordarle a ${await whoPays(d, op.id)} su pago · ${formatWhen(op.at)}`,
       });
+    else if (op?.kind === "cancel" && d.origin === "text")
+      // Lo que llega en medios puede venir de un paciente: nunca cancela.
+      for (const id of op.ids) {
+        const charge = await d.store.get(id).catch(() => null);
+        const problem = !charge
+          ? "ese cobro no existe"
+          : others.some((o) => o.kind === "cancel" && o.chargeId === id)
+            ? "ese cobro ya se cancela en este plan"
+            : cancelBlocked(charge, d.task.operatorId);
+        if (problem || !charge)
+          rejected.push({
+            index,
+            reason: (problem ?? INVALID).replace(/\.$/, ""),
+          });
+        else
+          others.push({
+            n: 0,
+            kind: "cancel",
+            chargeId: id,
+            summary: `🗑️ Cancelar el cobro de *${charge.patient.alias}* · *$${formatPesos(charge.amountMinor)}* · ${formatWhen(charge.appointmentAt)} (${statusLabel(charge.status)})`,
+          });
+      }
     else if (op?.kind === "attendance")
       others.push({
         n: 0,
@@ -402,7 +427,13 @@ export async function buildPlanSteps(
         summary: `💸 *$${formatPesos(e.amountMinor)}* a *${alias}* (tras el alta) · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
       };
     });
-  const known = entries.filter((e) => !isNew(e.query));
+  // Reintento de una cita que ya tiene cobro vivo sin pagar (D24): no se
+  // prepara otro; se reofrece el existente (o se le recuerda el pago).
+  const twins = await splitTwins(
+    d,
+    entries.filter((e) => !isNew(e.query)),
+  );
+  const known = twins.fresh;
 
   const steps: PlanStep[] = [];
   let chargeProblem = "";
@@ -449,13 +480,75 @@ export async function buildPlanSteps(
         });
     }
   }
+  missing = [...missing, ...twins.missing];
   // Altas antes que sus cobros: los pasos se ejecutan en este orden.
-  const queue = [...others, ...fresh];
+  const queue = [...twins.steps, ...others, ...fresh];
   const room = MAX_PLAN_STEPS - steps.length;
   overflow += Math.max(0, queue.length - room);
   steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
   return { steps, rejected, overflow, missing, chargeProblem, link };
+}
+
+/** Un recordatorio de pago propuesto sale después de que venza el plan. */
+const REMIND_AFTER_MS = PLAN_MS + 60_000;
+
+/**
+ * Separa los `Cobrar` de citas que ya tienen un cobro vivo sin pagar (mismo
+ * cliente y mismo instante): invitación sin contestar → paso `remind` que la
+ * reenvía; cobro pendiente de pago → recordatorio de pago; enviándose o por
+ * revisar → «Me falta» con el motivo. Solo lectura.
+ */
+async function splitTwins(
+  d: PlanBuildDeps,
+  entries: Extract<Operation, { kind: "drafts" }>["entries"],
+): Promise<{
+  fresh: typeof entries;
+  steps: PlanStep[];
+  missing: SkippedDraft[];
+}> {
+  const fresh: typeof entries = [];
+  const steps: PlanStep[] = [];
+  const missing: SkippedDraft[] = [];
+  for (const entry of entries) {
+    const found = await d.store.patients(entry.query).catch(() => []);
+    const patient = found.length === 1 ? found[0] : undefined;
+    const twin = patient?.consent
+      ? await liveTwin(d.store, {
+          id: "",
+          patient,
+          appointmentAt: entry.appointmentAt,
+        }).catch(() => undefined)
+      : undefined;
+    if (!twin) {
+      fresh.push(entry);
+      continue;
+    }
+    const who = `*${twin.patient.alias}*`;
+    const when = formatWhen(twin.appointmentAt);
+    if (twin.status === "offered")
+      steps.push({
+        n: 0,
+        kind: "remind",
+        id: twin.id,
+        at: new Date(d.now().getTime() + REMIND_AFTER_MS).toISOString(),
+        summary: `📨 Reenviarle a ${who} la invitación de su cita · ${when} (ya tiene cobro; no se crea otro)`,
+      });
+    else if (twin.status === "pending")
+      steps.push({
+        n: 0,
+        kind: "remind",
+        id: twin.id,
+        at: new Date(d.now().getTime() + REMIND_AFTER_MS).toISOString(),
+        summary: `⏰ Recordarle a ${who} su pago · ${when} (ya tiene cobro; no se crea otro)`,
+      });
+    else
+      missing.push({
+        query: entry.query,
+        reason: `ya tiene un cobro para esa cita (${statusLabel(twin.status)}); no creo otro.`,
+      });
+  }
+  return { fresh, steps, missing };
 }
 
 /**

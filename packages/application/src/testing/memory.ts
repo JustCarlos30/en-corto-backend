@@ -43,6 +43,7 @@ import type {
   ChargeListOptions,
   PaymentStore,
 } from "../ports/payment-store.js";
+import { CANCELLABLE_STATUSES } from "../use-cases/app-charges.js";
 import {
   OPERATOR_MOVE_STATUSES,
   stepAfterOperatorMove,
@@ -518,14 +519,98 @@ export function memoryPayments(
       c.expiresAt = new Date(now.getTime() + 600_000).toISOString();
       return { ...c };
     },
+    // Como Mongo (D24): sin pagar, de esa operadora; cierra el flujo.
     async cancel(id: string, operatorId: string) {
       const c = charges.find(
         (x) =>
-          x.id === id && x.operatorId === operatorId && x.status === "draft",
+          x.id === id &&
+          x.operatorId === operatorId &&
+          (CANCELLABLE_STATUSES as readonly string[]).includes(x.status),
       );
       if (!c) return false;
       c.status = "cancelled";
       c.attendance = "cancelled";
+      if (c.flow) {
+        const { offerPending: _p, slots: _s, ...flow } = c.flow;
+        c.flow = { ...flow, step: "closed" };
+      }
+      return true;
+    },
+    async offer(id: string, operatorId: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.operatorId === operatorId &&
+          x.status === "draft" &&
+          Date.parse(x.draftExpiresAt) > now.getTime(),
+      );
+      if (!c) return null;
+      c.status = "offered";
+      c.flow = { step: "offer", updatedAt: now.toISOString() };
+      return structuredClone(c);
+    },
+    async markOfferPending(id: string, pending: boolean, now: Date) {
+      const c = charges.find((x) => x.id === id);
+      if (!c?.flow) return false;
+      if (pending) {
+        if (c.status !== "offered" || c.flow.step !== "offer") return false;
+        c.flow = {
+          ...c.flow,
+          offerPending: true,
+          updatedAt: now.toISOString(),
+        };
+        return true;
+      }
+      if (!c.flow.offerPending) return false;
+      const { offerPending: _p, ...flow } = c.flow;
+      c.flow = flow;
+      return true;
+    },
+    async pendingOffers(now: Date) {
+      return charges
+        .filter(
+          (c) =>
+            c.status === "offered" &&
+            c.flow?.step === "offer" &&
+            c.flow.offerPending === true &&
+            c.attendance !== "cancelled" &&
+            Date.parse(c.appointmentAt) > now.getTime(),
+        )
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .map((c) => structuredClone(c));
+    },
+    async activeFlow(phone: string) {
+      const open = charges
+        .filter(
+          (c) =>
+            c.patient.phone === phone && c.flow && c.flow.step !== "closed",
+        )
+        .sort((a, b) =>
+          (b.flow?.updatedAt ?? "").localeCompare(a.flow?.updatedAt ?? ""),
+        );
+      return open[0] ? structuredClone(open[0]) : null;
+    },
+    async advanceFlow(
+      id: string,
+      from: string,
+      change: { step: NonNullable<Charge["flow"]>["step"] },
+      now: Date,
+    ) {
+      const c = charges.find((x) => x.id === id && x.flow?.step === from);
+      if (!c?.flow) return false;
+      const { offerPending: _p, ...flow } = c.flow;
+      c.flow = { ...flow, step: change.step, updatedAt: now.toISOString() };
+      return true;
+    },
+    async scheduleReminder(id: string, at: string) {
+      const c = charges.find(
+        (x) => x.id === id && x.status === "pending" && !x.reminderState,
+      );
+      if (!c) return false;
+      c.reminderAt = at;
+      c.reminderState = "queued";
       return true;
     },
     async creationResult(

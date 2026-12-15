@@ -232,6 +232,7 @@ describe("invitación a apartar (offerToPatient)", () => {
       get: vi.fn(async () => offered),
       patients: vi.fn(async () => [offered.patient]),
       offer: vi.fn(async () => offered),
+      markOfferPending: vi.fn(async () => true),
     } as unknown as PaymentStore;
     const run = (window: PatientWindow) =>
       executeOperation({
@@ -250,8 +251,10 @@ describe("invitación a apartar (offerToPatient)", () => {
         offer: (c) => offerToPatient(deps(s, window), c),
       });
     expect(await run(never)).toBe(
-      "⚠️ No le pude escribir a *Valeria Ruiz*: no te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada. Pídele que te mande un mensaje al WhatsApp del negocio.",
+      "⚠️ No le pude escribir a *Valeria Ruiz*: no te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada. La invitación queda lista: le llegará en cuanto te escriba por WhatsApp. Pídele que te mande un mensaje al WhatsApp del negocio.",
     );
+    // D24: la invitación queda pendiente en el cobro.
+    expect(store.markOfferPending).toHaveBeenCalledWith(offered.id, true, now);
     expect(await run(ago(H))).toContain("📨 Le mandé a *Valeria Ruiz*");
   });
 });
@@ -516,7 +519,10 @@ describe("Recordar (programar el recordatorio de pago)", () => {
           command: "operacion",
           grantId: null,
         },
-        store: { scheduleReminder } as unknown as PaymentStore,
+        store: {
+          scheduleReminder,
+          get: vi.fn(async () => charge({ status: "pending" })),
+        } as unknown as PaymentStore,
         gateway: { create: vi.fn(), get: vi.fn(async () => null) },
         allowed: async () => true,
         now: clock,
