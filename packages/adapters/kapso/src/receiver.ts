@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import type { IncomingTestReply } from "@encorto/application";
-import { type Headers, header, object, phone, strictJson } from "./http.js";
+import {
+  type Headers,
+  header,
+  object,
+  phone,
+  sameSender,
+  strictJson,
+} from "./http.js";
 import { validKapsoSignature } from "./signature.js";
 
 // Decodifica mensajes entrantes de Kapso firmados para un único chat.
@@ -127,10 +134,13 @@ export function createKapsoReceiver(options: KapsoReceiverOptions): {
       }
       const from = phone(message.from);
       const chat = phone(conversation.phone_number);
+      // 52… y 521… del mismo celular de México son el mismo chat.
       if (
         (!from && !chat) ||
-        (message.from !== undefined && from !== recipient) ||
-        (conversation.phone_number !== undefined && chat !== recipient)
+        (message.from !== undefined &&
+          (!from || !sameSender(from, recipient))) ||
+        (conversation.phone_number !== undefined &&
+          (!chat || !sameSender(chat, recipient)))
       ) {
         return { kind: "ignored" };
       }
