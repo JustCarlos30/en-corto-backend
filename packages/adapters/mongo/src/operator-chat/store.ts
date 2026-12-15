@@ -40,10 +40,25 @@ export async function openOperatorChatStore(
   // remitente. Solo el id opaco y la hora; se purga sola.
   const pointers = db.collection<PointerRecord>("operator_chat_pointers");
   const key = (id: string) => JSON.stringify([businessId, mode, id]);
-  await Promise.all([
-    ensureChatIndexes(collection),
-    pointers.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
-  ]);
+  await ensureChatIndexes(collection);
+  // El TTL de los avisos se crea al primer uso: solo el worker contesta en
+  // `pointer`, así que el api (que también abre este store) no necesita
+  // permisos sobre `operator_chat_pointers`.
+  let pointerIndex: Promise<unknown> | undefined;
+  const pointersReady = () => {
+    pointerIndex ??= Promise.resolve()
+      .then(() =>
+        pointers.createIndex(
+          { purgeAt: 1 },
+          { expireAfterSeconds: 0, timeoutMS },
+        ),
+      )
+      .catch((error: unknown) => {
+        pointerIndex = undefined;
+        throw error;
+      });
+    return pointerIndex;
+  };
 
   const store: OperatorChatStore = {
     async enqueue(message, now) {
@@ -186,6 +201,7 @@ export async function openOperatorChatStore(
     async reservePointer(operatorId, now, windowMs) {
       if (!operatorId || !Number.isFinite(now.getTime()) || !(windowMs > 0))
         throw new Error("Invalid pointer reservation");
+      await pointersReady();
       try {
         // Sin documento, o con uno viejo: se toma. Con uno reciente el filtro
         // no casa, el upsert choca con el _id y no se contesta otra vez.

@@ -56,6 +56,49 @@ describe("operator chat uncertain writes", () => {
 });
 
 describe("pointer replies (OPERATOR_WHATSAPP=pointer)", () => {
+  it("opening the store (api) never touches operator_chat_pointers; the worker creates its TTL on first use", async () => {
+    const used: string[] = [];
+    const collections = new Map<
+      string,
+      Record<string, ReturnType<typeof vi.fn>>
+    >();
+    const db = {
+      collection: (name: string) => {
+        let c = collections.get(name);
+        if (!c) {
+          c = {
+            createIndex: vi.fn(async () => {
+              used.push(`${name}.createIndex`);
+            }),
+            updateOne: vi.fn(async () => {
+              used.push(`${name}.updateOne`);
+              return { modifiedCount: 0, upsertedCount: 1 };
+            }),
+          };
+          collections.set(name, c);
+        }
+        return c;
+      },
+    } as unknown as Db;
+    const store = await openOperatorChatStore(db, "a", "preview");
+    expect(used.filter((u) => u.startsWith("operator_chat_pointers"))).toEqual(
+      [],
+    );
+    await store.reservePointer?.("op", now, 3_600_000);
+    await store.reservePointer?.("op", later(3_600_000), 3_600_000);
+    expect(used.filter((u) => u.startsWith("operator_chat_pointers"))).toEqual([
+      "operator_chat_pointers.createIndex",
+      "operator_chat_pointers.updateOne",
+      "operator_chat_pointers.updateOne",
+    ]);
+    expect(
+      collections.get("operator_chat_pointers")?.createIndex,
+    ).toHaveBeenCalledWith(
+      { purgeAt: 1 },
+      expect.objectContaining({ expireAfterSeconds: 0 }),
+    );
+  });
+
   it("reserves once per window: only an insert or an old record wins", async () => {
     const collection = {
       createIndex: vi.fn(),
