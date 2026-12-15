@@ -1007,6 +1007,73 @@ describe("WhatsApp solo para pacientes", () => {
     expect(api.business.chat.enqueue).not.toHaveBeenCalled();
   });
 
+  it("D28: el wamid viaja a la cola (flujo) y al registro de la ventana", async () => {
+    const wamid = "wamid.TEST0000000000";
+    const enqueue = vi.fn(async () => "queued" as const);
+    const recordInbound = vi.fn(async () => "recorded" as const);
+    let owner: string | undefined = "biz-1";
+    const api = await fixture({
+      patients: {
+        decode: vi.fn(() => ({
+          phone: "5512345678",
+          messageKey: "p-1",
+          input: { kind: "text" as const, text: "Hola" },
+          waMessageId: wamid,
+        })),
+        owner: vi.fn(async () => owner),
+        enqueue,
+        known: vi.fn(async () => "biz-1"),
+        recordInbound,
+      },
+    });
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    api.business.validDelivery = vi.fn(() => true);
+    await api.post("/webhooks/kapso", {});
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "p-1", waMessageId: wamid }),
+      new Date(at),
+    );
+    owner = undefined;
+    await api.post("/webhooks/kapso", {});
+    expect(recordInbound).toHaveBeenCalledWith(
+      {
+        id: "p-1",
+        businessId: "biz-1",
+        phone: "5512345678",
+        waMessageId: wamid,
+      },
+      new Date(at),
+    );
+  });
+
+  it("failed/not_sent de algo que mandamos: 200, una línea de log y nada más", async () => {
+    const log = vi.fn();
+    const enqueue = vi.fn(async () => "queued" as const);
+    const decode = vi.fn(() => null);
+    const api = await fixture({
+      patients: {
+        decode,
+        owner: vi.fn(async () => "biz-1"),
+        enqueue,
+        deliveryFailure: vi.fn(() => ({
+          key: "delivery failed 131053",
+          line: 'WhatsApp delivery failed: code=131053 title="Media upload error" to=***5678',
+        })),
+        log,
+      },
+    });
+    const response = await api.post("/webhooks/kapso", {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "ignored" });
+    expect(log).toHaveBeenCalledWith(
+      "delivery failed 131053",
+      'WhatsApp delivery failed: code=131053 title="Media upload error" to=***5678',
+    );
+    expect(decode).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(api.business.chat.enqueue).not.toHaveBeenCalled();
+  });
+
   it("un número que no es paciente de nadie no deja registro", async () => {
     const w = windowFixture({});
     const api = await w.api;

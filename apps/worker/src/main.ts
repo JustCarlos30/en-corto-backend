@@ -128,6 +128,8 @@ function paymentFlows(
               phoneNumberId: business.phoneNumberId,
               language: config.templateLanguage,
               templates: config.appointmentTemplates,
+              // QR que WhatsApp no aceptaría y acuses de leído fallidos (D28).
+              log: logOnce,
             }),
             clinic: async (charge) =>
               (await clinicOf(charge.operatorId)) ?? "tu consultorio",
@@ -431,6 +433,23 @@ async function main() {
             await flows.patient(message);
           } finally {
             await patientInbox.finish(message.id, new Date());
+          }
+        }
+        // Mensajes que solo abrieron la ventana: palomitas azules, sin
+        // «escribiendo…» (D28). Mejor esfuerzo: una falla no frena el ciclo.
+        for (let i = 0; patientInbox?.claimReadReceipt && i < 20; i++) {
+          const receipt = await patientInbox
+            .claimReadReceipt(new Date())
+            .catch(() => null);
+          if (!receipt) break;
+          try {
+            const flows =
+              business && receipt.businessId !== business.businessId
+                ? await tenantFlows(receipt.businessId)
+                : payments;
+            await flows.seen(receipt);
+          } catch {
+            // Sin acuse: no pasa nada (el siguiente mensaje lo marca).
           }
         }
         await payments.maintain();

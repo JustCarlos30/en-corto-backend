@@ -33,6 +33,7 @@ import {
   patientChannel,
   WINDOW_CLOSED_TODAY_ONLY_REASON,
 } from "./patient-channel.js";
+import { markReadAndTyping } from "./patient-read.js";
 
 /** IDs de los botones del paciente; la API solo enruta estos. */
 export const PATIENT_BUTTONS = {
@@ -467,6 +468,8 @@ export async function handlePatientMessage(
     );
     return true;
   }
+  // Palomitas azules y «escribiendo…» antes de preparar la respuesta (D28).
+  await markReadAndTyping(d, message);
   const clinic = await d.clinic(charge);
   const reply = async (m: PatientMessage) => {
     if (!d.simulated) await d.send.send(message.phone, m);
@@ -666,13 +669,24 @@ async function pay(
       d.now(),
     );
     if (result.status === "accepted") {
-      if (result.image && !d.simulated)
-        await d.send.sendImage(
-          charge.patient.phone,
-          result.image,
-          `Tu código QR CoDi de *${amount}*. Ábrelo desde tu app del banco → CoDi → leer QR (puedes elegirlo de tu galería). Vence en 10 min.`,
-        );
-      else
+      if (result.image && !d.simulated) {
+        try {
+          await d.send.sendImage(
+            charge.patient.phone,
+            result.image,
+            `Tu código QR CoDi de *${amount}*. Ábrelo desde tu app del banco → CoDi → leer QR (puedes elegirlo de tu galería). Vence en 10 min.`,
+          );
+        } catch {
+          // La imagen no salió (inválida o WhatsApp no la aceptó): el cliente
+          // no puede pagar sin ella. Se le dice y la profesional lo sabe; no
+          // se crea otro cobro (el QR ya existe en pey y vence solo).
+          await reply({
+            text: `No pude mandarte el código QR. ${clinic} te contactará para cobrarte.`,
+          }).catch(() => undefined);
+          await tell(d, charge, "payment_failed");
+          return;
+        }
+      } else
         await reply({
           text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo a ${clinic} o elige notificación.`,
         });

@@ -6,12 +6,14 @@ import {
   executeOperation,
   freeSlots,
   handlePatientMessage,
+  markInboundRead,
   moveAppointment,
   moveByOperator,
   offerToPatient,
   type PatientFlowDeps,
   type PatientInboxMessage,
   type PatientPurpose,
+  type PatientReadReceipt,
   publishExpiredPlans,
   publishLatestPlanUpdated,
   recordConversation,
@@ -256,6 +258,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
     /** Mensaje de un paciente de este consultorio (flujo de cita). */
     patient: async (message: PatientInboxMessage) =>
       patient ? handlePatientMessage(patient, message) : false,
+    /** Mensaje que solo abrió la ventana: leído, sin «escribiendo…» (D28). */
+    seen: async (receipt: PatientReadReceipt) =>
+      patient ? markInboundRead(patient, receipt) : false,
     maintain: async () => {
       // Planes aprobados desde la app (API v1): mismo runPlanSteps que el
       // «Sí» de WhatsApp. Pocos por ciclo para no frenar el mantenimiento.

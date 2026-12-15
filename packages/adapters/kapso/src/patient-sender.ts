@@ -4,7 +4,13 @@ import type {
   PatientTemplate,
 } from "@encorto/application";
 import { KAPSO_API } from "./http.js";
+import { postKapsoReadReceipt } from "./read-receipt.js";
 import { postKapso } from "./text-sender.js";
+import {
+  decodeBase64Image,
+  InvalidImageError,
+  whatsappImage,
+} from "./whatsapp-image.js";
 
 // Envíos al paciente: texto con botones, imagen del QR y plantillas con
 // variables y respuestas rápidas. El teléfono llega con 10 dígitos.
@@ -17,8 +23,14 @@ export function createKapsoPatientSender(options: {
   language: string;
   /** Nombres de las plantillas aprobadas en Kapso; vacío = no configurada. */
   templates: Partial<Record<PatientTemplate, string>>;
+  /**
+   * Línea de diagnóstico sin datos personales (con tope por `key`, p. ej.
+   * `rateLimitedLog`): imagen que WhatsApp no aceptaría, acuse de leído que
+   * no salió.
+   */
+  log?: (key: string, line: string) => void;
 }): PatientSender {
-  const { apiKey, phoneNumberId, language } = options;
+  const { apiKey, phoneNumberId, language, log } = options;
   const templates = { ...options.templates };
   const to = (phone: string) => {
     if (!/^\d{10}$/.test(phone)) throw new Error("Invalid patient phone");
@@ -49,17 +61,32 @@ export function createKapsoPatientSender(options: {
       });
     },
     async sendImage(phone, pngBase64, caption) {
-      const bytes = Buffer.from(pngBase64, "base64");
-      if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES)
-        throw new Error("Invalid image");
+      const raw = decodeBase64Image(pngBase64);
+      let image: ReturnType<typeof whatsappImage>;
+      try {
+        if (raw.length === 0 || raw.length > MAX_IMAGE_BYTES)
+          throw new InvalidImageError("size", raw);
+        // WhatsApp solo acepta JPEG o PNG RGB/RGBA de 8 bits (131053).
+        image = whatsappImage(raw);
+        if (image.bytes.length > MAX_IMAGE_BYTES)
+          throw new InvalidImageError("converted_size", raw);
+      } catch (error) {
+        log?.(
+          "patient-image",
+          error instanceof InvalidImageError
+            ? `Patient image rejected before upload: ${error.message}`
+            : "Patient image rejected before upload: error=Error",
+        );
+        throw error;
+      }
       // Sube la imagen a WhatsApp y la manda por su id (no hay URL pública).
       const form = new FormData();
       form.append("messaging_product", "whatsapp");
-      form.append("type", "image/png");
+      form.append("type", image.mime);
       form.append(
         "file",
-        new Blob([new Uint8Array(bytes)], { type: "image/png" }),
-        "codi-qr.png",
+        new Blob([new Uint8Array(image.bytes)], { type: image.mime }),
+        image.filename,
       );
       const response = await fetch(`${KAPSO_API}/${phoneNumberId}/media`, {
         method: "POST",
@@ -81,6 +108,19 @@ export function createKapsoPatientSender(options: {
       await postKapso(apiKey, phoneNumberId, to(phone), {
         type: "image",
         image: { id: data.id, caption: caption.slice(0, 1024) },
+      });
+    },
+    async markRead(waMessageId, typing) {
+      await postKapsoReadReceipt({
+        apiKey,
+        phoneNumberId,
+        waMessageId,
+        typing,
+        onError: (reason) =>
+          log?.(
+            "patient-read",
+            `Patient read receipt failed: ${reason} typing=${typing}`,
+          ),
       });
     },
     hasTemplate(name) {

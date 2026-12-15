@@ -205,6 +205,7 @@ export type {
   PatientInboxMessage,
   PatientInput,
   PatientMessage,
+  PatientReadReceipt,
   PatientSender,
   PatientTemplate,
 } from "./ports/patient-sender.js";
@@ -551,6 +552,10 @@ export {
   type PatientMessageDeps,
   sendPatientMessage,
 } from "./use-cases/patient-message.js";
+export {
+  markInboundRead,
+  markReadAndTyping,
+} from "./use-cases/patient-read.js";
 export {
   deliverPaymentNotices,
   type PaymentEvents,

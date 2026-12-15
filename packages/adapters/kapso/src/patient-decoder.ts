@@ -1,4 +1,8 @@
-import { PATIENT_BUTTON_ID, type PatientInput } from "@encorto/application";
+import {
+  PATIENT_BUTTON_ID,
+  type PatientInput,
+  WA_MESSAGE_ID,
+} from "@encorto/application";
 import { type Headers, type InboundPayload, strictJson } from "./http.js";
 import { createKapsoReceiver } from "./receiver.js";
 import { validKapsoSignature } from "./signature.js";
@@ -12,6 +16,11 @@ type PatientDecoded = {
   phone: string;
   messageKey: string;
   input: PatientInput;
+  /**
+   * Id de WhatsApp del mensaje (`wamid…`), solo para marcarlo como leído
+   * desde nuestro número (D28). Ausente si no tiene una forma segura.
+   */
+  waMessageId?: string;
 };
 
 export function createPatientDecoder(options: {
@@ -50,10 +59,14 @@ export function createPatientDecoder(options: {
         if (!PATIENT_BUTTON_ID.test(answer)) return null;
         input = { kind: "button", id: answer };
       }
+      const waMessageId = payload.message.id;
       return {
         phone: from.slice(-10),
         messageKey: decoded.reply.messageKey,
         input,
+        ...(typeof waMessageId === "string" && WA_MESSAGE_ID.test(waMessageId)
+          ? { waMessageId }
+          : {}),
       };
     } catch {
       return null;

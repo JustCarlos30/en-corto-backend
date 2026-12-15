@@ -17,6 +17,15 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       reply(res, 200, { status: "opted_out" });
       return true;
     }
+    // Meta rechazó algo que mandamos (p. ej. el QR, 131053): nunca es un
+    // mensaje entrante. Una línea de log y 200 para que Kapso no reintente.
+    const failure = deps.patients?.deliveryFailure?.(raw, req.headers);
+    if (failure) {
+      const log = deps.patients?.log ?? ((_key, line) => console.error(line));
+      log(failure.key, failure.line);
+      reply(res, 200, { status: "ignored" });
+      return true;
+    }
     const message = deps.business?.decodeOperator(raw, req.headers, receivedAt);
     // Paciente con cita abierta (flujo de cita, incluida una invitación por
     // entregar): va a su conversación. Gana aunque el número también sea de
@@ -33,6 +42,10 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
             businessId: owner,
             phone: patient.phone,
             input: patient.input,
+            // El worker lo marca como leído al atenderlo (D28).
+            ...(patient.waMessageId
+              ? { waMessageId: patient.waMessageId }
+              : {}),
           },
           receivedAt,
         );
@@ -93,7 +106,7 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
 async function recordWindow(
   patients: NonNullable<ApiDependencies["patients"]>,
   owner: string | undefined,
-  patient: { phone: string; messageKey: string },
+  patient: { phone: string; messageKey: string; waMessageId?: string },
   receivedAt: Date,
 ): Promise<void> {
   if (!patients.recordInbound) return;
@@ -101,7 +114,13 @@ async function recordWindow(
     const businessId = owner ?? (await patients.known?.(patient.phone));
     if (!businessId) return;
     await patients.recordInbound(
-      { id: patient.messageKey, businessId, phone: patient.phone },
+      {
+        id: patient.messageKey,
+        businessId,
+        phone: patient.phone,
+        // Solo leído, sin «escribiendo…» (D28): lo manda el worker.
+        ...(patient.waMessageId ? { waMessageId: patient.waMessageId } : {}),
+      },
       receivedAt,
     );
   } catch {

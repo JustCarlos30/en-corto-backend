@@ -18,6 +18,19 @@ export type PatientInboxMessage = {
   phone: string;
   input: PatientInput;
   receivedAt: string;
+  /**
+   * Id de WhatsApp del mensaje entrante (`wamid…`), solo para marcarlo como
+   * leído (D28). Ausente en mensajes guardados antes de D28.
+   */
+  waMessageId?: string;
+};
+
+/** Mensaje que solo abrió la ventana y falta marcar como leído (D28). */
+export type PatientReadReceipt = {
+  businessId: string;
+  /** 10 dígitos, sin lada de país. */
+  phone: string;
+  waMessageId: string;
 };
 
 /**
@@ -38,6 +51,11 @@ export interface PatientSender {
   send(phone: string, message: PatientMessage): Promise<void>;
   /** QR CoDi como imagen PNG en base64. */
   sendImage(phone: string, pngBase64: string, caption: string): Promise<void>;
+  /**
+   * Palomitas azules (y «escribiendo…» con `typing`) para un mensaje que
+   * recibió nuestro número (D28). Mejor esfuerzo: nunca lanza.
+   */
+  markRead?(waMessageId: string, typing: boolean): Promise<void>;
   /** ¿Esa plantilla está configurada (aprobada y con nombre en Kapso)? */
   hasTemplate(name: PatientTemplate): boolean;
   /**
@@ -63,9 +81,15 @@ export interface PatientInbox {
    * (el worker no lo reclama ni le contesta).
    */
   recordInbound(
-    message: Pick<PatientInboxMessage, "id" | "businessId" | "phone">,
+    message: Pick<PatientInboxMessage, "id" | "businessId" | "phone"> &
+      Pick<Partial<PatientInboxMessage>, "waMessageId">,
     now: Date,
   ): Promise<"recorded" | "duplicate">;
   claim(now: Date): Promise<PatientInboxMessage | null>;
+  /**
+   * Toma (una sola vez) un mensaje reciente que solo abrió la ventana y aún
+   * no se marca como leído (D28). Opcional.
+   */
+  claimReadReceipt?(now: Date): Promise<PatientReadReceipt | null>;
   finish(id: string, now: Date): Promise<void>;
 }

@@ -7,6 +7,7 @@ import {
   type FlowChange,
   freeSlots,
   handlePatientMessage,
+  markInboundRead,
   moveAppointment,
   type PatientFlowDeps,
   type PatientSender,
@@ -304,6 +305,93 @@ describe("handlePatientMessage", () => {
       expect.stringContaining("$550"),
     );
     expect(h.notes.at(-1)).toBe("payment_sent");
+  });
+
+  it("QR image that cannot be sent: the client is told and the operator gets payment_failed", async () => {
+    const createQr = vi.fn(async () => ({
+      status: "accepted" as const,
+      qrId: "35a13c183a",
+      image: "iVBORw0KGgo=",
+    }));
+    const h = harness(at("method", { amountMinor: 55000 }), { createQr });
+    vi.mocked(h.send.sendImage).mockRejectedValueOnce(
+      new Error("Invalid image"),
+    );
+    await expect(
+      handlePatientMessage(h.deps, h.message(button(B.qr))),
+    ).resolves.toBe(true);
+    expect(createQr).toHaveBeenCalledTimes(1);
+    expect(h.sent.at(-1)).toEqual({
+      text: "No pude mandarte el código QR. Consultorio Dra. López te contactará para cobrarte.",
+    });
+    expect(h.notes).toEqual(["payment_failed"]);
+  });
+
+  it("D28: read + typing once, before the reply, with the inbound wamid", async () => {
+    const h = harness(at("offer"));
+    const order: string[] = [];
+    h.send.markRead = vi.fn(async (_id: string, typing: boolean) => {
+      order.push(`read typing=${typing}`);
+    });
+    vi.mocked(h.send.send).mockImplementation(async () => {
+      order.push("reply");
+    });
+    await handlePatientMessage(h.deps, {
+      ...h.message(button(B.pagar)),
+      waMessageId: "wamid.TEST0000000000",
+    });
+    expect(h.send.markRead).toHaveBeenCalledTimes(1);
+    expect(h.send.markRead).toHaveBeenCalledWith("wamid.TEST0000000000", true);
+    expect(order).toEqual(["read typing=true", "reply"]);
+  });
+
+  it("D28: a failing read receipt never blocks the reply; without wamid or after BAJA nothing is marked", async () => {
+    const h = harness(at("offer"));
+    h.send.markRead = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    await handlePatientMessage(h.deps, {
+      ...h.message(button(B.pagar)),
+      waMessageId: "wamid.TEST0000000000",
+    });
+    expect(h.sent).toHaveLength(1);
+    // Sin wamid (mensajes guardados antes de D28): no se llama.
+    const old = harness(at("offer"));
+    old.send.markRead = vi.fn(async () => {});
+    await handlePatientMessage(old.deps, old.message(button(B.pagar)));
+    expect(old.send.markRead).not.toHaveBeenCalled();
+    // Con BAJA: se cierra sin contestar y sin palomitas.
+    const optedOut = harness(at("offer"));
+    optedOut.send.markRead = vi.fn(async () => {});
+    vi.mocked(optedOut.store.patients).mockResolvedValue([
+      { ...base.patient, consent: false },
+    ] as never);
+    await handlePatientMessage(optedOut.deps, {
+      ...optedOut.message(button(B.pagar)),
+      waMessageId: "wamid.TEST0000000000",
+    });
+    expect(optedOut.send.markRead).not.toHaveBeenCalled();
+    expect(optedOut.sent).toHaveLength(0);
+  });
+
+  it("D28: a window-only message is marked read without typing; never with BAJA or in preview", async () => {
+    const h = harness(at("closed"));
+    h.send.markRead = vi.fn(async () => {});
+    const receipt = {
+      phone: "5512345678",
+      waMessageId: "wamid.TEST0000000000",
+    };
+    expect(await markInboundRead(h.deps, receipt)).toBe(true);
+    expect(h.send.markRead).toHaveBeenCalledWith("wamid.TEST0000000000", false);
+    expect(h.sent).toHaveLength(0);
+    vi.mocked(h.store.patients).mockResolvedValue([
+      { ...base.patient, consent: false },
+    ] as never);
+    expect(await markInboundRead(h.deps, receipt)).toBe(false);
+    expect(await markInboundRead({ ...h.deps, simulated: true }, receipt)).toBe(
+      false,
+    );
+    expect(h.send.markRead).toHaveBeenCalledTimes(1);
   });
 
   it("reschedule offers calendar slots and leaves the move to the operator", async () => {
