@@ -8,7 +8,11 @@ import {
 } from "@encorto/adapter-kapso";
 import { connectTemplateStore } from "@encorto/adapter-mongo";
 import { createPeyReceiver } from "@encorto/adapter-pey";
-import { createOperatorRegistry } from "@encorto/application";
+import {
+  createOperatorRegistry,
+  googleAccountId,
+  googleOperatorId,
+} from "@encorto/application";
 import {
   readApiConfig,
   readApiV1Config,
@@ -67,8 +71,23 @@ async function main() {
     const accountStore = business?.signup
       ? await mongo.openAccountStore()
       : undefined;
+    // Operadoras fijas que entran con Google (BUSINESS_OPERATOR_EMAILS, D19):
+    // mismo consultorio que las fijas por teléfono, sin teléfono.
+    const emailOperators = new Map(
+      (business?.operatorEmails ?? []).map((email) => [
+        email,
+        googleOperatorId(business?.businessId ?? "", email),
+      ]),
+    );
     const registry =
-      operators && createOperatorRegistry(operators, accountStore);
+      operators &&
+      createOperatorRegistry(
+        new Map([
+          ...operators,
+          ...[...emailOperators.values()].map((id) => [id, ""] as const),
+        ]),
+        accountStore,
+      );
     await registry?.refresh();
     registry?.start(new AbortController().signal);
     const connectionsConfig = cfg.connections;
@@ -92,6 +111,18 @@ async function main() {
         webLoginStore,
         business.origin,
         (id) => registry?.has(id) ?? false,
+        {
+          operatorForEmail: (email) => emailOperators.get(email),
+          ...(accountStore
+            ? {
+                signup: {
+                  accounts: accountStore,
+                  accountId: (sub: string) =>
+                    googleAccountId(business.businessId, sub),
+                },
+              }
+            : {}),
+        },
       );
     // /v1 para la app móvil y el dashboard (docs/api/DECISIONS.md).
     // Si sus colecciones no abren, /v1 responde 503 y el api sigue arriba
@@ -106,6 +137,10 @@ async function main() {
             ...(accountStore ? { accounts: accountStore } : {}),
             ...(registry
               ? { onActivated: (account) => registry.add(account) }
+              : {}),
+            // Canje del código de Entrar con Google (D19).
+            ...(webLogin && webLoginStore
+              ? { googleLogin: webLoginStore }
               : {}),
             ...(connectionsConfig && requests
               ? { connections: { config: connectionsConfig, requests } }

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  type CompleteGoogleLoginDeps,
+  clientChallengeOf,
   completeGoogleLogin,
   connectFromSession,
   type GoogleLoginProvider,
@@ -24,6 +26,8 @@ function memoryStore() {
       nonceHash: string;
       verifier: string;
       expiresAt: Date;
+      client?: "dashboard" | "app";
+      clientChallenge?: string;
     }
   >();
   type Identity = {
@@ -34,6 +38,10 @@ function memoryStore() {
     status: string;
   };
   const identities: Identity[] = [];
+  type Exchange = Parameters<WebLoginStore["issueExchange"]>[0] & {
+    used?: boolean;
+  };
+  const exchanges = new Map<string, Exchange>();
   const store = {
     startLogin: vi.fn<WebLoginStore["startLogin"]>(async (request) => {
       const { stateHash, ...rest } = request;
@@ -45,7 +53,12 @@ function memoryStore() {
         if (!r || r.bindingHash !== bindingHash || r.expiresAt <= at)
           return null;
         requests.delete(stateHash);
-        return { nonceHash: r.nonceHash, verifier: r.verifier };
+        return {
+          nonceHash: r.nonceHash,
+          verifier: r.verifier,
+          client: r.client ?? "dashboard",
+          ...(r.clientChallenge ? { clientChallenge: r.clientChallenge } : {}),
+        };
       },
     ),
     activeOperator: vi.fn<WebLoginStore["activeOperator"]>(
@@ -53,8 +66,45 @@ function memoryStore() {
         identities.find((i) => i.status === "active" && i.sub === sub)
           ?.operatorId ?? null,
     ),
+    link: vi.fn<WebLoginStore["link"]>(async (identity) => {
+      if (
+        identities.some(
+          (i) =>
+            i.status === "active" &&
+            (i.sub === identity.sub || i.operatorId === identity.operatorId),
+        )
+      )
+        return "taken";
+      identities.push({
+        id: `i${identities.length}`,
+        status: "active",
+        ...identity,
+      });
+      return "linked";
+    }),
+    issueExchange: vi.fn<WebLoginStore["issueExchange"]>(async (exchange) => {
+      exchanges.set(exchange.codeHash, { ...exchange });
+    }),
+    takeExchange: vi.fn<WebLoginStore["takeExchange"]>(
+      async (codeHash, challenge, at) => {
+        const e = exchanges.get(codeHash);
+        if (
+          !e ||
+          e.used ||
+          e.expiresAt <= at ||
+          e.clientChallenge !== challenge
+        )
+          return null;
+        e.used = true;
+        return {
+          operatorId: e.operatorId,
+          identity: e.identity,
+          scope: e.scope,
+        };
+      },
+    ),
   } satisfies WebLoginStore;
-  return { store, identities, requests };
+  return { store, identities, requests, exchanges };
 }
 
 /** Google simulado: devuelve claims con el nonce que viajó en la URL. */
@@ -86,9 +136,17 @@ function google(overrides: Record<string, unknown> = {}) {
 async function roundTrip(
   s: ReturnType<typeof memoryStore>,
   provider: ReturnType<typeof google>,
-  options: { hasOperator?: (id: string) => boolean } = {},
+  options: Partial<
+    Pick<CompleteGoogleLoginDeps, "hasOperator" | "operatorForEmail" | "signup">
+  > & { clientChallenge?: string } = {},
 ) {
-  const started = await startGoogleLogin({ store: s.store, provider, now });
+  const { clientChallenge, ...deps } = options;
+  const started = await startGoogleLogin({
+    store: s.store,
+    provider,
+    now,
+    ...(clientChallenge ? { client: "app" as const, clientChallenge } : {}),
+  });
   const state =
     new URL(started.url).searchParams.get("state") ?? "missing-state";
   return completeGoogleLogin({
@@ -97,7 +155,8 @@ async function roundTrip(
     state,
     binding: started.binding,
     code: "4/0AbCdEf-codigo",
-    hasOperator: options.hasOperator ?? (() => true),
+    hasOperator: () => true,
+    ...deps,
     now,
   });
 }
@@ -122,6 +181,7 @@ describe("validación del id_token de Google", () => {
     expect(googleIdentity(claims, expected)).toEqual({
       sub: "123",
       email: "A***@gmail.com",
+      verifiedEmail: "ana@gmail.com",
     });
     expect(
       googleIdentity(
@@ -164,7 +224,7 @@ describe("validación del id_token de Google", () => {
 });
 
 describe("entrar con Google (ADR 0020)", () => {
-  it("una identidad vinculada y activa abre sesión; sin vincular, no", async () => {
+  it("una identidad vinculada y activa deja un código de canje; sin vincular y sin alta, no", async () => {
     const s = memoryStore();
     s.identities.push({
       id: "x",
@@ -173,18 +233,131 @@ describe("entrar con Google (ADR 0020)", () => {
       email: "a***@gmail.com",
       status: "active",
     });
-    expect(await roundTrip(s, google())).toEqual({
+    const result = await roundTrip(s, google());
+    expect(result).toMatchObject({
       kind: "session",
       operatorId: "op-1",
       identity: "1234567890",
+      scope: "operator",
+      client: "dashboard",
     });
+    // Solo el digest del código se guarda; vence en 60 s.
+    const code = result.kind === "session" ? result.code : "";
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const issued = s.store.issueExchange.mock.calls[0]?.[0];
+    expect(issued?.codeHash).toBe(sha(code));
+    expect(issued?.expiresAt.getTime()).toBe(now.getTime() + 60_000);
+    expect(JSON.stringify(s.store.issueExchange.mock.calls)).not.toContain(
+      code,
+    );
     expect(await roundTrip(s, google({ sub: "999" }))).toEqual({
       kind: "unlinked",
+      client: "dashboard",
     });
     // La operadora ya no existe (cuenta suspendida o fija retirada).
     expect(await roundTrip(s, google(), { hasOperator: () => false })).toEqual({
       kind: "unlinked",
+      client: "dashboard",
     });
+  });
+
+  it("un correo de BUSINESS_OPERATOR_EMAILS entra como operadora fija y queda vinculado", async () => {
+    const s = memoryStore();
+    const fixed = (email: string) =>
+      email === "ana.lopez@gmail.com" ? "fija-ana" : undefined;
+    const first = await roundTrip(s, google(), { operatorForEmail: fixed });
+    expect(first).toMatchObject({
+      kind: "session",
+      operatorId: "fija-ana",
+      scope: "operator",
+    });
+    expect(s.identities).toEqual([
+      expect.objectContaining({
+        sub: "1234567890",
+        operatorId: "fija-ana",
+        email: "a***@gmail.com",
+        status: "active",
+      }),
+    ]);
+    // Correo en mayúsculas en Google: se compara en minúsculas.
+    const other = memoryStore();
+    expect(
+      await roundTrip(other, google({ email: "Ana.Lopez@Gmail.com" }), {
+        operatorForEmail: fixed,
+      }),
+    ).toMatchObject({ operatorId: "fija-ana" });
+    // Otra cuenta de Google con el mismo correo no le quita el vínculo.
+    expect(
+      await roundTrip(s, google({ sub: "otra" }), { operatorForEmail: fixed }),
+    ).toEqual({ kind: "unlinked", client: "dashboard" });
+    // Correo sin verificar: nunca se mira la lista.
+    const unverified = memoryStore();
+    expect(
+      await roundTrip(unverified, google({ email_verified: false }), {
+        operatorForEmail: fixed,
+      }),
+    ).toEqual({ kind: "unverified", client: "dashboard" });
+    expect(unverified.identities).toEqual([]);
+  });
+
+  it("una cuenta de Google nueva con alta abierta abre un alta (sesión signup) sin teléfono", async () => {
+    const s = memoryStore();
+    const accounts = {
+      get: vi.fn(async () => null),
+      touch: vi.fn(async () => "ok" as const),
+    };
+    const signup = {
+      accounts: accounts as unknown as NonNullable<
+        CompleteGoogleLoginDeps["signup"]
+      >["accounts"],
+      accountId: (sub: string) => `g-${sub}`,
+    };
+    const result = await roundTrip(s, google(), {
+      hasOperator: () => false,
+      signup,
+    });
+    expect(result).toMatchObject({
+      kind: "session",
+      operatorId: "g-1234567890",
+      scope: "signup",
+    });
+    expect(accounts.touch).toHaveBeenCalledWith("g-1234567890", "", now);
+    expect(s.identities).toHaveLength(1);
+    // Vuelve antes de terminar el alta: misma cuenta, sigue en alta.
+    expect(
+      await roundTrip(s, google(), { hasOperator: () => false, signup }),
+    ).toMatchObject({ operatorId: "g-1234567890", scope: "signup" });
+    // Tope diario de prospectos.
+    accounts.touch.mockResolvedValueOnce("limit" as never);
+    expect(
+      await roundTrip(s, google(), { hasOperator: () => false, signup }),
+    ).toEqual({ kind: "limit", client: "dashboard" });
+    // Sin alta abierta: no-vinculada.
+    expect(
+      await roundTrip(memoryStore(), google(), { hasOperator: () => false }),
+    ).toEqual({ kind: "unlinked", client: "dashboard" });
+  });
+
+  it("la app guarda su reto y el código solo se canjea con él", async () => {
+    const s = memoryStore();
+    const verifier = Buffer.alloc(32, 7).toString("base64url");
+    const result = await roundTrip(s, google({ sub: "app-user" }), {
+      operatorForEmail: () => "fija",
+      clientChallenge: clientChallengeOf(verifier),
+    });
+    expect(result).toMatchObject({ kind: "session", client: "app" });
+    expect(s.store.issueExchange.mock.calls[0]?.[0].clientChallenge).toBe(
+      clientChallengeOf(verifier),
+    );
+    await expect(
+      startGoogleLogin({
+        store: s.store,
+        provider: google(),
+        now,
+        client: "app",
+        clientChallenge: "corto",
+      }),
+    ).rejects.toThrow();
   });
 
   it("solo guarda hashes de state, nonce y binding; el verificador PKCE no sale del servidor", async () => {
@@ -241,12 +414,17 @@ describe("entrar con Google (ADR 0020)", () => {
     const s = memoryStore();
     const broken = google();
     broken.exchange.mockRejectedValueOnce(new Error("detalle"));
-    expect(await roundTrip(s, broken)).toEqual({ kind: "failed" });
+    expect(await roundTrip(s, broken)).toEqual({
+      kind: "failed",
+      client: "dashboard",
+    });
     expect(await roundTrip(s, google({ aud: "otro" }))).toEqual({
       kind: "failed",
+      client: "dashboard",
     });
     expect(await roundTrip(s, google({ email_verified: false }))).toEqual({
       kind: "unverified",
+      client: "dashboard",
     });
   });
 });

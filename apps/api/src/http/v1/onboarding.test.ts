@@ -293,7 +293,6 @@ async function fixture() {
       otp: memoryOtp(),
       otpSecret: "o".repeat(32),
       preview: true,
-      canSend: false,
       identity: {
         candidates: phoneCandidates(business),
         isOperator: async (id) => (await operators.resolve(id)) !== null,

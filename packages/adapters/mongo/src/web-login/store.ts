@@ -1,16 +1,20 @@
+import { randomUUID } from "node:crypto";
 import type {
+  GoogleLoginClient,
+  GoogleLoginScope,
   TestMode,
   WebIdentityStatus,
   WebLoginStore,
 } from "@encorto/application";
-import type { Db } from "mongodb";
+import { type Db, MongoServerError } from "mongodb";
 
 // Entrar a la web con Google (ADR 0020), a nivel plataforma:
-// - web_login_requests: viajes a Google (state, nonce y PKCE). Viven minutos
-//   y se purgan solos (TTL). Los enlaces viejos de «Vincular Google» que
-//   queden (`kind: "link"`) ya no se usan y se purgan igual.
-// - web_identities: sub de Google ↔ operadora, con estado; aquí solo se lee
-//   la activa. Solo se guarda el correo enmascarado; nunca tokens de Google. Una identidad activa por sub y
+// - web_login_requests: viajes a Google (state, nonce y PKCE) y códigos de
+//   canje del callback (`kind: "exchange"`, D19: solo el digest, 60 s, un solo
+//   uso). Viven minutos y se purgan solos (TTL). Los enlaces viejos de
+//   «Vincular Google» que queden (`kind: "link"`) ya no se usan y se purgan igual.
+// - web_identities: sub de Google ↔ operadora, con estado; se lee la activa y
+//   se vincula en el primer login (D19). Solo se guarda el correo enmascarado; nunca tokens de Google. Una identidad activa por sub y
 //   una por operadora (índices únicos parciales). Las vinculaciones que
 //   terminan se conservan 30 días como auditoría y luego se purgan (TTL).
 
@@ -18,8 +22,17 @@ type Scope = { businessId: string; mode: TestMode };
 
 type RequestDoc = Scope & {
   _id: string;
-  kind: "link" | "login";
+  kind: "link" | "login" | "exchange";
   status: "issued" | "started" | "done";
+  /** Login: a dónde vuelve el callback (sin campo = dashboard). */
+  client?: GoogleLoginClient;
+  /** Reto S256 de la app (login y su código de canje). */
+  clientChallenge?: string;
+  /** Canje: digest del código de un solo uso. */
+  codeHash?: string;
+  /** Canje: `sub` de Google y alcance de la sesión que abre. */
+  identity?: string;
+  scope?: GoogleLoginScope;
   operatorId?: string;
   tokenHash?: string;
   stateHash?: string;
@@ -148,6 +161,73 @@ export async function openWebLoginStore(
         ? {
             nonceHash: doc.nonceHash,
             verifier: doc.verifier,
+            client: doc.client === "app" ? "app" : "dashboard",
+            ...(doc.clientChallenge
+              ? { clientChallenge: doc.clientChallenge }
+              : {}),
+          }
+        : null;
+    },
+    async link(identity, now) {
+      try {
+        await identities.insertOne(
+          {
+            ...scope,
+            _id: key("identity", identity.sub, randomUUID()),
+            sub: identity.sub,
+            email: identity.email,
+            operatorId: identity.operatorId,
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+            confirmedAt: now,
+          },
+          options,
+        );
+        return "linked";
+      } catch (error) {
+        // Índices únicos parciales: una identidad activa por sub y por operadora.
+        if (error instanceof MongoServerError && error.code === 11000)
+          return "taken";
+        throw error;
+      }
+    },
+    async issueExchange(exchange, now) {
+      const { expiresAt, ...rest } = exchange;
+      await requests.insertOne(
+        {
+          ...scope,
+          _id: key("exchange", rest.codeHash),
+          kind: "exchange",
+          status: "issued",
+          ...rest,
+          expiresAt,
+          createdAt: now,
+          updatedAt: now,
+          purgeAt: new Date(expiresAt.getTime() + REQUEST_RETENTION_MS),
+        },
+        options,
+      );
+    },
+    async takeExchange(codeHash, clientChallenge, now) {
+      const doc = await requests.findOneAndUpdate(
+        {
+          ...scope,
+          _id: key("exchange", codeHash),
+          kind: "exchange",
+          status: "issued",
+          expiresAt: { $gt: now },
+          // Sin reto guardado no se acepta verificador, y al revés.
+          clientChallenge: clientChallenge ?? { $exists: false },
+        },
+        { $set: { status: "done", updatedAt: now } },
+        { ...options, returnDocument: "before", includeResultMetadata: false },
+      );
+      return doc?.operatorId && doc.identity && doc.scope
+        ? {
+            operatorId: doc.operatorId,
+            identity: doc.identity,
+            scope: doc.scope,
           }
         : null;
     },

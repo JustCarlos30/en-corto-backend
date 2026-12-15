@@ -18,7 +18,8 @@ publicado en `/app/`.
 | --- | --- | --- |
 | Respuesta «la app está en…» una vez cada 24 h (`process-next-operator-command.ts`, `operator_chat_pointers`) | Es el comportamiento elegido para quien le escribe al número | No se retira |
 | Adjuntar el XML del CEP por WhatsApp (documento con pie `CEP <id>`; `kapso-webhook.ts`, `apps/worker/src/payments/flows.ts` `evidence`, `cep-evidence.ts`) | No hay subida de CEP en `/v1`; es la única vía para adjuntar esa evidencia. Exige, como antes, una sesión web vigente de la operadora (la cookie de Entrar con Google; antes también valía «Entrar») | Exista `POST /v1/charges/{id}/evidence` (o similar) en la app y el dashboard |
-| «¡Ya cayó!» por plantilla (`KAPSO_TEMPLATE_YA_CAYO`) y el código de acceso (`KAPSO_TEMPLATE_OTP`) | Plantillas aprobadas; no dependen de la ventana de 24 h | No se retiran |
+| «¡Ya cayó!» por plantilla (`KAPSO_TEMPLATE_YA_CAYO`) | Plantilla aprobada; no depende de la ventana de 24 h. No sale a quien entró solo con Google (sin teléfono, D19) | No se retira |
+| Código de acceso por WhatsApp (`POST /v1/auth/otp`, `KAPSO_TEMPLATE_OTP`, `deliverNextOtp` del worker) | Desde D19 solo existe en preview (E2E del repo padre con `testCode`); en live responde 410 `otp_disabled` y el worker no recibe pedidos | El E2E del padre entre con otra vía de prueba |
 
 ## Deprecado que sigue vivo
 
@@ -41,7 +42,7 @@ No se borró ningún dato ni hay migraciones destructivas.
 | --- | --- |
 | `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…» y CEP) y la cola del chat de la app (`channel: "app"`). Los documentos viejos con texto u operación se purgan solos (`purgeAt`) |
 | `business_auth_requests` | Sigue en uso: sesiones de cookie de Entrar con Google. Ya no se crean sesiones por «Entrar» de WhatsApp |
-| `web_login_requests` | Sigue en uso: `state`/PKCE de Entrar con Google (TTL corto). Los enlaces viejos de «Vincular Google» (`kind: "link"`) ya no se leen y se purgan solos |
+| `web_login_requests` | Sigue en uso: `state`/PKCE de Entrar con Google y códigos de canje (`kind: "exchange"`, D19), TTL corto. Los enlaces viejos de «Vincular Google» (`kind: "link"`) ya no se leen y se purgan solos |
 | `web_identities` | Sigue en uso para las identidades activas. Ya no se crean vinculaciones `pending`; las que hubiera de antes vencen solas (`expiresAt`) |
 | Variable `OPERATOR_WHATSAPP` | Ya no se lee (no estaba en `en-corto-infra`) |
 | Variable `BUSINESS_CHAT_PHONE` | Ya no se lee; la sigue pasando `en-corto-infra/aws/runtime/environment.tf` y el `compose.yaml` del padre. Se puede quitar de ahí |
@@ -65,7 +66,8 @@ Severidad: **alta** (puede fallarle a alguien en producción), **media**
 
 | Qué | Dónde | Severidad | Arreglo sugerido |
 | --- | --- | --- | --- |
-| Pendiente: vincular Google desde una sesión con código. Hoy solo entran con Google las identidades ya vinculadas; una nueva vuelve a `/app/#login=no-vinculada` sin dejar nada pendiente. No existe en `/v1` una vía autenticada para vincular (Ajustes) | `packages/application/src/use-cases/web-login.ts` (`completeGoogleLogin`), `apps/api/src/http/routes/login.ts` | media | Endpoint en `/v1` (sesión OTP) que arranque el vínculo y lo cierre al volver de Google |
+| Una operadora fija por teléfono (`BUSINESS_OPERATOR_PHONES`) sin identidad de Google ya vinculada no puede entrar en live: Google solo la reconoce si su correo está en `BUSINESS_OPERATOR_EMAILS`, y eso crea otra operadora (otro `operatorId`, sin teléfono), no la del teléfono. Tampoco hay forma de que una cuenta abierta con Google agregue un teléfono (para «¡Ya cayó!» por WhatsApp) | `packages/application/src/use-cases/web-login.ts`, `apps/api/src/http/v1/compose/auth.ts` | media | Vincular Google a una operadora existente desde una sesión v1, y teléfono de contacto en el perfil |
+| La app recibe el código por el esquema propio `encorto://login`: otra app que registre el mismo esquema y empiece ella misma el viaje con su reto podría quedarse con una sesión si la persona elige su cuenta en Google (D19) | `apps/api/src/http/routes/login.ts` | media | App Links / Universal Links (`https://…/login/app`) con `assetlinks.json` y `apple-app-site-association` |
 | Tampoco hay forma de desvincular una cuenta de Google: «Desvincular Google» era por WhatsApp. Una identidad activa sigue sirviendo hasta que se quite a mano en `web_identities` | `packages/application/src/ports/web-login.ts` | media | Endpoint en `/v1` para desvincular (junto con el de vincular) |
 | Adjuntar CEP solo por WhatsApp y solo con cookie de Google vigente; con sesión de la app (OTP) no basta | `apps/api/src/http/routes/kapso-webhook.ts`, `packages/application/src/use-cases/process-next-operator-command.ts` | media | Endpoint de evidencia en `/v1` |
 | El e2e del repo padre (`node scripts/e2e/run.mjs --all`) usa «Entrar», «Salir», «Recordatorio», «Confirmación», «Uso» y cobros por el chat de WhatsApp; `testing/e2e/business-access.mjs` lleva la única cobertura e2e de pagos, webhook de pey, conciliación, «¡Ya cayó!» y BAJA | `en-corto/testing/e2e/business-access.mjs`, `support/operator-chat.mjs`, `scripts/e2e/run.mjs` | alta (bloquea el merge) | Reescribir esos flujos sobre `/v1` (planes `chargeNew`, `move`, `message`) y probar la respuesta «la app está en…» |

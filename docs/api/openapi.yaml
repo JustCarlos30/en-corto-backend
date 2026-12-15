@@ -18,7 +18,8 @@ info:
     - «¡Ya cayó!» solo sale cuando el banco confirma (webhook firmado de pey +
       conciliación). Una captura o un «ya te pagué» nunca cuenta.
     - Cada operadora ve solo su consultorio (`businessId` de su cuenta).
-    - Tu número es tu cuenta: la identidad es el teléfono verificado.
+    - Se entra con Google (D19): la identidad es la cuenta de Google (`sub`).
+      El código por WhatsApp solo existe en preview (pruebas E2E).
 
     Convenciones:
     - Solo JSON (`content-type: application/json`), salvo `/events` (SSE).
@@ -57,13 +58,16 @@ paths:
     post:
       operationId: requestOtp
       tags: [auth]
-      summary: Manda un código de 6 dígitos por WhatsApp al teléfono.
+      summary: "Solo preview: código de 6 dígitos para entrar (pruebas)."
       description: |
+        **Solo con TEMPLATE_TEST_MODE=preview** (D19): el api genera el código,
+        lo escribe en el log y lo devuelve en `testCode`; no sale por WhatsApp.
+        En live responde siempre 410 `otp_disabled`: se entra con Google
+        (`GET /login/start` o `POST /login/start` y
+        `POST /v1/auth/google/exchange`).
         Siempre responde 202 aunque el teléfono no tenga cuenta (no revela si
         existe). Límite: 1 código por minuto y 5 por hora por teléfono; 20 por
-        hora por IP. Lo manda el worker con la plantilla de autenticación de
-        WhatsApp. Con TEMPLATE_TEST_MODE=preview no sale por WhatsApp: el api lo
-        genera, lo escribe en el log y lo devuelve en `testCode`.
+        hora por IP.
       security: []
       requestBody:
         required: true
@@ -90,13 +94,15 @@ paths:
                     type: string
                     description: Solo con TEMPLATE_TEST_MODE=preview.
         "400": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/OtpDisabled" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /auth/otp/verify:
     post:
       operationId: verifyOtp
       tags: [auth]
-      summary: Canjea el código por un par de tokens.
+      summary: "Solo preview: canjea el código por un par de tokens."
       description: |
+        Solo con TEMPLATE_TEST_MODE=preview; en live, 410 `otp_disabled`.
         Con cuenta activa abre una sesión `operator`; si el teléfono no tiene
         cuenta, crea o reutiliza el prospecto y abre una sesión `signup` que
         solo puede usar /signup, /auth/logout y /auth/sessions.
@@ -126,7 +132,57 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "410": { $ref: "#/components/responses/OtpDisabled" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /auth/google/exchange:
+    post:
+      operationId: exchangeGoogleLogin
+      tags: [auth]
+      summary: Canjea el código de un solo uso de Entrar con Google por tokens.
+      description: |
+        Entrar con Google (D19). El callback `GET /login/callback` (fuera de
+        /v1) deja un código de 43 caracteres, válido 60 s y de un solo uso:
+        el dashboard lo recibe en `/app/#login=ok&code=…` y la app en
+        `encorto://login?code=…`. Si el viaje empezó con
+        `GET /login/start?client=app&challenge=…`, hay que mandar el
+        `verifier` cuyo BASE64URL(SHA-256) es ese `challenge`; si empezó en
+        el dashboard (`POST /login/start`), no se manda `verifier`.
+        Cuenta con operadora activa → sesión `operator`. Cuenta de Google
+        nueva (con alta abierta) → sesión `signup`, igual que un teléfono
+        nuevo: solo /signup, /auth/logout y /auth/sessions hasta confirmar.
+        Cualquier falla (código vencido, usado, desconocido, verificador
+        equivocado u operadora retirada) es 401 `unauthorized`: volver a
+        entrar con Google. Tope: 30 por minuto por IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+                verifier:
+                  type: string
+                  pattern: "^[A-Za-z0-9._~-]{43,128}$"
+                  description: Solo la app (PKCE S256 del cliente, RFC 7636).
+                deviceLabel: { type: string, maxLength: 60 }
+      responses:
+        "200":
+          description: Sesión abierta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "501":
+          description: Entrar con Google no está configurado en este servidor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /auth/refresh:
     post:
       operationId: refreshSession
@@ -197,7 +253,7 @@ paths:
     get:
       operationId: getSignupDraft
       tags: [signup]
-      summary: Borrador del alta del teléfono verificado.
+      summary: Borrador del alta (teléfono o cuenta de Google sin cuenta).
       responses:
         "200":
           description: Borrador (o vacío).
@@ -1243,7 +1299,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     SignupRequired:
-      description: Teléfono verificado sin cuenta activa (`signup_required`).
+      description: Teléfono o cuenta de Google sin cuenta activa (`signup_required`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1261,6 +1317,13 @@ components:
       description: |
         El servidor no puede leer o guardar este recurso ahora (p. ej. sin
         permisos en la base de datos). Reintentar más tarde.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    OtpDisabled:
+      description: |
+        En live el código por WhatsApp no es una forma de entrar
+        (`otp_disabled`, D19): entrar con Google.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1292,6 +1355,7 @@ components:
                 - not_found
                 - method_not_allowed
                 - conflict
+                - otp_disabled
                 - payload_too_large
                 - unsupported_media_type
                 - unprocessable
@@ -1327,7 +1391,7 @@ components:
         scope:
           type: string
           enum: [signup, operator]
-          description: "`signup` = teléfono verificado sin cuenta: ir a /signup."
+          description: "`signup` = teléfono o cuenta de Google sin cuenta activa: ir a /signup."
     Session:
       type: object
       required: [id, scope, createdAt, lastUsedAt, current]
@@ -1370,7 +1434,13 @@ components:
       properties:
         operatorId: { type: string }
         businessId: { type: string }
-        phone: { $ref: "#/components/schemas/Phone" }
+        phone:
+          oneOf:
+            - { $ref: "#/components/schemas/Phone" }
+            - { type: "null" }
+          description: |
+            null si la operadora entró con Google sin teléfono verificado (D19):
+            cuenta abierta con Google o fija de BUSINESS_OPERATOR_EMAILS.
         profile:
           type: object
           required: [name, clinic, priceMinor, depositMinor, clabeMasked, holder]

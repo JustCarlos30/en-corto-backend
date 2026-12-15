@@ -39,7 +39,7 @@ describe.skipIf(!uri)("web login store against real Mongo", () => {
       store.completeLogin("s1", "binding-s1", now),
     ]);
     expect([a, b].filter(Boolean)).toEqual([
-      { nonceHash: "nonce-s1", verifier: "verifier-s1" },
+      { nonceHash: "nonce-s1", verifier: "verifier-s1", client: "dashboard" },
     ]);
     const doc = await db
       .collection("web_login_requests")
@@ -88,5 +88,75 @@ describe.skipIf(!uri)("web login store against real Mongo", () => {
     await expect(
       identities.insertOne(doc("sub-b", "op-a", "active")),
     ).rejects.toThrow();
+  });
+
+  it("an app login keeps its client and challenge for the callback (D19)", async () => {
+    const store = await open();
+    const challenge = "c".repeat(43);
+    await store.startLogin(
+      { ...pending("app"), client: "app", clientChallenge: challenge },
+      now,
+    );
+    expect(await store.completeLogin("app", "binding-app", now)).toEqual({
+      nonceHash: "nonce-app",
+      verifier: "verifier-app",
+      client: "app",
+      clientChallenge: challenge,
+    });
+  });
+
+  it("link creates one active identity per sub and per operator (D19)", async () => {
+    const store = await open("links");
+    const at = { sub: "sub-l", email: "a***@example.com", operatorId: "op-l" };
+    expect(await store.link(at, now)).toBe("linked");
+    expect(await store.activeOperator("sub-l")).toBe("op-l");
+    expect(await store.link({ ...at, operatorId: "op-other" }, now)).toBe(
+      "taken",
+    );
+    expect(await store.link({ ...at, sub: "sub-other" }, now)).toBe("taken");
+    const doc = await db
+      .collection("web_identities")
+      .findOne({ businessId: "links", sub: "sub-l" });
+    expect(doc).toMatchObject({ status: "active", email: "a***@example.com" });
+  });
+
+  it("an exchange code is taken once, before it expires, only with the matching challenge (D19)", async () => {
+    const store = await open("exchanges");
+    const other = await open("elsewhere-x");
+    const base = {
+      operatorId: "op-x",
+      identity: "sub-x",
+      scope: "operator" as const,
+      expiresAt: later(60_000),
+    };
+    await store.issueExchange({ ...base, codeHash: "h-web" }, now);
+    await store.issueExchange(
+      { ...base, codeHash: "h-app", clientChallenge: "chal" },
+      now,
+    );
+    await store.issueExchange({ ...base, codeHash: "h-old" }, now);
+    expect(await other.takeExchange("h-web", undefined, now)).toBeNull();
+    // Sin reto guardado no se acepta verificador.
+    expect(await store.takeExchange("h-web", "chal", now)).toBeNull();
+    const [a, b] = await Promise.all([
+      store.takeExchange("h-web", undefined, now),
+      store.takeExchange("h-web", undefined, now),
+    ]);
+    expect([a, b].filter(Boolean)).toEqual([
+      { operatorId: "op-x", identity: "sub-x", scope: "operator" },
+    ]);
+    expect(await store.takeExchange("h-app", undefined, now)).toBeNull();
+    expect(await store.takeExchange("h-app", "otro", now)).toBeNull();
+    expect(await store.takeExchange("h-app", "chal", now)).toMatchObject({
+      operatorId: "op-x",
+    });
+    expect(
+      await store.takeExchange("h-old", undefined, later(60_000)),
+    ).toBeNull();
+    const doc = await db
+      .collection("web_login_requests")
+      .findOne({ businessId: "exchanges", codeHash: "h-web" });
+    expect(doc).toMatchObject({ kind: "exchange", status: "done" });
+    expect(doc?.purgeAt).toBeInstanceOf(Date);
   });
 });

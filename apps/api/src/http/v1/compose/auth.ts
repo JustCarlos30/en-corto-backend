@@ -7,10 +7,12 @@ import {
   type Account,
   type AccountStore,
   canonicalWhatsAppPhone,
+  googleOperatorId,
   type IdentityDeps,
   normalizePhone,
   type TestMode,
   validOtpSecret,
+  type WebLoginStore,
 } from "@encorto/application";
 import type { V1Dependencies } from "../types.js";
 
@@ -22,12 +24,16 @@ type V1AuthInput = {
     businessId: string;
     phoneNumberId: string;
     phones: readonly string[];
+    /** BUSINESS_OPERATOR_EMAILS: fijas que entran con Google (D19). */
+    operatorEmails?: readonly string[];
     secret: string;
   };
   /** Cuentas (BUSINESS_SIGNUP=on): sin esto solo entran las operadoras fijas. */
   accounts?: AccountStore;
   /** `registry.add` del proceso para que una cuenta recién activada opere ya. */
   onActivated?: (account: Account) => void;
+  /** Códigos de canje de Entrar con Google (D19). */
+  googleLogin?: Pick<WebLoginStore, "takeExchange">;
   /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET, KAPSO_TEMPLATE_OTP). */
   config: { otpSecret: string; rateSecret?: string; canSendOtp: boolean };
   log?: (line: string) => void;
@@ -45,9 +51,10 @@ type V1AuthDeps = Pick<
 >;
 
 /**
- * Operadora → consultorio y teléfono (10 dígitos), revalidada en cada
- * petición: fija de la configuración → consultorio de la plataforma; cuenta
- * activa → su `businessId`. Prospectos y cuentas dadas de baja → null.
+ * Operadora → consultorio y teléfono (10 dígitos, o "" si entra solo con
+ * Google), revalidada en cada petición: fija de la configuración (teléfono o
+ * correo) → consultorio de la plataforma; cuenta activa → su `businessId`.
+ * Prospectos y cuentas dadas de baja → null.
  */
 export function createOperatorResolver(
   business: V1AuthInput["business"],
@@ -60,6 +67,11 @@ export function createOperatorResolver(
     business.phones,
     { canonical: true },
   );
+  const byEmail = new Set(
+    (business.operatorEmails ?? []).map((email) =>
+      googleOperatorId(business.businessId, email),
+    ),
+  );
   return {
     async resolve(operatorId) {
       const phone = fixed.get(operatorId);
@@ -67,10 +79,15 @@ export function createOperatorResolver(
         const local = normalizePhone(phone);
         return local ? { businessId: business.businessId, phone: local } : null;
       }
+      if (byEmail.has(operatorId))
+        return { businessId: business.businessId, phone: "" };
       const account = await accounts?.get(operatorId);
       if (account?.status !== "activa" || !account.businessId) return null;
-      const local = normalizePhone(account.phone);
-      return local ? { businessId: account.businessId, phone: local } : null;
+      // Cuenta abierta con Google: sin teléfono (D19).
+      const local = account.phone ? normalizePhone(account.phone) : "";
+      return local !== null
+        ? { businessId: account.businessId, phone: local }
+        : null;
     },
   };
 }
@@ -97,7 +114,7 @@ export function phoneCandidates(
 
 /** Núcleo de /v1 (sesiones, operadoras, topes) y los recursos de esta área. */
 export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
-  const { otpSecret, canSendOtp: canSend } = input.config;
+  const { otpSecret } = input.config;
   if (!validOtpSecret(otpSecret)) throw new Error("Revisa APP_OTP_SECRET");
   // Sin APP_RATE_SECRET, las llaves de IP usan el secreto del webhook (como
   // `reserveExchange`).
@@ -122,8 +139,8 @@ export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
       otp,
       otpSecret,
       preview: input.mode === "preview",
-      canSend,
       identity,
+      ...(input.googleLogin ? { google: input.googleLogin } : {}),
       devices,
       ...(input.log ? { log: input.log } : {}),
     },

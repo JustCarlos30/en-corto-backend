@@ -18,8 +18,9 @@ Reglas que no cambian por ser otro canal:
 - **Aislamiento por consultorio.** El `businessId` sale del registro de
   operadoras (`deps.v1.operators.resolve`), nunca de algo que mande el cliente.
   Cada store se abre con `mongo.forBusiness(caller.businessId)`.
-- **Tu número es tu cuenta.** La identidad es el teléfono verificado por un
-  código de WhatsApp. No hay contraseña ni correo.
+- **Tu cuenta de Google es tu cuenta (D19).** Se entra con Google; la
+  identidad es el `sub` de Google, nunca el correo. No hay contraseña. El
+  código por WhatsApp solo existe en preview (pruebas E2E con `testCode`).
 
 ## D1 · Tokens opacos guardados como digest
 
@@ -57,7 +58,9 @@ exigen `Origin` del mismo origen. Con
 `Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
 cookie.
 
-**Entrar con Google desde el dashboard.** El dashboard (`/app/`) usa el mismo
+**Entrar con Google desde el dashboard.** Lo que sigue es el comportamiento
+anterior; desde D19 el callback deja además un código de canje y abre la
+cookie solo a operadoras que vienen del dashboard. El dashboard (`/app/`) usa el mismo
 login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
 otro valor es 400; `return` se acepta pero ya no cambia nada). `GET
 /login/callback` vuelve siempre a `/app/` (sesión abierta) o
@@ -86,8 +89,11 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
 - **Modo de prueba.** Solo con `TEMPLATE_TEST_MODE=preview`, el api genera el
   código él mismo, lo escribe en el log (teléfono enmascarado) y lo devuelve en
   `testCode`. En live nunca aparece en log ni en respuesta.
-- El OTP es la única forma de entrar a la app; «Entrar» por WhatsApp ya no
-  abre nada (D16).
+- **Desde D19 el código por WhatsApp ya no es una forma de entrar en live:**
+  `POST /v1/auth/otp` y `POST /v1/auth/otp/verify` responden 410
+  `otp_disabled` («Entra con Google.») sin leer el cuerpo ni contar topes. En
+  preview siguen igual (E2E del repo padre con `testCode`). «Entrar» por
+  WhatsApp ya no abre nada (D16).
 
 ## D3 · Topes
 
@@ -123,6 +129,7 @@ Un valor equivocado no falla al arrancar, pero se ve en el log:
 | `otp.ip` | IP | 20/h |
 | `otp.verify` | teléfono | 10/h (además de 5 intentos por código) |
 | `refresh` | sesión | 30/min |
+| `google.exchange` | IP | 30/min (D19) |
 | `chat` | operadora | 20/min |
 | `plans.create` | operadora | 30/min |
 | `default` | operadora | 300/min |
@@ -664,6 +671,104 @@ determinista (consultorio y modo) y no tiene índices propios: nadie crea
   de `/v1` sigue.
 - worker: solo FIND. Sin él, el asistente responde sin alma.
 
+## D19 · Entrar con Google: el login de la app y del dashboard
+
+**Por qué.** Meta no aprobó la plantilla de autenticación (`KAPSO_TEMPLATE_OTP`),
+así que en live `POST /v1/auth/otp` respondía 503 y nadie podía entrar. Se
+entra con Google, que ya existía para la web (ADR 0020) pero solo dejaba pasar
+identidades vinculadas y abría una cookie, no tokens v1.
+
+**Flujo.** Los mismos `state` + cookie de vínculo + PKCE + `nonce` de ADR 0020
+hacia Google; el callback ya no entrega una sesión, entrega un **código de
+canje** de un solo uso (32 bytes base64url, 43 caracteres, 60 s; Mongo guarda
+solo su SHA-256) y `POST /v1/auth/google/exchange` lo cambia por el par de
+tokens de siempre (D1). Nunca hay tokens en una URL.
+
+| Cliente | Empieza | Vuelve a |
+| --- | --- | --- |
+| Dashboard | `POST /login/start` (mismo origen, `{}` o `{ "return": "app" }`) → `{ url }` | `/app/#login=ok&code=<código>` o `/app/#login=<resultado>` |
+| App (Expo) | `GET /login/start?client=app&challenge=<S256>` en el navegador del sistema → 303 a Google | `encorto://login?code=<código>` o `encorto://login?error=<resultado>` |
+
+`<resultado>`: `no-vinculada`, `sin-verificar`, `vencido`, `error`, `limite`.
+Esos dos destinos son los únicos: no hay URL de vuelta que mande el cliente,
+así que no hay redirección abierta. `GET /login/start` solo acepta exactamente
+`client=app` y un `challenge` de 43 caracteres base64url; cualquier otra
+forma es 400. No cambia nada salvo crear la solicitud y poner la cookie de
+vínculo (`__Host-encorto-login`, valor con prefijo `app.`), con el mismo tope
+por IP que el POST (`reserveExchange`); pasado el tope vuelve a
+`encorto://login?error=limite`. Los rechazos antes de encontrar la solicitud
+(state vencido, otra cookie) usan ese prefijo para elegir destino; el
+prefijo no da acceso a nada.
+
+**Reto de la app (PKCE del cliente).** Para que otra app que intercepte
+`encorto://login` no pueda usar el código: la app genera un verificador
+(RFC 7636, 43–128 caracteres `[A-Za-z0-9._~-]`) y manda
+`challenge = BASE64URL(SHA-256(verificador))` al empezar; el código queda atado
+a ese reto y el canje exige el `verifier`. Un código sin reto (dashboard) no
+acepta `verifier`, y al revés. Un verificador equivocado no quema el código.
+Residual: una app maliciosa que empiece ella misma el viaje con su propio reto
+y consiga que la persona elija su cuenta en Google sí obtendría una sesión;
+eso solo se cierra con App Links / Universal Links (`https://…`) en vez de un
+esquema propio (pendiente, docs/deuda.md).
+
+**Quién es la cuenta de Google** (`completeGoogleLogin`, correo verificado
+obligatorio: sin `email_verified` → `sin-verificar`):
+
+1. Identidad activa en `web_identities` → esa operadora (`operator`) si sigue
+   activa. Si apunta a su propia cuenta de alta (abajo) que no está activa,
+   sigue en alta; si apunta a otra operadora retirada → `no-vinculada`.
+2. Correo verificado en `BUSINESS_OPERATOR_EMAILS` (minúsculas) → operadora
+   fija del consultorio de la plataforma (`BUSINESS_ID`). Su `operatorId` es
+   `sha256(["encorto.google.operator.v1", BUSINESS_ID, correo])`; el primer
+   login la vincula (`web_identities`, activa). Si esa operadora ya tiene otra
+   cuenta de Google vinculada → `no-vinculada` (no se reasigna). Quitar el
+   correo de la variable la retira (deja de ser operadora). Opera como las
+   fijas por teléfono (api y worker la registran), pero sin teléfono: no hay
+   WhatsApp para ella y `GET /v1/me` da `phone: null`.
+3. Si no, con alta abierta (`BUSINESS_SIGNUP=on`): cuenta propia con
+   `operatorId = sha256(["encorto.google.account.v1", BUSINESS_ID, sub])`, se
+   vincula y se crea el prospecto (`accounts.touch` con teléfono `""`, mismo
+   tope diario que el alta por teléfono → `limite`). El canje abre una sesión
+   `signup`, exactamente como un teléfono nuevo: `403 signup_required` fuera de
+   `/signup`, y `POST /v1/signup/confirm` crea su consultorio y sube la sesión a
+   `operator`. Los campos del alta no cambian (el alta nunca pidió teléfono).
+4. Sin alta abierta → `no-vinculada`.
+
+**Sin teléfono.** Una operadora que entró solo con Google tiene `phone: ""` en
+la cuenta y en la sesión (`app_sessions` acepta `""` además de 10 dígitos; la
+sesión sigue atada a ese valor como antes). `GET /v1/me`, `confirmSignup`:
+`phone: null`. «¡Ya cayó!» por plantilla no sale para ella (no hay número;
+`phoneOf` vacío → `failed`), el push sí. El teléfono nunca es llave de
+entrada por Google.
+
+**Canje.** `POST /v1/auth/google/exchange` `{ code, verifier?, deviceLabel? }`
+(sin otras llaves; 400 si sobra algo). Revalida la operadora contra el
+registro: `operator` necesita operadora activa (si no, 401); un alta que se
+confirmó entre el callback y el canje entra como `operator`. Cualquier falla es
+401 `unauthorized` (sin decir cuál). Tope `google.exchange`: 30/min por IP.
+Sin Entrar con Google configurado (sin cliente OAuth, cobros o permisos de
+Atlas), 501 `not_implemented`. Funciona igual en preview y en live.
+
+**Cookie del dashboard.** Para no romper el dashboard ya desplegado, una
+operadora (`operator`) que vuelve al dashboard también recibe la cookie de 8 h
+de siempre; si no se puede abrir, el código basta. La app y las altas no
+reciben cookie.
+
+**Log.** Nada con tokens, códigos, correos ni `sub`: el callback solo emite las
+señales fijas `web_login_limited` / `web_login_unavailable`.
+
+**Permisos de Mongo: ninguno nuevo.** Reutiliza lo que el api ya tiene:
+FIND/INSERT/UPDATE en `web_login_requests` (solicitudes y ahora
+`kind: "exchange"`) y en `web_identities` (ahora también INSERT al vincular), y
+lo que ya usaba en `accounts` (`touch`) y `app_sessions`. Sin índices nuevos.
+El worker no toca estas colecciones.
+
+**Google Cloud Console.** El cliente OAuth es el mismo de Calendar. Debe tener
+como URI de redirección autorizada `{BUSINESS_PUBLIC_ORIGIN}/login/callback`
+(ya hacía falta para ADR 0020). `encorto://login` **no** se registra en
+Google: Google siempre vuelve a nuestro origen y es nuestro callback el que
+redirige a la app.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -766,7 +871,8 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
 | `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
-| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. El worker la manda; el api solo mira si está para responder 503 en live sin ella. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
+| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. Desde D19 el código por WhatsApp no es una forma de entrar en live (410), así que ya no hace falta; el worker la seguiría leyendo. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
+| `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |

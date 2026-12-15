@@ -250,7 +250,10 @@ export type {
 } from "./ports/test-reply-store.js";
 // Entrar a la web con Google (ADR 0020).
 export {
+  GOOGLE_EXCHANGE_MS,
+  type GoogleLoginClient,
   type GoogleLoginProvider,
+  type GoogleLoginScope,
   WEB_LINK_MS,
   type WebIdentityStatus,
   type WebLoginStore,
@@ -279,6 +282,8 @@ export {
   type AppIdentity,
   appTokenDigest,
   deliverNextOtp,
+  exchangeGoogleCode,
+  type GoogleExchangeDeps,
   type IdentityDeps,
   identifyAppPhone,
   maskPhone,
@@ -541,10 +546,18 @@ export {
   soulWire,
 } from "./use-cases/soul.js";
 export {
+  type CompleteGoogleLoginDeps,
+  clientChallengeOf,
   completeGoogleLogin,
+  exchangeCodeDigest,
   GOOGLE_ISSUERS,
   type GoogleLoginResult,
+  googleAccountId,
   googleIdentity,
+  googleOperatorId,
   maskEmail,
   startGoogleLogin,
+  validClientChallenge,
+  validClientVerifier,
+  validExchangeCode,
 } from "./use-cases/web-login.js";

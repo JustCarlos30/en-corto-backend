@@ -13,10 +13,17 @@ import type { AccountStore } from "../ports/account-store.js";
 import type { AppSessionStore } from "../ports/app-session-store.js";
 import type { DeviceStore } from "../ports/device-store.js";
 import type { OtpSender, OtpStore } from "../ports/otp-store.js";
+import type { WebLoginStore } from "../ports/web-login.js";
+import {
+  clientChallengeOf,
+  exchangeCodeDigest,
+  validClientVerifier,
+  validExchangeCode,
+} from "./web-login.js";
 
-// Entrar a la app con el teléfono (docs/api/DECISIONS.md, D1 y D2): código de
-// WhatsApp → par de tokens opacos. El store solo ve digests; el código viaja
-// una sola vez (plantilla de autenticación o `testCode` en preview).
+// Entrar a la app (docs/api/DECISIONS.md, D1, D2 y D19): Google (código de
+// canje del callback) o, solo en preview, código de WhatsApp con `testCode`
+// → par de tokens opacos. El store solo ve digests.
 
 /** Digest SHA-256 (hex) con el que se guardan access y refresh. */
 export const appTokenDigest = (token: string) =>
@@ -87,10 +94,11 @@ const view = (
 export type RequestOtpDeps = {
   otp: OtpStore;
   secret: string;
-  /** TEMPLATE_TEST_MODE=preview: el api genera el código y lo devuelve. */
+  /**
+   * TEMPLATE_TEST_MODE=preview: el api genera el código y lo devuelve. En live
+   * el código por WhatsApp ya no es una forma de entrar (D19): `disabled`.
+   */
   preview: boolean;
-  /** Live: hay plantilla de autenticación aprobada (KAPSO_TEMPLATE_OTP). */
-  canSend: boolean;
   /**
    * ¿Vale la pena mandarle un código? (operadora o alta abierta). false = se
    * descarta en silencio con la misma respuesta 202.
@@ -107,14 +115,16 @@ export type RequestOtpResult =
       testCode?: string;
     }
   | { status: "throttled"; retryAfterSeconds: number }
-  | { status: "unavailable" };
+  | { status: "unavailable" }
+  /** Live: se entra con Google (D19). */
+  | { status: "disabled" };
 
 export async function requestAppOtp(
   deps: RequestOtpDeps,
   phone: string,
   now: Date,
 ): Promise<RequestOtpResult> {
-  if (!deps.preview && !deps.canSend) return { status: "unavailable" };
+  if (!deps.preview) return { status: "disabled" };
   const accepted = {
     status: "accepted" as const,
     expiresAt: new Date(now.getTime() + OTP_MS).toISOString(),
@@ -123,7 +133,6 @@ export async function requestAppOtp(
   if (!(await deps.eligible(phone, now))) return accepted;
   const request = await deps.otp.request(phone, now);
   if (request.status === "throttled") return request;
-  if (!deps.preview) return accepted;
   // Preview: nadie manda WhatsApp; el código sale en log y respuesta.
   const code = newOtpCode();
   const issued = await deps.otp.issue(
@@ -252,6 +261,55 @@ export async function verifyAppOtp(
   await deps.sessions.open({
     operatorId: who.operatorId,
     phone: input.phone,
+    scope,
+    ...(label ? { label } : {}),
+    ...hashes,
+    now,
+  });
+  return { status: "ok", pair: view(tokens, scope) };
+}
+
+// ── Entrar con Google: canje del código del callback (D19) ─────────────────
+
+export type GoogleExchangeDeps = {
+  store: Pick<WebLoginStore, "takeExchange">;
+  sessions: AppSessionStore;
+  /** Operadora activa → su teléfono ("" si entra solo con Google); null si no. */
+  resolve: (operatorId: string) => Promise<{ phone: string } | null>;
+};
+
+/**
+ * Cambia el código de un solo uso del callback por un par de tokens. Con reto
+ * de la app, el verificador tiene que coincidir; sin reto (dashboard), no se
+ * acepta verificador. La operadora se revalida aquí: si dejó de serlo entre
+ * el callback y el canje, no entra.
+ */
+export async function exchangeGoogleCode(
+  deps: GoogleExchangeDeps,
+  input: { code: string; verifier?: string; label?: string },
+  now: Date,
+): Promise<{ status: "ok"; pair: TokenPair } | { status: "invalid" }> {
+  if (!validExchangeCode(input.code)) return { status: "invalid" };
+  if (input.verifier !== undefined && !validClientVerifier(input.verifier))
+    return { status: "invalid" };
+  const taken = await deps.store.takeExchange(
+    exchangeCodeDigest(input.code),
+    input.verifier === undefined
+      ? undefined
+      : clientChallengeOf(input.verifier),
+    now,
+  );
+  if (!taken) return { status: "invalid" };
+  const found = await deps.resolve(taken.operatorId);
+  // Un alta que se confirmó entre el callback y el canje ya es operadora.
+  const scope: AppSessionScope = found ? "operator" : taken.scope;
+  if (scope === "operator" && !found) return { status: "invalid" };
+  const { tokens, hashes } = nextPair(now);
+  const label = input.label?.trim().slice(0, 60);
+  await deps.sessions.open({
+    operatorId: taken.operatorId,
+    // Alta con Google: sin teléfono verificado.
+    phone: found?.phone ?? "",
     scope,
     ...(label ? { label } : {}),
     ...hashes,

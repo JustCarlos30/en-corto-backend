@@ -35,10 +35,25 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
       !(mode === "preview" && loopback && url.protocol === "http:"))
   )
     throw new Error("Revisa BUSINESS_PUBLIC_ORIGIN");
+  // Operadoras fijas que entran con Google (D19): correos verificados por
+  // Google, separados por coma; se comparan en minúsculas. Opcional.
+  const emails = (env.BUSINESS_OPERATOR_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (
+    emails.length > 16 ||
+    new Set(emails).size !== emails.length ||
+    emails.some(
+      (e) => e.length > 254 || !/^[^\s@,]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e),
+    )
+  )
+    throw new Error("Revisa BUSINESS_OPERATOR_EMAILS");
   return {
     businessId,
     phoneNumberId,
     phones,
+    operatorEmails: emails,
     origin: url.origin,
     mode,
     // Cuentas propias y alta sola (ADR 0017): el alta vive en /v1/signup.

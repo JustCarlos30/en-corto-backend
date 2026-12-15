@@ -14,6 +14,7 @@ import {
 import type { ChatTask } from "@encorto/application";
 import {
   createOperatorRegistry,
+  googleOperatorId,
   operatorPointer,
   type PaymentStore,
   POINTER_WINDOW_MS,
@@ -165,7 +166,20 @@ async function main() {
         business.phones,
         { canonical },
       );
-    const registry = directory && createOperatorRegistry(directory, accounts);
+    // Fijas que entran con Google (BUSINESS_OPERATOR_EMAILS, D19): operan en
+    // el consultorio de la plataforma, sin teléfono (sin WhatsApp).
+    const registry =
+      directory &&
+      createOperatorRegistry(
+        new Map([
+          ...directory,
+          ...business.operatorEmails.map(
+            (email) =>
+              [googleOperatorId(business.businessId, email), ""] as const,
+          ),
+        ]),
+        accounts,
+      );
     await registry?.refresh();
     registry?.start(controller.signal);
     const hasOperator = (id: string) => registry?.has(id) ?? false;

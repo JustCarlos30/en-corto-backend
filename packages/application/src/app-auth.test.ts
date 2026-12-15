@@ -3,8 +3,11 @@ import {
   type Account,
   type AccountStore,
   appTokenDigest,
+  clientChallengeOf,
   confirmAppSignup,
   deliverNextOtp,
+  exchangeCodeDigest,
+  exchangeGoogleCode,
   type IdentityDeps,
   memoryAppSessions,
   memoryDevices,
@@ -87,7 +90,6 @@ describe("pedir código", () => {
     otp: memoryOtp(),
     secret: SECRET,
     preview: true,
-    canSend: false,
     eligible: async () => true,
     log: vi.fn(),
     ...over,
@@ -109,14 +111,12 @@ describe("pedir código", () => {
     ).toEqual({ status: "ok" });
   });
 
-  it("en live sin plantilla responde unavailable y con plantilla solo encola", async () => {
-    expect(await requestAppOtp(base({ preview: false }), PHONE, now)).toEqual({
-      status: "unavailable",
+  it("en live el código por WhatsApp no es una forma de entrar: disabled, sin encolar (D19)", async () => {
+    const deps = base({ preview: false });
+    expect(await requestAppOtp(deps, PHONE, now)).toEqual({
+      status: "disabled",
     });
-    const deps = base({ preview: false, canSend: true });
-    const result = await requestAppOtp(deps, PHONE, now);
-    expect(result).not.toHaveProperty("testCode");
-    expect(await deps.otp.claim(now)).toMatchObject({ phone: PHONE });
+    expect(await deps.otp.claim(now)).toBeNull();
     expect(deps.log).not.toHaveBeenCalled();
   });
 
@@ -268,6 +268,131 @@ describe("verificar código", () => {
       await verifyAppOtp(deps, { phone: PHONE, code: "123456" }, now),
     ).toEqual({ status: "invalid" });
     expect(await otp.verify(PHONE, "x", now)).toEqual({ status: "locked" });
+  });
+});
+
+describe("canje del código de Entrar con Google (D19)", () => {
+  const CODE = Buffer.alloc(32, 3).toString("base64url");
+  const VERIFIER = Buffer.alloc(32, 9).toString("base64url");
+  type Take = {
+    operatorId: string;
+    identity: string;
+    scope: "operator" | "signup";
+  };
+  /** Un código emitido; `takeExchange` aplica las reglas del store de Mongo. */
+  function fixture(issued: Take & { challenge?: string }) {
+    let used = false;
+    const store = {
+      takeExchange: vi.fn(
+        async (hash: string, challenge: string | undefined, at: Date) => {
+          if (
+            used ||
+            hash !== exchangeCodeDigest(CODE) ||
+            challenge !== issued.challenge ||
+            at.getTime() >= now.getTime() + 60_000
+          )
+            return null;
+          used = true;
+          const { challenge: _, ...rest } = issued;
+          return rest;
+        },
+      ),
+    };
+    return { store, sessions: memoryAppSessions() };
+  }
+  const op = {
+    operatorId: "op-1",
+    identity: "sub-1",
+    scope: "operator" as const,
+  };
+
+  it("abre sesión operator con el teléfono del registro, una sola vez", async () => {
+    const f = fixture(op);
+    const deps = {
+      ...f,
+      resolve: async () => ({ phone: PHONE }),
+    };
+    const result = await exchangeGoogleCode(
+      deps,
+      { code: CODE, label: "Web" },
+      now,
+    );
+    expect(result).toMatchObject({ status: "ok", pair: { scope: "operator" } });
+    const pair = result.status === "ok" ? result.pair : undefined;
+    expect(
+      await f.sessions.access(appTokenDigest(pair?.accessToken ?? ""), now),
+    ).toMatchObject({ operatorId: "op-1", phone: PHONE, scope: "operator" });
+    expect(await exchangeGoogleCode(deps, { code: CODE }, now)).toEqual({
+      status: "invalid",
+    });
+  });
+
+  it("alta con Google: sesión signup sin teléfono; operadora retirada no entra", async () => {
+    const f = fixture({ ...op, scope: "signup" });
+    const result = await exchangeGoogleCode(
+      { ...f, resolve: async () => null },
+      { code: CODE },
+      now,
+    );
+    expect(result).toMatchObject({ status: "ok", pair: { scope: "signup" } });
+    const pair = result.status === "ok" ? result.pair : undefined;
+    expect(
+      await f.sessions.access(appTokenDigest(pair?.accessToken ?? ""), now),
+    ).toMatchObject({ phone: "", scope: "signup" });
+    const gone = fixture(op);
+    expect(
+      await exchangeGoogleCode(
+        { ...gone, resolve: async () => null },
+        { code: CODE },
+        now,
+      ),
+    ).toEqual({ status: "invalid" });
+  });
+
+  it("con reto de la app exige el verificador correcto; sin reto no acepta verificador", async () => {
+    const app = fixture({ ...op, challenge: clientChallengeOf(VERIFIER) });
+    const deps = { ...app, resolve: async () => ({ phone: "" }) };
+    expect(await exchangeGoogleCode(deps, { code: CODE }, now)).toEqual({
+      status: "invalid",
+    });
+    expect(
+      await exchangeGoogleCode(
+        deps,
+        { code: CODE, verifier: Buffer.alloc(32, 1).toString("base64url") },
+        now,
+      ),
+    ).toEqual({ status: "invalid" });
+    // Un intento fallido no quema el código.
+    expect(
+      await exchangeGoogleCode(deps, { code: CODE, verifier: VERIFIER }, now),
+    ).toMatchObject({ status: "ok" });
+    const web = fixture(op);
+    expect(
+      await exchangeGoogleCode(
+        { ...web, resolve: async () => ({ phone: PHONE }) },
+        { code: CODE, verifier: VERIFIER },
+        now,
+      ),
+    ).toEqual({ status: "invalid" });
+  });
+
+  it("rechaza formas inválidas y códigos vencidos sin abrir nada", async () => {
+    const f = fixture(op);
+    const deps = { ...f, resolve: async () => ({ phone: PHONE }) };
+    for (const code of ["", "corto", `${CODE}x`])
+      expect(await exchangeGoogleCode(deps, { code }, now)).toEqual({
+        status: "invalid",
+      });
+    expect(
+      await exchangeGoogleCode(deps, { code: CODE, verifier: "corto" }, now),
+    ).toEqual({ status: "invalid" });
+    expect(
+      await exchangeGoogleCode(
+        deps,
+        { code: CODE },
+        new Date(now.getTime() + 60_000),
+      ),
+    ).toEqual({ status: "invalid" });
   });
 });
 

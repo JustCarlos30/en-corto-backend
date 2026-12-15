@@ -11,6 +11,7 @@ import type {
   ConnectionReturnStore,
   ConnectionStore,
   TestMode,
+  WebLoginStore,
 } from "@encorto/application";
 import type { readApiConfig, readApiV1Config } from "@encorto/config";
 import type { V1Dependencies } from "../types.js";
@@ -90,6 +91,8 @@ export async function composeV1(input: {
   accounts?: AccountStore;
   /** `registry.add`: una cuenta recién activada opera sin esperar al refresco. */
   onActivated?: (account: Account) => void;
+  /** Entrar con Google: canje del código del callback (D19). */
+  googleLogin?: Pick<WebLoginStore, "takeExchange">;
   /** Conexiones OAuth (config y solicitudes de la plataforma). */
   connections?: {
     config: NonNullable<ApiConfig["connections"]>;
@@ -124,6 +127,7 @@ export async function composeV1(input: {
         config,
         ...(input.accounts ? { accounts: input.accounts } : {}),
         ...(input.onActivated ? { onActivated: input.onActivated } : {}),
+        ...(input.googleLogin ? { googleLogin: input.googleLogin } : {}),
         log: (line) => console.info(line),
       }),
   );

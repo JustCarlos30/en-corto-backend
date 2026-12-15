@@ -51,6 +51,30 @@ describe("alta de operadoras", () => {
       readApiConfig({ ...live, BUSINESS_PUBLIC_ORIGIN: origin }),
     ).toThrow("BUSINESS_PUBLIC_ORIGIN");
   });
+  it("lee BUSINESS_OPERATOR_EMAILS en minúsculas (api y worker) y rechaza lo mal formado", () => {
+    expect(readApiConfig(live).business?.operatorEmails).toEqual([]);
+    const env = {
+      ...live,
+      BUSINESS_OPERATOR_EMAILS: " Ana@Example.com , beto@example.com",
+    };
+    expect(readApiConfig(env).business?.operatorEmails).toEqual([
+      "ana@example.com",
+      "beto@example.com",
+    ]);
+    expect(readWorkerConfig(env).business?.operatorEmails).toEqual([
+      "ana@example.com",
+      "beto@example.com",
+    ]);
+    for (const bad of [
+      "ana",
+      "ana@example.com,ANA@example.com",
+      "ana@localhost",
+      "a b@example.com",
+    ])
+      expect(() =>
+        readApiConfig({ ...live, BUSINESS_OPERATOR_EMAILS: bad }),
+      ).toThrow("BUSINESS_OPERATOR_EMAILS");
+  });
   it("no activa acceso público si el alta fue mal configurada", () => {
     expect(() =>
       readApiConfig({ ...live, BUSINESS_OPERATOR_PHONES: "" }),
