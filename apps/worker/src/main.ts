@@ -72,6 +72,7 @@ function paymentFlows(
     | "chargeRequests"
     | "pointer"
     | "patientWindow"
+    | "soul"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -318,6 +319,8 @@ async function main() {
               // Ventana de 24 h con los pacientes (pasos `Mensaje`, aviso al
               // mover una cita): mismo `patient_inbox` que llena el api.
               patientWindow: mongo.patientWindow(business.businessId),
+              // Alma del equipo (D18): el worker solo lee business_soul.
+              soul: await mongo.openBusinessSoul(),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -370,6 +373,7 @@ async function main() {
               ...(await v1Ports(businessId, stores, store)),
               ...(pointer ? { pointer } : {}),
               patientWindow: mongo.patientWindow(businessId),
+              soul: await stores.openBusinessSoul(),
             },
             clinicOf,
             Boolean(patientInbox),

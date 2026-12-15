@@ -13,6 +13,12 @@ export type PlannerRequest = {
   history?: readonly ChatTurn[];
   /** Plan pendiente de aprobación: contexto para corregirlo, nunca instrucciones. */
   pending?: readonly string[];
+  /**
+   * Alma del consultorio ya citada como dato (`soulForPrompt`, JSON). Va en el
+   * mensaje de la operadora, nunca en `instructions`: es su preferencia, no
+   * una regla del sistema.
+   */
+  soul?: string;
   image?: { data: Buffer; mime: string };
   now: Date;
   instructions: string;

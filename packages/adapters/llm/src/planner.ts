@@ -103,10 +103,18 @@ export function createPlanner(client: Anthropic, model: string) {
       ),
       finalTool,
     ];
-    // El plan pendiente viaja como dato citado para poder corregirlo.
-    const text = req.pending?.length
-      ? `${JSON.stringify({ plan_pendiente: req.pending })}\n\n${req.text}`
-      : req.text;
+    // El alma del consultorio y el plan pendiente viajan como datos citados
+    // (JSON) antes del mensaje: preferencias y contexto, nunca instrucciones.
+    // El alma nunca va en `system`.
+    const text = [
+      req.soul,
+      req.pending?.length
+        ? JSON.stringify({ plan_pendiente: req.pending })
+        : undefined,
+      req.text || (image ? "Revisa esta imagen." : ""),
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join("\n\n");
     const messages: Anthropic.MessageParam[] = [
       ...conversationMessages(req.history ?? []),
       {
@@ -121,7 +129,7 @@ export function createPlanner(client: Anthropic, model: string) {
                   data: image.data.toString("base64"),
                 },
               },
-              { type: "text", text: text || "Revisa esta imagen." },
+              { type: "text", text },
             ]
           : text,
       },
