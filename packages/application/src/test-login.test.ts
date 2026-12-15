@@ -11,6 +11,7 @@ import {
   parseScryptHash,
   passwordAccountId,
   passwordLogin,
+  testLoginLinkDigest,
   verifyTestPassword,
 } from "./index.js";
 
@@ -94,6 +95,8 @@ describe("identidad del usuario de prueba", () => {
     expect(id).not.toBe(googleOperatorId("platform", email));
     expect(id).not.toBe(googleAccountId("platform", email));
     expect(id).not.toBe(passwordAccountId("otro", email));
+    expect(testLoginLinkDigest("platform", email)).not.toBe(id);
+    expect(testLoginLinkDigest("platform", email)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
@@ -183,6 +186,58 @@ describe("passwordLogin", () => {
       await passwordLogin(s.deps, { email, password: PASSWORD }, NOW),
     ).toEqual({ status: "limit" });
     expect(s.sessions.rows).toHaveLength(0);
+  });
+
+  it("sin deviceLabel, la sesión dice «Usuario de prueba» y guarda via: password", async () => {
+    const s = await setup();
+    await passwordLogin(s.deps, { email, password: PASSWORD }, NOW);
+    expect(s.sessions.rows[0]).toMatchObject({
+      label: "Usuario de prueba",
+      via: "password",
+    });
+  });
+
+  it("enlazado (linkTo): entra como operator a la cuenta de la dueña, sin crear la suya; sin cuenta lista → not_ready", async () => {
+    const s = await setup();
+    const owner = "cuenta-de-la-duena";
+    const users = [{ ...s.deps.users[0], linkTo: "duena@example.com" }] as {
+      email: string;
+      hash: string;
+      linkTo: string;
+    }[];
+    let target: string | null = null;
+    const deps = {
+      ...s.deps,
+      users,
+      linked: vi.fn(async () => target),
+      resolve: async (id: string) => (id === owner ? { phone: "" } : null),
+    };
+    expect(
+      await passwordLogin(deps, { email, password: PASSWORD }, NOW),
+    ).toEqual({ status: "not_ready" });
+    // Marcada pero sin consultorio (alta sin terminar): tampoco.
+    target = "otra";
+    expect(
+      await passwordLogin(deps, { email, password: PASSWORD }, NOW),
+    ).toEqual({ status: "not_ready" });
+    target = owner;
+    expect(
+      await passwordLogin(deps, { email, password: PASSWORD }, NOW),
+    ).toMatchObject({ status: "ok", pair: { scope: "operator" } });
+    expect(s.sessions.rows).toHaveLength(1);
+    expect(s.sessions.rows[0]).toMatchObject({
+      operatorId: owner,
+      scope: "operator",
+      via: "password",
+      label: "Usuario de prueba",
+    });
+    expect(s.touch).not.toHaveBeenCalled();
+    // Contraseña equivocada: invalid antes de mirar el enlace.
+    deps.linked.mockClear();
+    expect(
+      await passwordLogin(deps, { email, password: "otra-cosa-123" }, NOW),
+    ).toEqual({ status: "invalid" });
+    expect(deps.linked).not.toHaveBeenCalled();
   });
 
   it("cuenta activa que no resuelve consultorio: invalid", async () => {

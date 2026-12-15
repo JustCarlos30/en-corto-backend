@@ -36,6 +36,7 @@ export async function authenticate(
       phone: session.phone,
       via: "bearer",
       sessionId: session.id,
+      ...(session.via === "password" ? { login: "password" as const } : {}),
     };
   const found = await deps.operators.resolve(session.operatorId);
   if (!found || found.phone !== session.phone) return null;
@@ -47,5 +48,6 @@ export async function authenticate(
     phone: found.phone,
     via: "bearer",
     sessionId: session.id,
+    ...(session.via === "password" ? { login: "password" as const } : {}),
   };
 }

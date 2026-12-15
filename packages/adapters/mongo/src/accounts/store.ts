@@ -21,6 +21,8 @@ type AccountDoc = Omit<Account, "operatorId" | "createdAt" | "bank"> & {
   usage?: { day: string; count: number };
   /** Enlace del alta web anterior; ya no se escribe, solo se borra al activar. */
   signup?: { tokenHash: string; expiresAt: Date };
+  /** Digests de los usuarios de prueba enlazados a esta cuenta (D23). */
+  testLoginLinks?: string[];
 };
 type DailyDoc = { _id: string; count: number; purgeAt: Date };
 
@@ -205,6 +207,31 @@ export async function openAccountStore(
           : { $unset: { platformClabeOwner: "" } },
         options,
       );
+    },
+    async setTestLoginLinks(operatorId, links) {
+      const next = [...new Set(links)]
+        .filter((l) => /^[a-f0-9]{64}$/.test(l))
+        .sort();
+      // Sin cambio, sin escritura (la mayoría de los logins).
+      await accounts.updateOne(
+        next.length > 0
+          ? { ...id(operatorId), testLoginLinks: { $ne: next } }
+          : { ...id(operatorId), testLoginLinks: { $exists: true } },
+        next.length > 0
+          ? { $set: { testLoginLinks: next } }
+          : { $unset: { testLoginLinks: "" } },
+        options,
+      );
+    },
+    async findTestLoginLink(link) {
+      if (!/^[a-f0-9]{64}$/.test(link)) return null;
+      // Sin índice: pocas cuentas y solo en el login de un usuario de prueba.
+      const docs = await accounts
+        .find({ mode, status: "activa", testLoginLinks: link })
+        .limit(2)
+        .toArray();
+      const [only] = docs;
+      return docs.length === 1 && only ? toAccount(only) : null;
     },
     async setChannel(operatorId, channel) {
       await accounts.updateOne(

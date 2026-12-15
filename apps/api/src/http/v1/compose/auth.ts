@@ -15,6 +15,7 @@ import {
   rateLimitedLog,
   type TestLoginUser,
   type TestMode,
+  testLoginLinkDigest,
   validOtpSecret,
   type WebLoginStore,
 } from "@encorto/application";
@@ -132,7 +133,7 @@ export function phoneCandidates(
  */
 export function composeTestLogin(
   input: Pick<V1AuthInput, "config" | "accounts" | "log"> & {
-    business: Pick<V1AuthInput["business"], "businessId">;
+    business: Pick<V1AuthInput["business"], "businessId" | "operatorEmails">;
   },
 ) {
   const users = input.config.testLoginUsers ?? [];
@@ -147,10 +148,23 @@ export function composeTestLogin(
   log(`api: entrar con correo para ${users.length} usuario(s) de prueba`);
   const failed = rateLimitedLog(log);
   const businessId = input.business.businessId;
+  const accounts = input.accounts;
+  const fixedEmails = new Set(input.business.operatorEmails ?? []);
   return {
     users,
-    accounts: input.accounts,
+    accounts,
     accountId: (email: string) => passwordAccountId(businessId, email),
+    // `linkTo` (D23): una operadora fija de BUSINESS_OPERATOR_EMAILS tiene id
+    // por correo; una cuenta propia, la que marcó su login con Google.
+    linked: async (user: TestLoginUser) => {
+      if (!user.linkTo) return null;
+      if (fixedEmails.has(user.linkTo))
+        return googleOperatorId(businessId, user.linkTo);
+      const account = await accounts.findTestLoginLink?.(
+        testLoginLinkDigest(businessId, user.email),
+      );
+      return account?.operatorId ?? null;
+    },
     // Sin correo, IP ni contraseña: solo que hubo intentos fallidos.
     failed: () => failed("password.failed", "api: password_login_failed"),
   };

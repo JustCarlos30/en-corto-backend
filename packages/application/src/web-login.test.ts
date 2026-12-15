@@ -395,6 +395,51 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(accounts.setPlatformClabeOwner).not.toHaveBeenCalled();
   });
 
+  it("usuarios de prueba enlazados (D23): el login con Google de la dueña guarda solo digests y los quita al dejar de estar configurados", async () => {
+    const accounts = {
+      get: vi.fn(async () => ({ status: "activa" })),
+      touch: vi.fn(async () => "ok" as const),
+      setPlatformClabeOwner: vi.fn(async () => {}),
+      setTestLoginLinks: vi.fn(async () => {}),
+    };
+    let configured: Record<string, string[]> = {
+      "duena@example.com": ["digest-jurado"],
+    };
+    const signup = {
+      accounts: accounts as unknown as NonNullable<
+        CompleteGoogleLoginDeps["signup"]
+      >["accounts"],
+      accountId: (sub: string) => `g-${sub}`,
+      testLoginLinks: (email: string) => configured[email] ?? [],
+    };
+    await roundTrip(memoryStore(), google({ email: "Duena@Example.com" }), {
+      hasOperator: () => false,
+      signup,
+    });
+    expect(accounts.setTestLoginLinks).toHaveBeenLastCalledWith(
+      "g-1234567890",
+      ["digest-jurado"],
+    );
+    configured = {};
+    await roundTrip(memoryStore(), google({ email: "duena@example.com" }), {
+      hasOperator: () => false,
+      signup,
+    });
+    expect(accounts.setTestLoginLinks).toHaveBeenLastCalledWith(
+      "g-1234567890",
+      [],
+    );
+    // Operadora fija por correo (no es su cuenta propia): no se toca.
+    accounts.setTestLoginLinks.mockClear();
+    configured = { "duena@example.com": ["digest-jurado"] };
+    await roundTrip(memoryStore(), google({ email: "duena@example.com" }), {
+      operatorForEmail: () => "fija-1",
+      hasOperator: (id) => id === "fija-1",
+      signup,
+    });
+    expect(accounts.setTestLoginLinks).not.toHaveBeenCalled();
+  });
+
   it("la app guarda su reto y el código solo se canjea con él", async () => {
     const s = memoryStore();
     const verifier = Buffer.alloc(32, 7).toString("base64url");

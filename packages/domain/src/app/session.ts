@@ -30,6 +30,8 @@ export type AppSession = {
   scope: AppSessionScope;
   /** Nombre que manda el cliente («iPhone de Ana»); solo para mostrar. */
   label?: string;
+  /** `password`: abierta con correo y contraseña de un usuario de prueba (D23). */
+  via?: "password";
   createdAt: string;
   lastUsedAt: string;
   accessExpiresAt: string;

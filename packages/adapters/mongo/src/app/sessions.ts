@@ -21,6 +21,8 @@ type SessionDoc = {
   phone: string;
   scope: AppSessionScope;
   label?: string;
+  /** Usuario de prueba con correo y contraseña (D23). */
+  via?: "password";
   accessHash: string;
   refreshHash: string;
   /** Refresh ya canjeados (los últimos USED_KEEP), para revocar por reuso. */
@@ -46,6 +48,7 @@ const toSession = (d: SessionDoc): AppSession => ({
   phone: d.phone,
   scope: d.scope,
   ...(d.label ? { label: d.label } : {}),
+  ...(d.via === "password" ? { via: "password" as const } : {}),
   createdAt: d.createdAt.toISOString(),
   lastUsedAt: d.lastUsedAt.toISOString(),
   accessExpiresAt: d.accessExpiresAt.toISOString(),
@@ -58,6 +61,7 @@ const toAccess = (d: SessionDoc): AppSessionAccess => ({
   operatorId: d.operatorId,
   phone: d.phone,
   scope: d.scope,
+  ...(d.via === "password" ? { via: "password" as const } : {}),
 });
 
 export async function openAppSessionStore(
@@ -94,6 +98,7 @@ export async function openAppSessionStore(
           phone: s.phone,
           scope: s.scope,
           ...(s.label ? { label: s.label.slice(0, 60) } : {}),
+          ...(s.via === "password" ? { via: "password" as const } : {}),
           accessHash: s.accessHash,
           refreshHash: s.refreshHash,
           usedRefresh: [],

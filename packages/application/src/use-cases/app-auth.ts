@@ -14,7 +14,11 @@ import type { AppSessionStore } from "../ports/app-session-store.js";
 import type { DeviceStore } from "../ports/device-store.js";
 import type { OtpStore } from "../ports/otp-store.js";
 import type { WebLoginStore } from "../ports/web-login.js";
-import { normalizeTestEmail, verifyTestPassword } from "./test-login.js";
+import {
+  normalizeTestEmail,
+  TEST_LOGIN_SESSION_LABEL,
+  verifyTestPassword,
+} from "./test-login.js";
 import {
   clientChallengeOf,
   exchangeCodeDigest,
@@ -294,7 +298,15 @@ export async function exchangeGoogleCode(
 
 // ── Entrar con correo (solo usuarios de prueba, D23) ────────────────────────
 
-export type TestLoginUser = { email: string; hash: string };
+export type TestLoginUser = {
+  email: string;
+  hash: string;
+  /**
+   * Correo verificado de Google de la cuenta a la que entra (D23). Sin él,
+   * el usuario de prueba tiene su propia cuenta.
+   */
+  linkTo?: string;
+};
 
 export type PasswordLoginDeps = {
   /** TEST_LOGIN_USERS (al menos uno; correos en minúsculas). */
@@ -306,6 +318,11 @@ export type PasswordLoginDeps = {
   accountId: (email: string) => string;
   /** Operadora activa → su teléfono ("" sin teléfono); null si no. */
   resolve: (operatorId: string) => Promise<{ phone: string } | null>;
+  /**
+   * Usuario con `linkTo`: operatorId de la cuenta enlazada (la que marcó el
+   * login con Google de ese correo), o null si aún no hay una activa.
+   */
+  linked?: (user: TestLoginUser) => Promise<string | null>;
 };
 
 /**
@@ -324,6 +341,8 @@ export async function passwordLogin(
   | { status: "ok"; pair: TokenPair }
   | { status: "invalid" }
   | { status: "limit" }
+  /** `linkTo` sin cuenta enlazada activa todavía (D23). */
+  | { status: "not_ready" }
 > {
   const [first] = deps.users;
   if (!first) return { status: "invalid" };
@@ -335,6 +354,24 @@ export async function passwordLogin(
     input.password,
   );
   if (!user || !matches) return { status: "invalid" };
+  const label = input.label?.trim().slice(0, 60) || TEST_LOGIN_SESSION_LABEL;
+  // Enlazado a la cuenta de otra persona: nunca se crea una cuenta propia.
+  if (user.linkTo) {
+    const target = (await deps.linked?.(user)) ?? null;
+    const owner = target ? await deps.resolve(target) : null;
+    if (!target || !owner) return { status: "not_ready" };
+    const { tokens, hashes } = nextPair(now);
+    await deps.sessions.open({
+      operatorId: target,
+      phone: owner.phone,
+      scope: "operator",
+      label,
+      via: "password",
+      ...hashes,
+      now,
+    });
+    return { status: "ok", pair: view(tokens, "operator") };
+  }
   const operatorId = deps.accountId(user.email);
   let found = await deps.resolve(operatorId);
   if (!found) {
@@ -349,12 +386,12 @@ export async function passwordLogin(
   }
   const scope: AppSessionScope = found ? "operator" : "signup";
   const { tokens, hashes } = nextPair(now);
-  const label = input.label?.trim().slice(0, 60);
   await deps.sessions.open({
     operatorId,
     phone: found?.phone ?? "",
     scope,
-    ...(label ? { label } : {}),
+    label,
+    via: "password",
     ...hashes,
     now,
   });

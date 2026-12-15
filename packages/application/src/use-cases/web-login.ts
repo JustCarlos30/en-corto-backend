@@ -201,6 +201,12 @@ export type CompleteGoogleLoginDeps = {
      * `platformClabeOwner`, nunca el correo.
      */
     platformClabeOwner?: (email: string) => boolean;
+    /**
+     * Correo verificado (minúsculas) → digests de los usuarios de prueba con
+     * ese `linkTo` (D23); [] si ninguno. En cada login de su cuenta propia
+     * se guardan (o se quitan) en la cuenta; nunca el correo.
+     */
+    testLoginLinks?: (email: string) => readonly string[];
   };
   now: Date;
 };
@@ -291,6 +297,15 @@ export async function completeGoogleLogin(
     await d.signup.accounts.setPlatformClabeOwner(
       who.operatorId,
       d.signup.platformClabeOwner?.(identity.verifiedEmail) === true,
+    );
+  // Usuarios de prueba enlazados a esta cuenta (D23), con la misma regla.
+  if (
+    d.signup?.testLoginLinks &&
+    who.operatorId === d.signup.accountId(identity.sub)
+  )
+    await d.signup.accounts.setTestLoginLinks?.(
+      who.operatorId,
+      d.signup.testLoginLinks(identity.verifiedEmail),
     );
   const code = b64url(randomBytes(32));
   await d.store.issueExchange(

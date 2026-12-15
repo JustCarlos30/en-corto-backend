@@ -61,6 +61,7 @@ export function memoryAppSessions(): AppSessionStore & { rows: Row[] } {
     operatorId: r.operatorId,
     phone: r.phone,
     scope: r.scope,
+    ...(r.via ? { via: r.via } : {}),
   });
   const revokeFamily = (familyId: string, now: Date) => {
     for (const r of rows)
@@ -77,6 +78,7 @@ export function memoryAppSessions(): AppSessionStore & { rows: Row[] } {
         phone: s.phone,
         scope: s.scope,
         ...(s.label ? { label: s.label } : {}),
+        ...(s.via ? { via: s.via } : {}),
         createdAt: s.now.toISOString(),
         lastUsedAt: s.now.toISOString(),
         accessExpiresAt: s.accessExpiresAt.toISOString(),

@@ -28,6 +28,8 @@ export type OperatorCaller = {
   via: "bearer";
   /** Sesión (`app_sessions`) del bearer. */
   sessionId: string;
+  /** Sesión de un usuario de prueba con correo y contraseña (D23). */
+  login?: "password";
 };
 
 /** Teléfono verificado sin cuenta activa (alta en curso). Solo bearer. */
@@ -37,6 +39,8 @@ export type SignupCaller = {
   phone: string;
   via: "bearer";
   sessionId: string;
+  /** Sesión de un usuario de prueba con correo y contraseña (D23). */
+  login?: "password";
 };
 
 export type V1Caller = OperatorCaller | SignupCaller;

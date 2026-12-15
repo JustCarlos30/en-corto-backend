@@ -951,7 +951,8 @@ principal**; con correo y contraseña entran solo los usuarios de prueba que el
 operador configura. No hay registro con contraseña ni recuperación.
 
 **Configuración.** `TEST_LOGIN_USERS` (solo el api): JSON con a lo más 5
-`{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>" }`. El hash es
+`{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>", "linkTo"?:
+"<correo de Google en minúsculas>" }` (`linkTo` abajo). El hash es
 `crypto.scrypt` de Node (sal y hash en base64; N potencia de 2 entre 2^14 y
 2^17, r 8–16, p 1–4, sal 16–64 bytes, hash 32–64 bytes); por omisión
 N=32768, r=8, p=1, sal de 16 y hash de 32 bytes. La contraseña nunca entra al
@@ -974,7 +975,8 @@ de stdin) y copia solo el hash. Una variable mal formada detiene el arranque con
   dos; una contraseña fuera de 8–200 caracteres también), `429 rate_limited`
   (topes `password.ip` 20/min y 100/h, `password.email` 5/min y 30/h, en
   `app_rate_limits`; y el tope diario del alta, con `Retry-After: 3600`), `404
-  password_login_disabled` sin usuarios de prueba, `400 bad_request`, `413`.
+  password_login_disabled` sin usuarios de prueba, `409
+  linked_account_not_ready` (abajo), `400 bad_request`, `413`.
 
 **Identidad.** La cuenta del usuario de prueba es
 `passwordAccountId = sha256(["encorto.password.account.v1", BUSINESS_ID,
@@ -991,12 +993,46 @@ particular, entrar con contraseña nunca escribe `platformClabeOwner` (D22),
 así que un usuario de prueba cuyo correo esté en `PLATFORM_CLABE_OWNER_EMAILS`
 recibe `clabe_taken` con la CLABE reservada.
 
+**Entrar a la cuenta de la dueña (`linkTo`).** Para que el jurado vea la
+demostración completa (pacientes, cobros, calendario conectado) y no una
+cuenta vacía, una entrada puede llevar `"linkTo": "<correo de Google en
+minúsculas>"`: ese usuario de prueba entra a la cuenta existente de ese
+correo, nunca a una propia.
+
+- **Cómo se enlaza.** Los correos no se guardan y la cuenta de Google sale del
+  `sub`, así que el enlace lo escribe `completeGoogleLogin`, igual que
+  `platformClabeOwner`: en cada login de la cuenta propia de ese `sub`, si el
+  correo verificado es el `linkTo` de algún usuario de prueba, la cuenta
+  guarda `testLoginLinks: [<digest>]` con
+  `testLoginLinkDigest = sha256(["encorto.test-login.link.v1", BUSINESS_ID,
+  correo del usuario de prueba])`; si ya no hay ninguno, se borra el campo.
+  Ningún correo en claro. El login con contraseña busca la única cuenta
+  **activa** con ese digest (`findOne` en `accounts` por `mode`, `status` y
+  `testLoginLinks`, sin índice: pocas cuentas y solo en ese login).
+- **Operadora fija.** Si `linkTo` está en `BUSINESS_OPERATOR_EMAILS`, la cuenta
+  es esa operadora fija (`googleOperatorId`), sin marca: las dos variables las
+  pone el mismo operador. Es la única forma en que una contraseña llega a la
+  operadora fija, y solo con `linkTo` explícito.
+- **Sesión.** `operator` de esa cuenta (mismo `operatorId`, consultorio y
+  teléfono que su dueña; el worker y la revalidación por petición la tratan
+  igual). Si no hay cuenta activa con la marca (la dueña no ha entrado con
+  Google desde que se configuró, o no terminó el alta): `409
+  linked_account_not_ready` «La cuenta de demostración aún no está lista.» y
+  no se crea nada.
+- **Lo que no puede.** Toda sesión abierta con contraseña guarda
+  `via: "password"` en `app_sessions`; `PATCH /v1/me` con `clabe` u `holder`
+  desde ella responde `403 forbidden` (a dónde llega el dinero solo lo cambia
+  quien entra con Google). Todo lo demás funciona igual.
+- **La dueña la ve.** La sesión aparece en su `GET /v1/auth/sessions` con
+  `label` «Usuario de prueba» (si el cliente no manda `deviceLabel`) y la
+  puede cerrar con `DELETE /v1/auth/sessions/{id}`.
+
 **Log.** Nada con correos, contraseñas ni hashes. Un intento fallido deja a lo
 más una línea por minuto: `api: password_login_failed` (`rateLimitedLog`).
 
 **Permisos de Mongo: ninguno nuevo.** `accounts` (FIND/INSERT/UPDATE que ya
-usa el alta), `app_sessions` y `app_rate_limits`. Sin colecciones ni índices
-nuevos.
+usa el alta; ahora también el campo `testLoginLinks`), `app_sessions` (campo
+`via`) y `app_rate_limits`. Sin colecciones ni índices nuevos.
 
 **Retiro.** Quitar `TEST_LOGIN_USERS` apaga la ruta (404). Las sesiones ya
 abiertas siguen hasta que venzan o se revoquen.
@@ -1106,7 +1142,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
 | `PLATFORM_CLABE_SHA256` | api | Opcional (D22). SHA-256 en hex minúsculas (64) de la CLABE de la plataforma; esa CLABE solo la aceptan sus dueños. Nunca la CLABE en claro. |
 | `PLATFORM_CLABE_OWNER_EMAILS` | api | Opcional (D22). Correos de Google verificados que pueden usar la CLABE reservada, separados por coma (máx. 4, minúsculas). Sin `PLATFORM_CLABE_SHA256` no hace nada; con el hash y sin correos, nadie puede usarla. |
-| `TEST_LOGIN_USERS` | api | Opcional (D23). JSON con a lo más 5 usuarios de prueba `{ "email", "hash" }` (hash `scrypt$…` de `node scripts/test-login-hash.mjs`) que entran con correo y contraseña. Requiere `BUSINESS_SIGNUP=on`. |
+| `TEST_LOGIN_USERS` | api | Opcional (D23). JSON con a lo más 5 usuarios de prueba `{ "email", "hash" }` (hash `scrypt$…` de `node scripts/test-login-hash.mjs`) que entran con correo y contraseña; `linkTo` opcional (correo de Google de la cuenta a la que entran). Requiere `BUSINESS_SIGNUP=on`. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |

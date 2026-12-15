@@ -2,11 +2,17 @@ import type { Env } from "./env.js";
 
 // TEST_LOGIN_USERS (docs/api/DECISIONS.md D23): usuarios de prueba que entran
 // con correo y contraseña, además de Entrar con Google. JSON con a lo más 5
-// `{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>" }`; nunca
+// `{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>",
+// "linkTo"?: "<correo de Google en minúsculas>" }`; nunca
 // contraseñas en claro (scripts/test-login-hash.mjs genera el hash). El error
 // nunca repite el valor: solo nombra la variable.
 
-export type TestLoginUserConfig = { email: string; hash: string };
+export type TestLoginUserConfig = {
+  email: string;
+  hash: string;
+  /** Correo verificado de Google de la cuenta a la que entra (D23). */
+  linkTo?: string;
+};
 
 const MAX_USERS = 5;
 const EMAIL = /^[^\s@,A-Z]+@[a-z0-9.-]+\.[a-z]{2,}$/;
@@ -54,9 +60,14 @@ export function readTestLoginUsers(env: Env): TestLoginUserConfig[] {
   const users = parsed.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry))
       throw fail();
-    const { email, hash, ...rest } = entry as Record<string, unknown>;
+    const { email, hash, linkTo, ...rest } = entry as Record<string, unknown>;
     if (
       Object.keys(rest).length > 0 ||
+      (linkTo !== undefined &&
+        (typeof linkTo !== "string" ||
+          linkTo.length > 254 ||
+          !EMAIL.test(linkTo) ||
+          linkTo === email)) ||
       typeof email !== "string" ||
       typeof hash !== "string" ||
       email.length > 254 ||
@@ -64,7 +75,7 @@ export function readTestLoginUsers(env: Env): TestLoginUserConfig[] {
       !validHash(hash)
     )
       throw fail();
-    return { email, hash };
+    return { email, hash, ...(typeof linkTo === "string" ? { linkTo } : {}) };
   });
   if (new Set(users.map((u) => u.email)).size !== users.length) throw fail();
   return users;

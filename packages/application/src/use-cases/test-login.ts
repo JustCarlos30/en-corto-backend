@@ -149,3 +149,22 @@ export const passwordAccountId = (businessId: string, email: string) =>
       ]),
     )
     .digest("hex");
+
+/**
+ * Marca que guarda la cuenta a la que entra un usuario de prueba con `linkTo`
+ * (D23). El login con Google de esa cuenta la escribe; el correo nunca se
+ * guarda, solo este digest del correo del usuario de prueba.
+ */
+export const testLoginLinkDigest = (businessId: string, email: string) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([
+        "encorto.test-login.link.v1",
+        businessId,
+        normalizeTestEmail(email),
+      ]),
+    )
+    .digest("hex");
+
+/** Nombre de la sesión en la lista de sesiones si el cliente no manda uno. */
+export const TEST_LOGIN_SESSION_LABEL = "Usuario de prueba";

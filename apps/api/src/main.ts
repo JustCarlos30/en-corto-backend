@@ -13,6 +13,7 @@ import {
   errorTag,
   googleAccountId,
   googleOperatorId,
+  testLoginLinkDigest,
 } from "@encorto/application";
 import {
   readApiConfig,
@@ -124,6 +125,14 @@ async function main() {
                   platformClabeOwner: (email: string) =>
                     business.platformClabe?.ownerEmails.includes(email) ===
                     true,
+                  // Usuarios de prueba enlazados a esta cuenta (D23): sin
+                  // TEST_LOGIN_USERS da [] y quita los que hubiera.
+                  testLoginLinks: (email: string) =>
+                    (v1Config?.testLoginUsers ?? [])
+                      .filter((user) => user.linkTo === email)
+                      .map((user) =>
+                        testLoginLinkDigest(business.businessId, user.email),
+                      ),
                 },
               }
             : {}),

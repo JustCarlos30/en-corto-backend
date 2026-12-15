@@ -23,6 +23,16 @@ describe("TEST_LOGIN_USERS", () => {
     expect(readTestLoginUsers(env(users))).toEqual(users);
   });
 
+  it("linkTo opcional: correo de Google en minúsculas", () => {
+    const linked = {
+      ...user("jurado@example.com"),
+      linkTo: "duena@example.com",
+    };
+    expect(readTestLoginUsers(env([linked, user("otro@example.com")]))).toEqual(
+      [linked, user("otro@example.com")],
+    );
+  });
+
   it("falla sin repetir el valor", () => {
     const bad: unknown[] = [
       "no es json",
@@ -38,6 +48,9 @@ describe("TEST_LOGIN_USERS", () => {
       [{ ...user("jurado@example.com"), password: "x" }],
       [user("jurado@example.com"), user("jurado@example.com")],
       [null],
+      [{ ...user("jurado@example.com"), linkTo: "Duena@example.com" }],
+      [{ ...user("jurado@example.com"), linkTo: "jurado@example.com" }],
+      [{ ...user("jurado@example.com"), linkTo: 5 }],
     ];
     for (const value of bad) {
       const read = () => readTestLoginUsers(env(value));

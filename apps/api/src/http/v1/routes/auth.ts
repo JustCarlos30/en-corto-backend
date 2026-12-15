@@ -299,6 +299,8 @@ const passwordLoginOp = operation<"public">({
       : ({ status: "invalid" } as const);
     if (result.status === "limit")
       throw new V1Error("rate_limited", undefined, { "retry-after": "3600" });
+    if (result.status === "not_ready")
+      throw new V1Error("linked_account_not_ready");
     if (result.status !== "ok") {
       password.failed?.();
       throw new V1Error("invalid_credentials");

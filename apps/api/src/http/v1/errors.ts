@@ -18,7 +18,8 @@ type V1ErrorCode =
   | "not_implemented"
   | "unavailable"
   | "invalid_credentials"
-  | "password_login_disabled";
+  | "password_login_disabled"
+  | "linked_account_not_ready";
 
 const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   bad_request: [400, "Solicitud inválida."],
@@ -44,6 +45,10 @@ const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   // de cada status, así que 401 y 404 siguen siendo `unauthorized` y `not_found`.
   invalid_credentials: [401, "Correo o contraseña incorrectos."],
   password_login_disabled: [404, "Entra con Google."],
+  linked_account_not_ready: [
+    409,
+    "La cuenta de demostración aún no está lista.",
+  ],
 };
 
 export class V1Error extends Error {

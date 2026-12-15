@@ -221,7 +221,13 @@ paths:
         /signup, como una cuenta de Google nueva). El correo se compara sin
         espacios y en minúsculas. Correo desconocido o contraseña
         equivocada: 401 `invalid_credentials`, la misma respuesta para los
-        dos. Sin usuarios de prueba: 404 `password_login_disabled`. Topes:
+        dos. Sin usuarios de prueba: 404 `password_login_disabled`.
+        Un usuario de prueba enlazado (`linkTo`) entra a la cuenta existente
+        de ese correo de Google con sesión `operator`; si esa cuenta aún no
+        está lista (su dueña no ha entrado con Google desde que se configuró
+        o no terminó el alta): 409 `linked_account_not_ready`. Las sesiones
+        de usuario de prueba no cambian la CLABE ni el titular
+        (`PATCH /me` → 403). Topes:
         por IP (20/min, 100/h) y por correo (5/min, 30/h) → 429
         `rate_limited`.
       security: []
@@ -246,6 +252,13 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401":
           description: Correo o contraseña incorrectos (`invalid_credentials`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            Usuario enlazado cuya cuenta aún no está lista
+            (`linked_account_not_ready`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -442,7 +455,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/SignupRequired" }
+        "403":
+          description: |
+            `signup_required` (alta sin terminar) o `forbidden`: una sesión de
+            usuario de prueba (`POST /auth/password`, D23) no cambia `clabe`
+            ni `holder`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: |
             Sin perfil editable o cambio concurrente (`conflict`), o la CLABE
@@ -1440,6 +1460,7 @@ components:
                 - unavailable
                 - invalid_credentials
                 - password_login_disabled
+                - linked_account_not_ready
             message: { type: string }
     Page:
       type: object

@@ -49,6 +49,16 @@ const updateMe = operation<"operator">({
     const deps = need(ctx.deps.me);
     await throttle(ctx, "default", ctx.caller.operatorId);
     const body = await readJson(ctx);
+    // Usuario de prueba con correo y contraseña (D23): puede usar todo menos
+    // cambiar a dónde llega el dinero, aunque entre a la cuenta de su dueña.
+    if (
+      ctx.caller.login === "password" &&
+      ("clabe" in body || "holder" in body)
+    )
+      throw new V1Error(
+        "forbidden",
+        "Con un usuario de prueba no se cambia la CLABE ni el titular.",
+      );
     if (!deps.accounts)
       throw new V1Error("conflict", "Tu número no tiene perfil editable.");
     const result = await updateAppProfile(

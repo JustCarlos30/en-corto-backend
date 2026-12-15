@@ -8,6 +8,8 @@ export type OpenAppSession = {
   phone: string;
   scope: AppSessionScope;
   label?: string;
+  /** Usuario de prueba con correo y contraseña (D23). */
+  via?: "password";
   accessHash: string;
   refreshHash: string;
   now: Date;
@@ -17,7 +19,7 @@ export type OpenAppSession = {
 
 export type AppSessionAccess = Pick<
   AppSession,
-  "id" | "operatorId" | "phone" | "scope"
+  "id" | "operatorId" | "phone" | "scope" | "via"
 >;
 
 export type RotateResult =

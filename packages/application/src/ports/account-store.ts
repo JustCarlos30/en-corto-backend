@@ -117,6 +117,20 @@ export interface AccountStore {
    * plataforma; lo decide el login con el correo verificado de Google (D22).
    */
   setPlatformClabeOwner(operatorId: string, owner: boolean): Promise<void>;
+  /**
+   * Usuarios de prueba que pueden entrar a esta cuenta (D23): solo digests
+   * (`testLoginLinkDigest`), nunca correos. Lo decide el login con Google por
+   * el correo verificado; [] los quita. Opcional: sin él no hay enlaces.
+   */
+  setTestLoginLinks?(
+    operatorId: string,
+    links: readonly string[],
+  ): Promise<void>;
+  /**
+   * La única cuenta activa con ese digest de enlace; null si no hay ninguna o
+   * hay más de una.
+   */
+  findTestLoginLink?(link: string): Promise<Account | null>;
   setChannel(operatorId: string, channel: PatientChannel): Promise<void>;
   setBank(
     operatorId: string,

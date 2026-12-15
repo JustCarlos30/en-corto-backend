@@ -12,6 +12,7 @@ import {
   saveSignupDraft,
   sendAppChatMessage,
   startGoogleLogin,
+  testLoginLinkDigest,
 } from "@encorto/application";
 import { MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -301,5 +302,177 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
       status: "ok",
       pair: { scope: "operator" },
     });
+  });
+
+  it("usuario de prueba enlazado (D23): la marca la deja el login con Google de la dueña; entra a su cuenta y el worker contesta", async () => {
+    const workerAccounts = await worker.openAccountStore();
+    const registry = createOperatorRegistry(
+      new Map([["fija", "5215550000001"]]),
+      workerAccounts,
+    );
+    await registry.refresh();
+    const webLogin = await api.openWebLoginStore();
+    const accounts = await api.openAccountStore();
+    const sessions = await api.openAppSessionStore();
+    const owner = "duena@example.com";
+    const judge = "jurado2@example.com";
+    let linkedEmails: Record<string, string[]> = {
+      [owner]: [testLoginLinkDigest(PLATFORM, judge)],
+    };
+    let pending = { state: "", nonce: "" };
+    const provider = {
+      clientId: CLIENT_ID,
+      authorizeUrl: (p: { state: string; nonce: string }) => {
+        pending = p;
+        return "https://accounts.google.com/o/oauth2/v2/auth";
+      },
+      exchange: async () => ({
+        iss: "https://accounts.google.com",
+        aud: CLIENT_ID,
+        exp: Math.floor(NOW.getTime() / 1000) + 600,
+        nonce: pending.nonce,
+        sub: "google-sub-duena",
+        email: owner,
+        email_verified: true,
+      }),
+    };
+    const googleLogin = async () => {
+      const { binding } = await startGoogleLogin({
+        store: webLogin,
+        provider,
+        now: NOW,
+      });
+      return completeGoogleLogin({
+        store: webLogin,
+        provider,
+        state: pending.state,
+        binding,
+        code: "codigo-de-google",
+        hasOperator: (id) => registry.has(id),
+        signup: {
+          accounts,
+          accountId: (sub) => googleAccountId(PLATFORM, sub),
+          testLoginLinks: (email) => linkedEmails[email] ?? [],
+        },
+        now: NOW,
+      });
+    };
+    const first = await googleLogin();
+    expect(first).toMatchObject({ kind: "session", scope: "signup" });
+    const ownerId = googleAccountId(PLATFORM, "google-sub-duena");
+    const raw = await MongoClient.connect(dbUri);
+    const doc = await raw
+      .db()
+      .collection("accounts")
+      .findOne({ _id: ownerId as never });
+    // Solo el digest, nunca correos.
+    expect(doc?.testLoginLinks).toEqual([testLoginLinkDigest(PLATFORM, judge)]);
+    expect(JSON.stringify(doc)).not.toContain("@");
+
+    const hash = await hashTestPassword("clave-de-jurado-2", {
+      N: 2 ** 14,
+      r: 8,
+      p: 1,
+    });
+    const resolve = async (id: string) => {
+      const account = await accounts.get(id);
+      return account?.status === "activa" && account.businessId
+        ? { phone: "" }
+        : null;
+    };
+    const linkedLogin = () =>
+      passwordLogin(
+        {
+          users: [{ email: judge, hash, linkTo: owner }],
+          accounts,
+          sessions,
+          accountId: (e) => passwordAccountId(PLATFORM, e),
+          resolve,
+          linked: async (user) =>
+            (
+              await accounts.findTestLoginLink?.(
+                testLoginLinkDigest(PLATFORM, user.email),
+              )
+            )?.operatorId ?? null,
+        },
+        { email: judge, password: "clave-de-jurado-2" },
+        NOW,
+      );
+    // La dueña no ha terminado el alta: no está lista y no se crea nada.
+    expect(await linkedLogin()).toEqual({ status: "not_ready" });
+    expect(await accounts.get(passwordAccountId(PLATFORM, judge))).toBeNull();
+
+    await saveSignupDraft(accounts, ownerId, {
+      name: "Dueña Demo",
+      clinic: "Consultorio de la Dueña",
+      priceMinor: 50_000,
+      clabe: clabe("00218000000000003"),
+      holder: "Dueña Demo",
+    });
+    const me = await confirmAppSignup({ accounts, sessions }, ownerId, NOW);
+    const businessId = me !== "clabe_taken" ? me?.businessId : undefined;
+    expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
+
+    expect(await linkedLogin()).toMatchObject({
+      status: "ok",
+      pair: { scope: "operator" },
+    });
+    const judgeSession = (await sessions.list(ownerId, NOW)).find(
+      (s) => s.via === "password",
+    );
+    expect(judgeSession).toMatchObject({
+      operatorId: ownerId,
+      scope: "operator",
+      label: "Usuario de prueba",
+    });
+
+    // Mensaje del chat desde la sesión del usuario de prueba.
+    const apiChat = await api.openAppChat();
+    const sent = await sendAppChatMessage({
+      history: apiChat.history,
+      queue: apiChat.queue,
+      events: await api.openEventOutbox(),
+      caller: {
+        businessId: businessId as string,
+        operatorId: ownerId,
+        sessionId: judgeSession?.id as string,
+      },
+      text: "hola desde el jurado",
+      clientId: "cliente-jurado",
+      now: NOW,
+    });
+    const lines: string[] = [];
+    const seen: string[] = [];
+    const chat = composeAppChat({
+      stores: await worker.openAppChat(),
+      events: await worker.openEventOutbox(),
+      appSessions: await worker.openAppSessionStore(),
+      ...registryAccess(registry, PLATFORM),
+      operation: async (task) => {
+        seen.push((await registry.lookup(task.operatorId))?.businessId ?? "");
+        return "Hola, aquí estoy.";
+      },
+      now: () => NOW,
+      log: (line) => lines.push(line),
+    });
+    expect(await chat.processAppChat()).toBe(true);
+    expect(lines).toEqual([]);
+    expect(seen).toEqual([businessId]);
+    const page = await apiChat.history.page(businessId as string, ownerId, {
+      limit: 10,
+    });
+    expect(page.messages.find((m) => m.id === sent.id)?.status).toBe("done");
+
+    // Quitar el enlace de la configuración: el siguiente login con Google de
+    // la dueña borra la marca y el usuario de prueba ya no entra.
+    linkedEmails = {};
+    expect(await googleLogin()).toMatchObject({ scope: "operator" });
+    const after = await raw
+      .db()
+      .collection("accounts")
+      .findOne({ _id: ownerId as never });
+    expect(after).not.toHaveProperty("testLoginLinks");
+    await raw.close();
+    expect(await linkedLogin()).toEqual({ status: "not_ready" });
   });
 });

@@ -15,6 +15,7 @@ import {
   memoryOtp,
   passwordAccountId,
   type TemplateStore,
+  testLoginLinkDigest,
   type WebLoginStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +57,8 @@ const store: TemplateStore = {
 
 function accountsDouble() {
   const rows = new Map<string, Account>();
+  /** Digest de enlace de usuario de prueba → operatorId (D23). */
+  const links = new Map<string, string>();
   const accounts: AccountStore = {
     async touch(operatorId, phone) {
       if (!rows.has(operatorId))
@@ -103,13 +106,21 @@ function accountsDouble() {
       if (row && owner) row.platformClabeOwner = true;
       else if (row) delete row.platformClabeOwner;
     },
+    async setTestLoginLinks(id, next) {
+      for (const [link, owner] of links) if (owner === id) links.delete(link);
+      for (const link of next) links.set(link, id);
+    },
+    async findTestLoginLink(link) {
+      const row = rows.get(links.get(link) ?? "");
+      return row?.status === "activa" ? structuredClone(row) : null;
+    },
     async setChannel() {},
     async setBank() {},
     async pendingBanks() {
       return [];
     },
   };
-  return { accounts, rows };
+  return { accounts, rows, links };
 }
 
 const servers: ReturnType<typeof createApi>[] = [];
@@ -183,9 +194,11 @@ async function fixture(
     testUsers?: string[];
     /** PLATFORM_CLABE_SHA256 (CLABE reservada, D22). */
     platformClabe?: { sha256: string };
+    /** `linkTo` por correo de usuario de prueba (D23). */
+    linkTo?: Record<string, string>;
   } = {},
 ) {
-  const { accounts, rows } = accountsDouble();
+  const { accounts, rows, links } = accountsDouble();
   const appSessions = memoryAppSessions();
   const otp = memoryOtp();
   const devices = memoryDevices();
@@ -204,6 +217,7 @@ async function fixture(
             over.testUsers.map(async (email) => ({
               email,
               hash: await testUsersHash,
+              ...(over.linkTo?.[email] ? { linkTo: over.linkTo[email] } : {}),
             })),
           ),
         },
@@ -294,6 +308,7 @@ async function fixture(
     call,
     login,
     rows,
+    links,
     otp,
     devices,
     log,
@@ -985,6 +1000,97 @@ describe("v1 entrar con correo: usuarios de prueba (D23)", () => {
     const row = f.rows.get(passwordAccountId("platform", ownerEmail));
     expect(row?.status).toBe("prospecto");
     expect(row).not.toHaveProperty("platformClabeOwner");
+  });
+
+  it("enlazado (linkTo): entra como operator a la cuenta de la dueña; ella ve y cierra la sesión; no cambia CLABE ni titular", async () => {
+    const OWNER = "duena@example.com";
+    const ownerId = googleAccountId("platform", "sub-duena");
+    const f = await fixture({
+      preview: false,
+      testUsers: [JUDGE],
+      linkTo: { [JUDGE]: OWNER },
+    });
+    const login = () =>
+      f.call("/auth/password", {
+        method: "POST",
+        body: { email: JUDGE, password: TEST_PASSWORD },
+      });
+    // La dueña aún no entra con Google desde que se configuró: no está lista.
+    f.rows.set(ownerId, {
+      operatorId: ownerId,
+      phone: "",
+      status: "activa",
+      businessId: "c00000000000000000001",
+      createdAt: NOW.toISOString(),
+    });
+    const early = await login();
+    expect(early.status).toBe(409);
+    expect(early.body).toEqual({
+      error: {
+        code: "linked_account_not_ready",
+        message: "La cuenta de demostración aún no está lista.",
+      },
+    });
+    expect(f.rows.has(judgeId)).toBe(false);
+    // Su login con Google dejó la marca (solo el digest del jurado).
+    f.links.set(testLoginLinkDigest("platform", JUDGE), ownerId);
+    const res = await login();
+    expect(res.status).toBe(200);
+    expect(res.body?.scope).toBe("operator");
+    const token = res.body?.accessToken as string;
+    expect((await f.call("/me", { token })).body).toMatchObject({
+      operatorId: ownerId,
+      businessId: "c00000000000000000001",
+    });
+    expect(f.rows.has(judgeId)).toBe(false);
+    for (const body of [{ clabe: CLABE }, { holder: "Otra Persona" }]) {
+      const patched = await f.call("/me", { method: "PATCH", token, body });
+      expect(patched.status).toBe(403);
+      expect(errorCode(patched.body)).toBe("forbidden");
+    }
+    // La dueña ve la sesión del usuario de prueba y la puede cerrar.
+    const [row] = f.appSessions.rows;
+    expect(row).toMatchObject({
+      operatorId: ownerId,
+      scope: "operator",
+      via: "password",
+      label: "Usuario de prueba",
+    });
+    const list = await f.call("/auth/sessions", { token });
+    expect(list.body?.items).toEqual([
+      expect.objectContaining({
+        label: "Usuario de prueba",
+        scope: "operator",
+      }),
+    ]);
+    expect(
+      (
+        await f.call(`/auth/sessions/${row?.id}`, {
+          method: "DELETE",
+          token,
+        })
+      ).status,
+    ).toBe(204);
+    expect((await f.call("/me", { token })).status).toBe(401);
+  });
+
+  it("enlazado a una operadora fija de BUSINESS_OPERATOR_EMAILS: entra a ella", async () => {
+    const f = await fixture({
+      preview: false,
+      testUsers: [JUDGE],
+      linkTo: { [JUDGE]: "ana@example.com" },
+    });
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: JUDGE, password: TEST_PASSWORD },
+    });
+    expect(res.body?.scope).toBe("operator");
+    expect(
+      (await f.call("/me", { token: res.body?.accessToken as string })).body,
+    ).toMatchObject({
+      operatorId: googleOperatorId("platform", "ana@example.com"),
+      businessId: "platform",
+    });
   });
 
   it("topes: 429 rate_limited por IP o por correo, sin probar la contraseña", async () => {
