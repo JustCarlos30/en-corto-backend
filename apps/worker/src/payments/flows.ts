@@ -12,6 +12,7 @@ import {
   publishExpiredPlans,
   publishLatestPlanUpdated,
   recordConversation,
+  releaseStaleMoves,
   runChargeRequests,
   runPaymentMaintenance,
   runQueuedPlan,
@@ -37,6 +38,28 @@ export function createPaymentFlows(ports: PaymentPorts) {
         simulated,
         clinic: ports.patients.clinic,
         notify: ports.notify,
+        ...(ports.pointer ? { whatsappNotices: false } : {}),
+        ...(ports.events
+          ? {
+              // `patient.alert` para la app: solo el cobro, el tipo y el plan.
+              alert: async (charge: Charge, kind, planId) => {
+                if (!ports.events) return;
+                await ports.events.outbox.publish(
+                  {
+                    businessId: ports.events.businessId,
+                    operatorId: charge.operatorId,
+                    type: "patient.alert",
+                    data: {
+                      chargeId: charge.id,
+                      kind,
+                      ...(planId ? { planId } : {}),
+                    },
+                  },
+                  now(),
+                );
+              },
+            }
+          : {}),
         ...(connections
           ? {
               slots: async (charge: Charge) => {
@@ -53,9 +76,10 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ? {
               proposeMove: async (charge: Charge, at: string) => {
                 const created = now();
+                const planId = `${charge.id}-${created.getTime().toString(36)}`;
                 const summary = `Mover la cita de *${charge.patient.alias}* al ${describeWhen(at)} (lo pidió por WhatsApp)`;
                 await assistant.savePlan({
-                  id: `${charge.id}-${created.getTime().toString(36)}`,
+                  id: planId,
                   operatorId: charge.operatorId,
                   source: "patient",
                   createdAt: created.toISOString(),
@@ -75,7 +99,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                       operatorId: charge.operatorId,
                       type: "plan.created",
                       data: {
-                        planId: `${charge.id}-${created.getTime().toString(36)}`,
+                        planId,
                         steps: 1,
                         expiresAt: new Date(
                           created.getTime() + 2 * 3_600_000,
@@ -85,12 +109,15 @@ export function createPaymentFlows(ports: PaymentPorts) {
                     created,
                   )
                   .catch(() => undefined);
-                await ports.notify(
-                  charge.operatorId,
-                  charge.id,
-                  `📅 ${summary}.\n\n👉 ¿Lo hago? Responde *Sí* o *No* · vence en 2 h`,
-                );
-                return true;
+                // Con OPERATOR_WHATSAPP=pointer se aprueba en la app (plan.created
+                // ya le avisa): nada de pedir un «Sí» por WhatsApp.
+                if (!ports.pointer)
+                  await ports.notify(
+                    charge.operatorId,
+                    charge.id,
+                    `📅 ${summary}.\n\n👉 ¿Lo hago? Responde *Sí* o *No* · vence en 2 h`,
+                  );
+                return planId;
               },
             }
           : {}),
@@ -240,12 +267,19 @@ export function createPaymentFlows(ports: PaymentPorts) {
         simulated,
         ...(ports.events ? { events: ports.events } : {}),
         ...(ports.yaCayoTemplate ? { template: ports.yaCayoTemplate } : {}),
+        ...(ports.pointer ? { pointer: true } : {}),
         remind: async (phone) => {
           if (simulated) return true;
           return ports.sendReminder(phone);
         },
       });
       if (!patient) return;
+      // Cambios de cita que vencieron o se rechazaron: el cobro sale de
+      // `moving` y el paciente sabe que no se hizo.
+      await releaseStaleMoves({
+        ...patient,
+        ...(assistant ? { plans: assistant } : {}),
+      }).catch(() => undefined);
       // Comprobante al paciente y recordatorio del día anterior.
       for (const charge of await store.receipts(now()))
         await sendReceipt(patient, charge);

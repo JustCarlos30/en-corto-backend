@@ -60,6 +60,11 @@ export interface PaymentStore {
   startPayment(id: string, now: Date): Promise<Charge | null>;
   /** Nueva fecha aprobada por la operadora; cierra el flujo. */
   reschedule(id: string, at: string, now: Date): Promise<Charge | null>;
+  /**
+   * Citas esperando que se apruebe su cambio de horario (`moving`), las más
+   * viejas primero (hasta 20). Para soltar las que vencieron.
+   */
+  movingFlows(now: Date): Promise<Charge[]>;
   /** Cobros del flujo de cita ya pagados cuyo comprobante falta mandar. */
   receipts(now: Date): Promise<Charge[]>;
   /** Citas pagadas de las próximas 24 h sin recordatorio de asistencia. */

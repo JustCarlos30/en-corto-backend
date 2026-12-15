@@ -27,7 +27,8 @@ export function createPatientDecoder(options: {
       const type = payload.message?.type;
       if (
         typeof from !== "string" ||
-        !/^52\d{10}$/.test(from) ||
+        // Celular de México en cualquiera de sus formas: 52… o 521….
+        !/^521?\d{10}$/.test(from) ||
         !["text", "interactive", "button"].includes(String(type))
       )
         return null;
@@ -50,7 +51,7 @@ export function createPatientDecoder(options: {
         input = { kind: "button", id: answer };
       }
       return {
-        phone: from.slice(2),
+        phone: from.slice(-10),
         messageKey: decoded.reply.messageKey,
         input,
       };

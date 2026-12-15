@@ -100,10 +100,11 @@ export type AssistantPlan = {
 
 /**
  * Estado del plan:
- * - `pending`: el más reciente de la operadora, vigente, sin pasos aprobados;
+ * - `pending`: vigente y sin reemplazar, con pasos por aprobar;
  * - `approved` / `partially_approved`: se aprobaron todos o algunos pasos;
  * - `rejected`: la operadora dijo «No» sin aprobar nada;
- * - `expired`: venció o lo reemplazó un plan más nuevo sin aprobar nada.
+ * - `expired`: venció o lo reemplazó un plan más nuevo de su carril sin
+ *   aprobar nada.
  */
 export type PlanStatus =
   | "pending"
@@ -151,14 +152,18 @@ export type PlanListFilter = {
 
 /** Puerto de persistencia de planes y memoria, con ámbito empresa + modo. */
 export interface AssistantStore {
-  /** Guarda el plan y marca como reemplazados los anteriores de la operadora. */
+  /**
+   * Guarda el plan y marca como reemplazados los anteriores de su carril: los
+   * de la operadora (asistente o app) entre sí; el «Mover cita» de un paciente
+   * solo al anterior del mismo cobro.
+   */
   savePlan(plan: AssistantPlan): Promise<void>;
   /** Pasos aún pendientes del plan vigente más reciente; solo lectura. */
   pendingPlan(operatorId: string, now: Date): Promise<PlanStep[]>;
   /**
    * Reclama atómicamente pasos pendientes del plan vigente más reciente de la
-   * operadora. Un paso reclamado no vuelve a devolverse. Con `planId`, solo si
-   * ese es el plan vigente más reciente; con `queue`, los pasos quedan en cola
+   * operadora. Un paso reclamado no vuelve a devolverse. Con `planId`, ese
+   * plan si sigue vigente y sin reemplazar; con `queue`, los pasos quedan en cola
    * para que el worker los ejecute (aprobación desde la app).
    */
   claimPlanSteps(
@@ -169,7 +174,7 @@ export interface AssistantStore {
   ): Promise<PlanStep[]>;
   /**
    * Descarta sin ejecutar los pasos pendientes del plan vigente más reciente
-   * (el «No»). Con `planId`, solo si es ese. Devuelve cuántos descartó.
+   * (el «No»). Con `planId`, ese plan si sigue vigente. Devuelve cuántos descartó.
    */
   rejectPlan(
     operatorId: string,

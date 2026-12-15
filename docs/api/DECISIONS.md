@@ -169,6 +169,7 @@ token ni texto. Solo live habla con la Expo Push API.
 | `payment.verified` | `paymentVerified` (sí) | «¡Ya cayó!» · «<alias> pagó $X» | `{type, chargeId}` |
 | `plan.created` | `planCreated` (sí) | «En Corto» · «Tienes un plan por aprobar» | `{type, planId}` |
 | `chat.message` (solo respuestas del asistente) | `chatMessage` (sí) | «En Corto» · inicio de la respuesta | `{type, messageId}` |
+| `patient.alert` (flujo de cita, D16) | `patientAlert` (sí) | según el tipo, p. ej. «Mensaje de un paciente» · «Un paciente escribió y necesita respuesta del consultorio.» | `{type, chargeId, kind, planId?}` |
 
 `charge.updated` y `plan.updated` no mandan push (la app abierta los recibe por
 SSE); `chargeUpdated` queda reservada. El esquema `PushData` del spec fija el
@@ -228,7 +229,10 @@ la ventana de 24 h de WhatsApp. Con la app:
    (`KAPSO_TEMPLATE_YA_CAYO`, variables {{1}} alias y {{2}} importe) si está
    configurada; si no, el aviso queda `pending` en el cobro y sale en su
    próximo «Entrar». Nunca se descarta en silencio, y un cobro sin verificar
-   nunca avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
+   nunca avisa. Con `OPERATOR_WHATSAPP=pointer` (D16) no hay texto libre ni
+   «Entrar»: llega por push/SSE y, si está configurada, también por la
+   plantilla; el cobro queda `accepted` aunque WhatsApp rechace la plantilla
+   (ya llegó por la app) y nunca se queda `pending` esperando un «Entrar». El evento sale del ciclo de mantenimiento que reclama el aviso
    (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
 
 ## D8 · Conectar desde la app sin cookie de vínculo
@@ -338,8 +342,13 @@ dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
 `Sí`, `Aprobar 1,3` y `No` siguen actuando sobre el plan vigente más reciente.
 
 - **Aprobar por id** (`POST /v1/plans/{id}/approve`) reclama los pasos con el
-  mismo `claimPlanSteps` atómico, solo si ese id es el plan vigente más
-  reciente (si no, 409), y los deja en cola (`queued`).
+  mismo `claimPlanSteps` atómico, solo si ese plan sigue vigente (sin vencer,
+  sin decidir y sin reemplazar; si no, 409), y los deja en cola (`queued`).
+- **Carriles.** Un plan nuevo solo reemplaza (`supersededAt`) a los de su
+  carril: los de la operadora (`assistant` y `app`) entre sí, y el «Mover
+  cita» de un paciente (`source: patient`) solo al anterior del mismo cobro.
+  Así puede haber varios `pending` a la vez y cada uno se aprueba por id. El
+  `Sí`/`No` de WhatsApp (sin id) sigue yendo al vigente más reciente.
 - **El api no ejecuta.** No tiene credenciales de pey ni de WhatsApp (D2), así
   que el worker toma la cola en su ciclo de mantenimiento y corre
   `runPlanSteps`, el mismo código que ejecuta el `Sí` de WhatsApp, y guarda el
@@ -456,6 +465,46 @@ los cobros siguen funcionando. Arreglados los permisos, basta reiniciar.
   escritura exige la misma CLABE, titular y estado leídos (sin carreras con
   `PATCH /v1/me` ni con el worker).
 
+## D16 · WhatsApp solo para pacientes (`OPERATOR_WHATSAPP`)
+
+**Decisión.** El WhatsApp del consultorio es el canal del paciente
+(recordatorios, cobro CoDi, cómo activar CoDi, reagendar). Todo el trabajo de
+la operadora vive en la app y el dashboard (API v1). `OPERATOR_WHATSAPP`
+(api y worker, mismo valor) elige el modo:
+
+- `full` (omisión): como antes de esta decisión.
+- `pointer`: lo que una operadora mande por WhatsApp (texto, comandos, audio,
+  fotos, «Entrar») se encola sin texto ni operación y el worker contesta una
+  sola vez cada 24 h, sin LLM, dónde está la app (`BUSINESS_PUBLIC_ORIGIN` +
+  `/app/`). Un número sin cuenta ni cita abierta recibe un texto neutral
+  (puede ser un paciente) y nunca llega al agente prospecto; el alta vive en
+  la web y la app. «Entrar» no abre sesión. La reserva de «ya le contesté» es
+  atómica (`operator_chat_pointers`, TTL), así que no hay bucles ni spam.
+  «Vincular Google» se confirma por WhatsApp, así que en este modo no se
+  pregunta (las vinculaciones existentes siguen sirviendo).
+
+**Avisos a la operadora.** Todo lo que el flujo de cita le decía por texto
+libre ahora sale también como `patient.alert` (solo `chargeId`, `kind` y, si
+hay, `planId`) por SSE y push: cobro enviado, cobro no enviado (QR o pey),
+resultado desconocido, mensaje del paciente, pedido de cambio, cambio sin
+confirmar y asistencia confirmada. En `pointer` no sale ningún texto libre a la
+operadora por WhatsApp; solo quedan las plantillas que no dependen de la
+ventana de 24 h: el código de acceso (`KAPSO_TEMPLATE_OTP`) y «¡Ya cayó!»
+(`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
+app (`plan.created`) sin pedir un «Sí» por WhatsApp.
+
+**Cambios de cita que no se aprueban.** Si el plan «Mover cita» vence o se
+rechaza (o nunca se guardó y pasaron 2 h 10 min), el worker saca el cobro de
+`moving` (a `offer` sin pagar; a `paid` o `remind` pagado), le dice al paciente
+que el cambio no se hizo y qué puede hacer, y publica `move_released`. Al
+mover con calendario conectado se agenda la cita nueva y se le pide a la
+operadora borrar la anterior: el calendario solo acepta crear eventos y no se
+guarda el id del evento original.
+
+**Teléfonos.** Los decodificadores de Kapso (operadora, paciente, BAJA y la
+comparación del receptor) tratan `52…` y `521…` del mismo celular como el mismo
+remitente, con o sin `API_V1` (D12 sigue decidiendo el `operatorId`).
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -566,10 +615,13 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
+| `OPERATOR_WHATSAPP` | api, worker | `full` (omisión) o `pointer`: WhatsApp solo para pacientes; la operadora trabaja en la app (D16). Mismo valor en ambos. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`, que por omisión dejan el
-comportamiento de hoy) y se comportan igual que antes.
+variables (salvo `TRUST_PROXY_HOPS`, `BANK_*` y `OPERATOR_WHATSAPP`, que por
+omisión dejan el comportamiento de hoy) y se comportan igual que antes.
+`OPERATOR_WHATSAPP=pointer` tiene sentido con `API_V1=on`: sin outbox, los
+avisos a la operadora no tienen a dónde llegar.
 
 ## Costuras en el código
 

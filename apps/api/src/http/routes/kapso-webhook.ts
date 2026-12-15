@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { BUSINESS_SESSION_MS, recordTestReply } from "@encorto/application";
+import {
+  BUSINESS_SESSION_MS,
+  type OperatorMessage,
+  recordTestReply,
+} from "@encorto/application";
 import { hashToken } from "../../business-access.js";
 import { readRawBody, WEBHOOK_BODY_LIMIT } from "../body.js";
 import { HttpError, reply } from "../respond.js";
@@ -45,6 +49,11 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         return true;
       }
     }
+    // OPERATOR_WHATSAPP=pointer: el WhatsApp es solo para pacientes. Lo que
+    // escriba una operadora (o un número sin cita abierta) no lo atiende el
+    // asistente ni abre sesión: se encola sin texto y el worker contesta una
+    // sola vez, con tope, dónde está la app.
+    const pointer = deps.business?.operatorWhatsApp === "pointer";
     // Número desconocido: prospecto (ADR 0017), con tope diario por número.
     if (
       message?.phone &&
@@ -61,6 +70,15 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         return true;
       }
       const { phone: _, ...task } = message;
+      if (pointer) {
+        reply(res, 200, {
+          status: await deps.business.chat.enqueue(
+            pointerTask(task),
+            receivedAt,
+          ),
+        });
+        return true;
+      }
       const status = await deps.business.chat.enqueue(
         {
           ...task,
@@ -80,6 +98,13 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
       deps.business.hasOperator(message.operatorId)
     ) {
       const business = deps.business;
+      if (pointer) {
+        const { phone: _, ...task } = message;
+        reply(res, 200, {
+          status: await business.chat.enqueue(pointerTask(task), receivedAt),
+        });
+        return true;
+      }
       // «Entrar» firmado por su WhatsApp abre la sesión del chat y contesta la
       // Ayuda. Ya no hay enlace web de un uso: la web se abre con Google
       // (ADR 0020), y la Ayuda dice dónde.
@@ -120,5 +145,20 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         : await recordTestReply(deps.replyStore, decoded.reply, clock.iso());
     reply(res, 200, { status });
     return true;
+  };
+}
+
+/**
+ * Modo `pointer`: solo quién y cuándo. Sin texto, sin operación y sin
+ * «Entrar»: el worker no lo interpreta, solo contesta dónde está la app.
+ */
+function pointerTask(
+  message: Omit<OperatorMessage, "phone">,
+): OperatorMessage & { command: "ayuda" } {
+  return {
+    operatorId: message.operatorId,
+    messageKey: message.messageKey,
+    sentAt: message.sentAt,
+    command: "ayuda",
   };
 }

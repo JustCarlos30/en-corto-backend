@@ -19,12 +19,16 @@ import {
   createOperatorRegistry,
   handleWebLogin,
   isWebLoginOperation,
+  operatorPointer,
   type PaymentStore,
+  POINTER_WINDOW_MS,
   requestGoogleLink,
   sendNextGoogleLinkPrompt,
+  strangerPointer,
 } from "@encorto/application";
 import {
   readBankRegistration,
+  readOperatorWhatsApp,
   readWorkerConfig,
   readWorkerV1Config,
 } from "@encorto/config";
@@ -66,6 +70,7 @@ function paymentFlows(
     | "yaCayoTemplate"
     | "chargeUpdated"
     | "chargeRequests"
+    | "pointer"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -138,6 +143,9 @@ async function main() {
   const v1Config = readWorkerV1Config(process.env);
   // Registro de la CLABE en pey (BANK_REGISTRATION, por omisión apagado).
   const bankConfig = readBankRegistration(process.env, cfg.mode);
+  // WhatsApp de la operadora: `full` (omisión) o `pointer` (solo pacientes:
+  // sin asistente por WhatsApp ni avisos de texto libre; todo va a la app).
+  const pointer = readOperatorWhatsApp(process.env) === "pointer";
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGTERM", stop);
@@ -305,6 +313,7 @@ async function main() {
                 : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(business.businessId, mongo, platformStore)),
+              ...(pointer ? { pointer } : {}),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -355,6 +364,7 @@ async function main() {
               ...(connections ? { connections } : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(businessId, stores, store)),
+              ...(pointer ? { pointer } : {}),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -500,6 +510,19 @@ async function main() {
                 ? { patientReplies: { store: replies, scope: patientScope } }
                 : {}),
               reply,
+              // Sin reserva atómica no se contesta nada (nunca un bucle).
+              ...(pointer
+                ? {
+                    pointer: {
+                      reserve: (id: string, now: Date) =>
+                        chat.reservePointer
+                          ? chat.reservePointer(id, now, POINTER_WINDOW_MS)
+                          : Promise.resolve(false),
+                      operator: operatorPointer(business.origin),
+                      stranger: strangerPointer,
+                    },
+                  }
+                : {}),
               ...(webLogin
                 ? {
                     webLogin: {
@@ -532,7 +555,9 @@ async function main() {
             }),
           }
         : {}),
-      ...(webLogin && reply
+      // «Vincular Google» se confirma con «Sí vincular» por WhatsApp; en modo
+      // pointer esa respuesta ya no se atiende, así que no se pregunta.
+      ...(webLogin && reply && !pointer
         ? {
             processWebLogin: () =>
               sendNextGoogleLinkPrompt({

@@ -12,6 +12,7 @@ import { createOperatorRegistry } from "@encorto/application";
 import {
   readApiConfig,
   readApiV1Config,
+  readOperatorWhatsApp,
   readTrustProxyHops,
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
@@ -33,6 +34,8 @@ async function main() {
   const trustProxyHops = readTrustProxyHops(process.env);
   // Un valor equivocado junta a todos en un solo tope por IP: que se vea.
   console.info(`api: TRUST_PROXY_HOPS=${trustProxyHops}`);
+  // WhatsApp de la operadora: `full` (omisión) o `pointer` (solo pacientes).
+  const operatorWhatsApp = readOperatorWhatsApp(process.env);
   // Se aborta al apagar: detiene el sondeador de /v1/events.
   const shutdownController = new AbortController();
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
@@ -149,15 +152,17 @@ async function main() {
             patients: {
               decode: createPatientDecoder(business),
               owner: (phone: string) => mongo.patientOwner(phone),
-              isOperator: (phone: string) => {
-                const [entry] = operatorDirectory(
-                  business.businessId,
-                  business.phoneNumberId,
-                  [`52${phone}`],
-                  canonical,
-                );
-                return entry ? (registry?.has(entry[0]) ?? false) : false;
-              },
+              // Una operadora puede estar dada de alta como 52… o como 521….
+              isOperator: (phone: string) =>
+                [`52${phone}`, `521${phone}`].some((form) => {
+                  const [entry] = operatorDirectory(
+                    business.businessId,
+                    business.phoneNumberId,
+                    [form],
+                    canonical,
+                  );
+                  return entry ? (registry?.has(entry[0]) ?? false) : false;
+                }),
               enqueue: async (message, now) =>
                 (await mongo.openPatientInbox()).enqueue(message, now),
             },
@@ -168,11 +173,13 @@ async function main() {
             business: {
               businessId: business.businessId,
               origin: business.origin,
+              operatorWhatsApp,
               hasOperator: (id: string) => registry?.has(id) ?? false,
               decodeOperator: createOperatorDecoder({
                 ...business,
                 open: business.signup,
                 ...canonical,
+                known: (id: string) => registry?.has(id) ?? false,
               }),
               ...(accountStore && registry
                 ? { accounts: { store: accountStore, registry } }

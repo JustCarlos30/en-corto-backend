@@ -61,6 +61,10 @@ export interface PaymentPorts {
   // Pedidos de la app sobre cobros (cancelar) que el api encola y el worker
   // ejecuta: el api nunca escribe `payment_charges` (API v1). Opcional.
   chargeRequests?: ChargeRequestWorker;
+  // OPERATOR_WHATSAPP=pointer: nada de texto libre a la operadora por
+  // WhatsApp; los avisos van a la app (outbox) y «¡Ya cayó!» por push y, si
+  // hay, por plantilla. Sin esto, como siempre.
+  pointer?: boolean;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

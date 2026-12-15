@@ -27,6 +27,7 @@ export function flowOperations({
   | "confirmations"
   | "claimConfirmation"
   | "receipts"
+  | "movingFlows"
 > {
   return {
     async offer(id, operatorId, now) {
@@ -118,6 +119,13 @@ export function flowOperations({
         ],
         after,
       );
+    },
+    async movingFlows() {
+      return charges
+        .find({ ...scope, "flow.step": "moving" })
+        .sort({ "flow.updatedAt": 1 })
+        .limit(20)
+        .toArray();
     },
     async receipts() {
       return charges

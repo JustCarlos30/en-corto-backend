@@ -30,6 +30,12 @@ export interface BusinessApiAccess {
     headers: Record<string, string | string[] | undefined>,
     now: Date,
   ) => OperatorMessage | null;
+  /**
+   * OPERATOR_WHATSAPP: `pointer` deja el WhatsApp solo para pacientes (lo que
+   * mande la operadora no se atiende y «Entrar» no abre sesión). Sin esto,
+   * `full`.
+   */
+  operatorWhatsApp?: "full" | "pointer";
   /** Prospectos y alta sola (ADR 0017); sin esto solo operan las fijas. */
   accounts?: { store: AccountStore; registry: OperatorRegistry };
   validDelivery?: (

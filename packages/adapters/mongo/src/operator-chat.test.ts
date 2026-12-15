@@ -55,6 +55,55 @@ describe("operator chat uncertain writes", () => {
   });
 });
 
+describe("pointer replies (OPERATOR_WHATSAPP=pointer)", () => {
+  it("reserves once per window: only an insert or an old record wins", async () => {
+    const collection = {
+      createIndex: vi.fn(),
+      updateOne: vi.fn(),
+    };
+    const store = await openOperatorChatStore(
+      { collection: () => collection } as unknown as Db,
+      "a",
+      "preview",
+    );
+    const reserve = store.reservePointer;
+    if (!reserve) throw new Error("reservePointer missing");
+    collection.updateOne.mockResolvedValueOnce({
+      modifiedCount: 0,
+      upsertedCount: 1,
+    });
+    expect(await reserve("op", now, 3_600_000)).toBe(true);
+    expect(collection.updateOne).toHaveBeenLastCalledWith(
+      {
+        _id: JSON.stringify(["a", "preview", "pointer:op"]),
+        sentAt: { $lte: later(-3_600_000) },
+      },
+      {
+        $set: {
+          businessId: "a",
+          mode: "preview",
+          sentAt: now,
+          purgeAt: later(3_600_000),
+        },
+      },
+      expect.objectContaining({ upsert: true }),
+    );
+    collection.updateOne.mockRejectedValueOnce(
+      new MongoServerError({ code: 11000, message: "duplicate" }),
+    );
+    expect(await reserve("op", now, 3_600_000)).toBe(false);
+    collection.updateOne.mockResolvedValueOnce({
+      modifiedCount: 1,
+      upsertedCount: 0,
+    });
+    expect(await reserve("op", later(3_600_000), 3_600_000)).toBe(true);
+    const failure = new Error("uncertain write");
+    collection.updateOne.mockRejectedValueOnce(failure);
+    await expect(reserve("op", now, 3_600_000)).rejects.toBe(failure);
+    await expect(reserve("", now, 3_600_000)).rejects.toThrow();
+  });
+});
+
 const uri = process.env.MONGO_AUTH_TEST_URI;
 describe.skipIf(!uri)("operator chat against real Mongo", () => {
   let client: MongoClient;
@@ -267,6 +316,22 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     expect(await store.authorized({ ...claimed, command: "salir" }, now)).toBe(
       false,
     );
+  });
+
+  it("pointer reservations: once per window, per tenant, concurrent-safe", async () => {
+    await db.collection("operator_chat_pointers").deleteMany({});
+    const a = await openOperatorChatStore(db, "a", "preview");
+    const b = await openOperatorChatStore(db, "b", "preview");
+    const hour = 3_600_000;
+    const wins = await Promise.all(
+      Array.from({ length: 5 }, () => a.reservePointer?.("op", now, hour)),
+    );
+    expect(wins.filter(Boolean)).toHaveLength(1);
+    expect(await a.reservePointer?.("op", later(hour - 1_000), hour)).toBe(
+      false,
+    );
+    expect(await b.reservePointer?.("op", now, hour)).toBe(true);
+    expect(await a.reservePointer?.("op", later(hour), hour)).toBe(true);
   });
 
   it("claims only recent messages once; never recycles uncertain processing commands", async () => {

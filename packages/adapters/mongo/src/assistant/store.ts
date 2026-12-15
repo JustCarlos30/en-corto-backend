@@ -46,6 +46,13 @@ type PlanDoc = Scope & {
   expiryWatch?: Date;
 };
 
+/** Cobro del «Mover cita» que pidió un paciente; undefined en otro plan. */
+function patientMoveCharge(plan: AssistantPlan): string | undefined {
+  if (plan.source !== "patient") return undefined;
+  const step = plan.steps.find((s) => s.kind === "move");
+  return step?.kind === "move" ? step.chargeId : undefined;
+}
+
 /** Documento → plan con su historia (los planes viejos no tienen campos v1). */
 function toRecord(doc: PlanDoc): PlanRecord {
   return {
@@ -142,6 +149,22 @@ export async function openAssistantStore(
     memoryIndexes(db),
   ]);
   const memory = memoryStore(db, scope, 20);
+  /**
+   * Plan que se puede aprobar o rechazar: con `planId`, ese (vigente y sin
+   * reemplazar); sin él, el vigente más reciente de la operadora.
+   */
+  const currentPlan = (operatorId: string, now: Date, planId?: string) =>
+    plans.findOne(
+      {
+        ...scope,
+        operatorId,
+        ...(planId ? { _id: key(planId) } : {}),
+        expiresAt: { $gt: now },
+        // Reemplazado por uno más nuevo (aunque tenga la misma hora).
+        supersededAt: { $exists: false },
+      },
+      { sort: { createdAt: -1 }, projection: { _id: 1, id: 1 } },
+    );
   return {
     ...memory,
     async savePlan(plan: AssistantPlan) {
@@ -169,7 +192,11 @@ export async function openAssistantStore(
         },
         options,
       );
-      // Un plan nuevo reemplaza a los anteriores (igual que en WhatsApp).
+      // Un plan nuevo reemplaza a los anteriores de su mismo carril: los de
+      // la operadora (asistente o app) entre sí, y el «Mover cita» de un
+      // paciente solo al anterior de ese mismo cobro. Así el cambio que pide
+      // un paciente no tira el plan que ella estaba revisando, ni al revés.
+      const move = patientMoveCharge(plan);
       await plans.updateMany(
         {
           ...scope,
@@ -177,6 +204,12 @@ export async function openAssistantStore(
           _id: { $ne: key(plan.id) },
           createdAt: { $lte: createdAt },
           supersededAt: { $exists: false },
+          ...(move
+            ? {
+                source: "patient",
+                steps: { $elemMatch: { kind: "move", chargeId: move } },
+              }
+            : { source: { $ne: "patient" } }),
         },
         { $set: { supersededAt: createdAt } },
         options,
@@ -198,19 +231,11 @@ export async function openAssistantStore(
         : [];
     },
     async claimPlanSteps(operatorId, selection, now, claim = {}) {
-      // Solo el plan más reciente de esa operadora; uno anterior no se aprueba
-      // por accidente con un «Aprobar todo» posterior.
-      const latest = await plans.findOne(
-        {
-          ...scope,
-          operatorId,
-          expiresAt: { $gt: now },
-          // Reemplazado por uno más nuevo (aunque tenga la misma hora).
-          supersededAt: { $exists: false },
-        },
-        { sort: { createdAt: -1 }, projection: { _id: 1, id: 1 } },
-      );
-      if (!latest || (claim.planId && latest.id !== claim.planId)) return [];
+      // Sin id (el «Sí» de WhatsApp): solo el plan vigente más reciente; uno
+      // anterior no se aprueba por accidente con un «Aprobar todo» posterior.
+      // Con id (la app): ese plan, si sigue vigente y sin reemplazar.
+      const latest = await currentPlan(operatorId, now, claim.planId);
+      if (!latest) return [];
       const wanted =
         selection === "all" ? { $exists: true, $ne: [] } : { $in: selection };
       // Pipeline: dentro de un $set, `$pending` es el valor previo, así que
@@ -252,17 +277,8 @@ export async function openAssistantStore(
       );
     },
     async rejectPlan(operatorId, now, reject = {}) {
-      const latest = await plans.findOne(
-        {
-          ...scope,
-          operatorId,
-          expiresAt: { $gt: now },
-          // Reemplazado por uno más nuevo (aunque tenga la misma hora).
-          supersededAt: { $exists: false },
-        },
-        { sort: { createdAt: -1 }, projection: { _id: 1, id: 1 } },
-      );
-      if (!latest || (reject.planId && latest.id !== reject.planId)) return 0;
+      const latest = await currentPlan(operatorId, now, reject.planId);
+      if (!latest) return 0;
       const before = await plans.findOneAndUpdate(
         {
           _id: latest._id,

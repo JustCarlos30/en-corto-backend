@@ -21,6 +21,8 @@ export {
   type AppEventData,
   type AppEventType,
   isAppEventType,
+  PATIENT_ALERT_KINDS,
+  type PatientAlertKind,
 } from "./event.js";
 export {
   APP_ACCESS_MS,

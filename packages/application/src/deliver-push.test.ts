@@ -6,6 +6,8 @@ import {
   type DeviceStore,
   memoryEventOutbox,
   type NotificationPreferences,
+  PATIENT_ALERT_KINDS,
+  PATIENT_ALERT_PUSH,
   type PushSender,
   pushContent,
   RECEIPT_DELAY_MS,
@@ -262,5 +264,82 @@ describe("push con Expo (D5)", () => {
         data: { planId: "p1", status: "done" },
       }),
     ).toBeNull();
+  });
+
+  it("patient.alert: un push por tipo con su preferencia, sin datos del paciente", () => {
+    const at = t0.toISOString();
+    for (const kind of PATIENT_ALERT_KINDS) {
+      const content = pushContent({
+        id: "6",
+        businessId: "b1",
+        operatorId: "op-1",
+        type: "patient.alert",
+        at,
+        data: { chargeId: "c1", kind },
+      });
+      expect(content).toEqual({
+        pref: "patientAlert",
+        title: PATIENT_ALERT_PUSH[kind].title,
+        body: PATIENT_ALERT_PUSH[kind].body,
+        data: { type: "patient.alert", chargeId: "c1", kind },
+      });
+      expect(content?.body).not.toMatch(/\d{4}/);
+    }
+    // Con plan, ya avisa plan.created: no se duplica el push.
+    expect(
+      pushContent({
+        id: "7",
+        businessId: "b1",
+        type: "patient.alert",
+        at,
+        data: { chargeId: "c1", kind: "move_requested", planId: "p1" },
+      }),
+    ).toBeNull();
+  });
+
+  it("patient.alert respeta la preferencia patientAlert", async () => {
+    const outbox = memoryEventOutbox();
+    const rows: Device[] = [device(1, "op-1")];
+    const sender: PushSender = {
+      send: vi.fn(async (messages: Parameters<PushSender["send"]>[0]) =>
+        messages.map((m, i) => ({
+          to: m.to,
+          status: "ok" as const,
+          ticketId: `t${i}`,
+        })),
+      ),
+    };
+    const on = createPushDelivery({
+      outbox,
+      devices: () => devices(rows).store,
+      sender,
+      now: () => t0,
+    });
+    await outbox.publish(
+      {
+        businessId: "b1",
+        operatorId: "op-1",
+        type: "patient.alert",
+        data: { chargeId: "c1", kind: "patient_message" },
+      },
+      t0,
+    );
+    expect(await on.run()).toBe(1);
+    const off = createPushDelivery({
+      outbox,
+      devices: () => devices(rows, { "op-1": { patientAlert: false } }).store,
+      sender,
+      now: () => t0,
+    });
+    await outbox.publish(
+      {
+        businessId: "b1",
+        operatorId: "op-1",
+        type: "patient.alert",
+        data: { chargeId: "c1", kind: "patient_message" },
+      },
+      t0,
+    );
+    expect(await off.run()).toBe(0);
   });
 });

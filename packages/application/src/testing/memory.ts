@@ -256,9 +256,11 @@ export function memoryAppChatQueue(): AppChatQueue & {
 }
 
 /**
- * Planes y memoria del asistente en memoria. Imita las reglas de Mongo:
- * solo el plan vigente más reciente de la operadora se aprueba o rechaza, cada
- * paso se reclama una vez y un plan nuevo reemplaza a los anteriores.
+ * Planes y memoria del asistente en memoria. Imita las reglas de Mongo: sin
+ * id solo el plan vigente más reciente de la operadora se aprueba o rechaza
+ * (con id, ese si sigue vigente), cada paso se reclama una vez y un plan nuevo
+ * reemplaza a los anteriores de su carril (operadora o «Mover cita» del mismo
+ * cobro).
  */
 export function memoryAssistantStore(): AssistantStore & {
   plans: PlanRecord[];
@@ -277,18 +279,42 @@ export function memoryAssistantStore(): AssistantStore & {
           Date.parse(p.expiresAt) > now.getTime(),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  /** Con id: ese plan si sigue vigente; sin id: el vigente más reciente. */
+  const current = (operatorId: string, now: Date, planId?: string) =>
+    planId
+      ? plans.find(
+          (p) =>
+            p.id === planId &&
+            p.operatorId === operatorId &&
+            !p.supersededAt &&
+            Date.parse(p.expiresAt) > now.getTime(),
+        )
+      : latest(operatorId, now);
   const copy = (p: PlanRecord): PlanRecord => structuredClone(p);
   return {
     plans,
     async savePlan(plan) {
       const at = new Date().toISOString();
-      for (const p of plans)
+      const move = (p: { source?: string; steps: PlanRecord["steps"] }) =>
+        p.source === "patient"
+          ? p.steps.find((s) => s.kind === "move")
+          : undefined;
+      const mine = move(plan);
+      for (const p of plans) {
+        const theirs = move(p);
+        const sameLane = mine
+          ? theirs?.kind === "move" &&
+            mine.kind === "move" &&
+            theirs.chargeId === mine.chargeId
+          : p.source !== "patient";
         if (
+          sameLane &&
           p.operatorId === plan.operatorId &&
           p.createdAt <= plan.createdAt &&
           !p.supersededAt
         )
           p.supersededAt = at;
+      }
       plans.push({
         ...structuredClone(plan),
         source: plan.source ?? "assistant",
@@ -303,8 +329,8 @@ export function memoryAssistantStore(): AssistantStore & {
       return p ? p.steps.filter((s) => p.pending.includes(s.n)) : [];
     },
     async claimPlanSteps(operatorId, selection, now, options = {}) {
-      const p = latest(operatorId, now);
-      if (!p || (options.planId && p.id !== options.planId)) return [];
+      const p = current(operatorId, now, options.planId);
+      if (!p) return [];
       const take = p.pending.filter(
         (n) => selection === "all" || selection.includes(n),
       );
@@ -315,8 +341,8 @@ export function memoryAssistantStore(): AssistantStore & {
       return p.steps.filter((s) => take.includes(s.n));
     },
     async rejectPlan(operatorId, now, options = {}) {
-      const p = latest(operatorId, now);
-      if (!p || (options.planId && p.id !== options.planId)) return 0;
+      const p = current(operatorId, now, options.planId);
+      if (!p) return 0;
       const count = p.pending.length;
       if (count === 0) return 0;
       p.pending = [];
