@@ -1,5 +1,4 @@
 import { operatorDirectory, sendKapsoText } from "@encorto/adapter-kapso";
-import type { WebLoginStore } from "@encorto/application";
 import { writePreview } from "./preview-outbox.js";
 
 // Respuesta única «la app está en…» a quien escribe al WhatsApp del
@@ -47,21 +46,4 @@ export function createOperatorReply(options: {
       throw new Error("Business reply delivery failed");
     }
   };
-}
-
-/**
- * Abre el almacén de Entrar con Google sin detener el worker: si faltan
- * permisos en Atlas (createIndex Unauthorized), «Vincular Google» contesta que
- * no está activado y los cobros y el chat siguen.
- */
-export async function openOptionalWebLogin(
-  open: () => Promise<WebLoginStore>,
-  log: (message: string) => void = console.error,
-): Promise<WebLoginStore | undefined> {
-  try {
-    return await open();
-  } catch {
-    log("Web login unavailable; Google login off");
-    return undefined;
-  }
 }

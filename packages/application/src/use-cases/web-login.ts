@@ -69,49 +69,21 @@ export function googleIdentity(
   return { sub, email: masked };
 }
 
-/** Worker: responde «Vincular Google» con un enlace de un solo uso. */
-export async function requestGoogleLink(d: {
-  store: WebLoginStore;
-  operatorId: string;
-  origin: string;
-  now: Date;
-}): Promise<string> {
-  const token = b64url(randomBytes(32));
-  await d.store.issueLink(
-    {
-      tokenHash: sha256(token),
-      operatorId: d.operatorId,
-      expiresAt: new Date(d.now.getTime() + WEB_LINK_MS),
-    },
-    d.now,
-  );
-  const current = await d.store.active(d.operatorId);
-  return `Para entrar a tu panel web con Google, abre este enlace y elige tu cuenta. Vence en 10 minutos y sirve una vez:\n${d.origin}/vincular#${token}\nDespués te pido aquí que confirmes con *Sí vincular*. No lo reenvíes.${
-    current
-      ? `\n\nYa tienes vinculada ${current.email}; si vinculas otra, la reemplaza.`
-      : ""
-  }`;
-}
-
 /**
- * API: abre el viaje a Google. Con `token` es la vinculación que llegó por
- * WhatsApp (se consume aquí); sin él, un login. El `state` y la cookie de
- * vínculo atan el regreso a este navegador; PKCE y `nonce`, al código.
+ * API: abre el viaje a Google. El `state` y la cookie de vínculo atan el
+ * regreso a este navegador; PKCE y `nonce`, al código.
  */
 export async function startGoogleLogin(d: {
   store: WebLoginStore;
   provider: GoogleLoginProvider;
-  token?: string;
   now: Date;
-}): Promise<{ url: string; binding: string } | null> {
-  if (d.token !== undefined && !isLinkSecret(d.token)) return null;
+}): Promise<{ url: string; binding: string }> {
   const state = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(32));
   const verifier = b64url(randomBytes(32));
   const binding = b64url(randomBytes(32));
-  const started = await d.store.startLogin(
+  await d.store.startLogin(
     {
-      ...(d.token !== undefined ? { tokenHash: sha256(d.token) } : {}),
       stateHash: sha256(state),
       bindingHash: sha256(binding),
       nonceHash: sha256(nonce),
@@ -120,7 +92,6 @@ export async function startGoogleLogin(d: {
     },
     d.now,
   );
-  if (!started) return null;
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   return {
     url: d.provider.authorizeUrl({ state, nonce, challenge }),
@@ -131,16 +102,11 @@ export async function startGoogleLogin(d: {
 export type GoogleLoginResult =
   /**
    * Identidad vinculada y activa: abre la sesión web, atada a esa identidad
-   * (`sub`) para que «Desvincular Google» la cierre.
+   * (`sub`).
    */
   | { kind: "session"; operatorId: string; identity: string }
-  /**
-   * Esa cuenta de Google no está vinculada (también desde un enlace de
-   * «Vincular Google»): no se crea ninguna vinculación pendiente.
-   */
+  /** Esa cuenta de Google no está vinculada: no se crea nada pendiente. */
   | { kind: "unlinked" }
-  /** Esa cuenta de Google ya es de otra operadora. */
-  | { kind: "taken" }
   /** Correo sin verificar en Google. */
   | { kind: "unverified" }
   /** Venció, ya se usó o volvió en otro navegador. */
@@ -170,8 +136,7 @@ export async function completeGoogleLogin(d: {
     sha256(d.binding),
     d.now,
   );
-  if (!pending || (pending.operatorId && !d.hasOperator(pending.operatorId)))
-    return { kind: "rejected" };
+  if (!pending) return { kind: "rejected" };
   let claims: Record<string, unknown>;
   try {
     claims = await d.provider.exchange(d.code, pending.verifier);
@@ -186,10 +151,6 @@ export async function completeGoogleLogin(d: {
   if (identity === "unverified") return { kind: "unverified" };
   if (!identity) return { kind: "failed" };
   const operatorId = await d.store.activeOperator(identity.sub);
-  // Desde un enlace de «Vincular Google»: entra si ya es suya; si es de otra,
-  // `taken`. Nunca se propone un vínculo nuevo (no hay quién lo confirme).
-  if (pending.operatorId && operatorId && operatorId !== pending.operatorId)
-    return { kind: "taken" };
   return operatorId && d.hasOperator(operatorId)
     ? { kind: "session", operatorId, identity: identity.sub }
     : { kind: "unlinked" };

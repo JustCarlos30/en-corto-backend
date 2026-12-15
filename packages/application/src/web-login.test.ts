@@ -6,7 +6,6 @@ import {
   type GoogleLoginProvider,
   googleIdentity,
   maskEmail,
-  requestGoogleLink,
   startGoogleLogin,
   type WebLoginStore,
 } from "./index.js";
@@ -18,15 +17,9 @@ const CLIENT = "id.apps.googleusercontent.com";
 
 /** Almacén en memoria con las mismas reglas que el de Mongo. */
 function memoryStore() {
-  const links = new Map<
-    string,
-    { operatorId: string; expiresAt: Date; seq: number }
-  >();
-  let seq = 0;
   const requests = new Map<
     string,
     {
-      operatorId?: string;
       bindingHash: string;
       nonceHash: string;
       verifier: string;
@@ -39,39 +32,12 @@ function memoryStore() {
     sub: string;
     email: string;
     status: string;
-    code?: string;
-    expiresAt?: Date;
-    prompted?: boolean;
   };
   const identities: Identity[] = [];
-  const active = (where: Partial<Identity>) =>
-    identities.find(
-      (i) =>
-        i.status === "active" &&
-        Object.entries(where).every(([k, v]) => i[k as keyof Identity] === v),
-    );
   const store = {
-    issueLink: vi.fn<WebLoginStore["issueLink"]>(async (link) => {
-      links.set(link.tokenHash, { ...link, seq: seq++ });
-    }),
-    startLogin: vi.fn<WebLoginStore["startLogin"]>(async (request, at) => {
-      const { tokenHash, stateHash, ...rest } = request;
-      if (tokenHash) {
-        const link = links.get(tokenHash);
-        if (!link || link.expiresAt <= at) return null;
-        // Solo el último enlace emitido a la operadora sirve.
-        if (
-          [...links.values()].some(
-            (l) => l.operatorId === link.operatorId && l.seq > link.seq,
-          )
-        )
-          return null;
-        links.delete(tokenHash);
-        requests.set(stateHash, { ...rest, operatorId: link.operatorId });
-        return { operatorId: link.operatorId };
-      }
+    startLogin: vi.fn<WebLoginStore["startLogin"]>(async (request) => {
+      const { stateHash, ...rest } = request;
       requests.set(stateHash, rest);
-      return {};
     }),
     completeLogin: vi.fn<WebLoginStore["completeLogin"]>(
       async (stateHash, bindingHash, at) => {
@@ -79,100 +45,16 @@ function memoryStore() {
         if (!r || r.bindingHash !== bindingHash || r.expiresAt <= at)
           return null;
         requests.delete(stateHash);
-        return {
-          ...(r.operatorId ? { operatorId: r.operatorId } : {}),
-          nonceHash: r.nonceHash,
-          verifier: r.verifier,
-        };
+        return { nonceHash: r.nonceHash, verifier: r.verifier };
       },
     ),
     activeOperator: vi.fn<WebLoginStore["activeOperator"]>(
-      async (sub) => active({ sub })?.operatorId ?? null,
+      async (sub) =>
+        identities.find((i) => i.status === "active" && i.sub === sub)
+          ?.operatorId ?? null,
     ),
-    active: vi.fn<WebLoginStore["active"]>(async (operatorId) => {
-      const found = active({ operatorId });
-      return found ? { email: found.email, since: now } : null;
-    }),
-    propose: vi.fn<WebLoginStore["propose"]>(async (identity) => {
-      const owner = active({ sub: identity.sub });
-      if (owner)
-        return owner.operatorId === identity.operatorId ? "linked" : "taken";
-      for (const i of identities)
-        if (i.operatorId === identity.operatorId && i.status === "pending")
-          i.status = "superseded";
-      identities.push({
-        ...identity,
-        id: `id-${identities.length}`,
-        status: "pending",
-      });
-      return "pending";
-    }),
-    claimPrompt: vi.fn<WebLoginStore["claimPrompt"]>(async (at) => {
-      const next = identities.find(
-        (i) =>
-          i.status === "pending" &&
-          !i.prompted &&
-          (i.expiresAt?.getTime() ?? 0) > at.getTime(),
-      );
-      if (!next) return null;
-      next.prompted = true;
-      return {
-        id: next.id,
-        operatorId: next.operatorId,
-        email: next.email,
-        ...(next.code ? { code: next.code } : {}),
-      };
-    }),
-    answer: vi.fn<WebLoginStore["answer"]>(
-      async (operatorId, accept, at, promptId) => {
-        const pending = identities.find(
-          (i) =>
-            i.operatorId === operatorId &&
-            i.status === "pending" &&
-            i.prompted &&
-            (i.expiresAt?.getTime() ?? 0) > at.getTime(),
-        );
-        if (!pending) return "none";
-        const stale =
-          promptId !== undefined
-            ? promptId !== pending.id
-            : accept &&
-              identities.some(
-                (i) =>
-                  i !== pending &&
-                  i.operatorId === operatorId &&
-                  i.prompted &&
-                  (i.expiresAt?.getTime() ?? 0) > at.getTime() &&
-                  (i.status === "pending" || i.status === "superseded"),
-              );
-        if (stale) {
-          pending.status = "rejected";
-          return "stale";
-        }
-        if (!accept) {
-          pending.status = "rejected";
-          return { status: "rejected", email: pending.email };
-        }
-        const owner = active({ sub: pending.sub });
-        if (owner && owner.operatorId !== operatorId) {
-          pending.status = "rejected";
-          return "taken";
-        }
-        for (const i of identities)
-          if (i.operatorId === operatorId && i.status === "active")
-            i.status = "revoked";
-        pending.status = "active";
-        return { status: "active", email: pending.email };
-      },
-    ),
-    unlink: vi.fn<WebLoginStore["unlink"]>(async (operatorId) => {
-      const found = active({ operatorId });
-      if (!found) return null;
-      found.status = "revoked";
-      return found.email;
-    }),
   } satisfies WebLoginStore;
-  return { store, identities, links, requests };
+  return { store, identities, requests };
 }
 
 /** Google simulado: devuelve claims con el nonce que viajó en la URL. */
@@ -204,15 +86,9 @@ function google(overrides: Record<string, unknown> = {}) {
 async function roundTrip(
   s: ReturnType<typeof memoryStore>,
   provider: ReturnType<typeof google>,
-  options: { token?: string; hasOperator?: (id: string) => boolean } = {},
+  options: { hasOperator?: (id: string) => boolean } = {},
 ) {
-  const started = await startGoogleLogin({
-    store: s.store,
-    provider,
-    ...(options.token !== undefined ? { token: options.token } : {}),
-    now,
-  });
-  if (!started) return null;
+  const started = await startGoogleLogin({ store: s.store, provider, now });
   const state =
     new URL(started.url).searchParams.get("state") ?? "missing-state";
   return completeGoogleLogin({
@@ -372,66 +248,6 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(await roundTrip(s, google({ email_verified: false }))).toEqual({
       kind: "unverified",
     });
-  });
-
-  it("solo el último enlace de Vincular Google sirve; uno anterior ya no arranca", async () => {
-    const s = memoryStore();
-    const link = async () => {
-      const text = await requestGoogleLink({
-        store: s.store,
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      });
-      return /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-    };
-    const first = await link();
-    const second = await link();
-    expect(await roundTrip(s, google(), { token: first })).toBeNull();
-    // Una identidad nueva no queda pendiente: no hay quién confirme el vínculo.
-    expect((await roundTrip(s, google(), { token: second }))?.kind).toBe(
-      "unlinked",
-    );
-    expect(s.store.propose).not.toHaveBeenCalled();
-    expect(s.identities.some((i) => i.status === "pending")).toBe(false);
-  });
-
-  it("una identidad de otra operadora no se puede vincular; la propia abre sesión", async () => {
-    const s = memoryStore();
-    s.identities.push({
-      id: "x",
-      operatorId: "op-2",
-      sub: "1234567890",
-      email: "a***@gmail.com",
-      status: "active",
-    });
-    for (const [operatorId, kind] of [
-      ["op-1", "taken"],
-      ["op-2", "session"],
-    ] as const) {
-      const text = await requestGoogleLink({
-        store: s.store,
-        operatorId,
-        origin: "https://encorto.test",
-        now,
-      });
-      const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-      expect((await roundTrip(s, google(), { token }))?.kind).toBe(kind);
-    }
-    // Una vinculación de una operadora que ya no existe no avanza.
-    const text = await requestGoogleLink({
-      store: s.store,
-      operatorId: "op-3",
-      origin: "https://encorto.test",
-      now,
-    });
-    const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-    expect(
-      await roundTrip(s, google({ sub: "777" }), {
-        token,
-        hasOperator: (id) => id !== "op-3",
-      }),
-    ).toEqual({ kind: "rejected" });
   });
 });
 

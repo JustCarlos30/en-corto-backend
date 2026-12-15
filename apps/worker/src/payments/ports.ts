@@ -5,7 +5,6 @@ import type {
   AssistantStore,
   Charge,
   ChargeRequestWorker,
-  ChatTask,
   Operation,
   PatientSender,
   PatientWindow,
@@ -46,8 +45,6 @@ export interface PaymentPorts {
   assistant?: AssistantStore;
   // Conexiones OAuth de solo lectura (ADR 0015).
   connections?: ConnectionFlows;
-  // «Vincular Google» pedido en lenguaje natural (ADR 0020).
-  linkGoogle?: (task: ChatTask) => Promise<string>;
   // Outbox de eventos de la app del consultorio (DECISIONS.md, D4 y D7).
   events?: PaymentEvents;
   // «¡Ya cayó!» por plantilla aprobada (aviso opcional, además del push).

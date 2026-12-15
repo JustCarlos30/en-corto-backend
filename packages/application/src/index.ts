@@ -63,13 +63,11 @@ export { memoryProblem } from "./operations/memory.js";
 export {
   type AssistantOperation,
   type ConnectionOperation,
-  isWebLoginOperation,
   MAX_DRAFTS,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_STEPS,
   MAX_PLAN_STEPS,
   type Operation,
-  type WebLoginOperation,
 } from "./operations/operation.js";
 export { parseOperation } from "./operations/parse.js";
 export type {
@@ -242,7 +240,6 @@ export type {
 } from "./ports/test-reply-store.js";
 // Entrar a la web con Google (ADR 0020).
 export {
-  type ActiveWebIdentity,
   type GoogleLoginProvider,
   WEB_LINK_MS,
   type WebIdentityStatus,
@@ -524,6 +521,5 @@ export {
   type GoogleLoginResult,
   googleIdentity,
   maskEmail,
-  requestGoogleLink,
   startGoogleLogin,
 } from "./use-cases/web-login.js";

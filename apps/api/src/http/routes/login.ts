@@ -4,7 +4,6 @@ import type {
   BusinessApiAccess,
   businessSessions,
 } from "../../business-access.js";
-import { linkPage, linkScript } from "../../login-page.js";
 import { readRawBody } from "../body.js";
 import { clientIp, proxyFallbackWarning } from "../client-ip.js";
 import { HttpError, reply } from "../respond.js";
@@ -17,14 +16,13 @@ type Signal = "web_login_limited" | "web_login_unavailable";
 
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-/** `{}`, `{ "token": "…43…" }` y/o `{ "return": "app" }`: nada más grande llega a parsearse. */
+/** `{}` o `{ "return": "app" }`: nada más grande llega a parsearse. */
 const START_BODY_LIMIT = 256;
 
 /** Lo que el dashboard muestra al volver de Google (`/app/#login=…`). */
 const OUTCOME: Record<Exclude<GoogleLoginResult["kind"], "session">, string> = {
   // Sin vínculo: el dashboard pide entrar con teléfono y código.
   unlinked: "no-vinculada",
-  taken: "ya-vinculada",
   unverified: "sin-verificar",
   rejected: "vencido",
   failed: "error",
@@ -68,13 +66,11 @@ function redirect(
 }
 
 /**
- * Cuerpo exacto `{}`, `{ token }`, `{ return: "app" }` o ambos; cualquier
- * otra forma es 400. `return: "app"` lo manda el dashboard; se acepta pero ya
- * no cambia nada: el regreso siempre es /app/.
+ * Cuerpo exacto `{}` o `{ return: "app" }`; cualquier otra forma es 400.
+ * `return: "app"` lo manda el dashboard; se acepta pero ya no cambia nada: el
+ * regreso siempre es /app/.
  */
-async function startToken(
-  raw: Buffer,
-): Promise<{ token?: string; app?: true } | undefined> {
+async function startBody(raw: Buffer): Promise<true | undefined> {
   let body: unknown;
   try {
     body = JSON.parse(raw.toString("utf8"));
@@ -83,23 +79,12 @@ async function startToken(
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) return;
   const fields = body as Record<string, unknown>;
-  const result: { token?: string; app?: true } = {};
-  for (const key of Object.keys(fields)) {
-    const value = fields[key];
-    if (
-      key === "token" &&
-      typeof value === "string" &&
-      /^[A-Za-z0-9_-]{43}$/.test(value)
-    )
-      result.token = value;
-    else if (key === "return" && value === "app") result.app = true;
-    else return undefined;
-  }
-  return result;
+  for (const key of Object.keys(fields))
+    if (key !== "return" || fields[key] !== "app") return undefined;
+  return true;
 }
 
-// Entrar con Google (ADR 0020): GET /vincular(.js), POST /login/start y
-// GET /login/callback. El regreso exige state + cookie de vínculo + PKCE +
+// Entrar con Google (ADR 0020): POST /login/start y GET /login/callback. El regreso exige state + cookie de vínculo + PKCE +
 // nonce; la sesión solo se abre si la identidad está vinculada y activa.
 export function loginRoute(
   business: BusinessApiAccess,
@@ -125,27 +110,10 @@ export function loginRoute(
     }
   };
   return async (req, res, path) => {
-    if (
-      req.method === "GET" &&
-      (path === "/vincular" || path === "/vincular.js")
-    ) {
-      const html = path === "/vincular";
-      res.writeHead(200, {
-        "content-type": html
-          ? "text/html; charset=utf-8"
-          : "text/javascript; charset=utf-8",
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-        "x-content-type-options": "nosniff",
-        "content-security-policy": CSP,
-      });
-      res.end(html ? linkPage : linkScript);
-      return true;
-    }
     if (req.method === "POST" && path === "/login/start") {
       // El origen se comprueba antes de leer cualquier cuerpo.
       if (!sessions.sameOrigin(req)) throw new HttpError(403);
-      const body = await startToken(await readRawBody(req, START_BODY_LIMIT));
+      const body = await startBody(await readRawBody(req, START_BODY_LIMIT));
       if (!body) throw new HttpError(400);
       const at = clock.date();
       const retry = await limited(
@@ -157,8 +125,7 @@ export function loginRoute(
         reply(res, 429, { error: "Request rejected" });
         return true;
       }
-      const started = await login.start(body.token, at);
-      if (!started) throw new HttpError(410);
+      const started = await login.start(at);
       res.setHeader("set-cookie", binding.cookie(started.binding, 600));
       reply(res, 200, { url: started.url });
       return true;

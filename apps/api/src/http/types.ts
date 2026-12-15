@@ -72,10 +72,7 @@ export interface ApiDependencies {
    * después usa /v1 con la cookie de sesión. Requiere business.
    */
   webLogin?: {
-    start(
-      token: string | undefined,
-      now: Date,
-    ): Promise<{ url: string; binding: string } | null>;
+    start(now: Date): Promise<{ url: string; binding: string }>;
     complete(
       state: string,
       binding: string,

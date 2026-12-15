@@ -4,10 +4,7 @@ import {
   operatorDirectory,
 } from "@encorto/adapter-kapso";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createOperatorReply,
-  openOptionalWebLogin,
-} from "./business-access.js";
+import { createOperatorReply } from "./business-access.js";
 
 const fs = vi.hoisted(() => ({
   mkdir: vi.fn(),
@@ -178,19 +175,5 @@ describe("operator replies", () => {
     );
     expect(fs.file.truncate).not.toHaveBeenCalled();
     expect(fs.file.close).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("arranque del worker sin permisos de Atlas para Entrar con Google", () => {
-  it("si createIndex falla, apaga solo el login con Google y no detiene el worker", async () => {
-    const log = vi.fn();
-    const unauthorized = Object.assign(new Error("not authorized"), {
-      code: 13,
-      codeName: "Unauthorized",
-    });
-    await expect(
-      openOptionalWebLogin(() => Promise.reject(unauthorized), log),
-    ).resolves.toBeUndefined();
-    expect(log).toHaveBeenCalledWith("Web login unavailable; Google login off");
   });
 });

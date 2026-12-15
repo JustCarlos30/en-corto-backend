@@ -72,8 +72,8 @@ export function createExchangeGate(
 /**
  * `identityOwner` (ADR 0020): operadora que hoy tiene vinculada esa identidad
  * de Google, o null. Una sesión abierta con Google solo vale mientras su
- * identidad siga vinculada a la misma operadora: «Desvincular Google» o una
- * vinculación nueva la cierran en el siguiente uso.
+ * identidad siga vinculada a la misma operadora: si deja de estarlo, se
+ * cierra en el siguiente uso.
  */
 export function businessSessions(
   business: BusinessApiAccess,

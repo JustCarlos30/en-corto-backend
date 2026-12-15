@@ -1,5 +1,4 @@
 import type { AddressInfo } from "node:net";
-import { runInNewContext } from "node:vm";
 import type {
   BusinessAuthStore,
   GoogleLoginResult,
@@ -15,7 +14,6 @@ import {
   hashToken,
 } from "./business-access.js";
 import { type ApiDependencies, createApi } from "./index.js";
-import { linkPage, linkScript } from "./login-page.js";
 
 const servers: ReturnType<typeof createApi>[] = [];
 const at = "2026-12-07T12:00:00.000Z";
@@ -305,9 +303,9 @@ describe("entrar con Google (ADR 0020)", () => {
       null,
       [],
       { token: 1 },
-      { token: linkToken, businessId: "evil" },
-      { token: linkToken.slice(1) },
-      { token: `${linkToken.slice(1)}!` },
+      // Ya no hay enlaces de «Vincular Google»: un token es 400.
+      { token: linkToken },
+      { token: linkToken, return: "app" },
       { operatorId: "operator-1" },
     ])
       expect((await api.post("/login/start", body)).status).toBe(400);
@@ -329,7 +327,7 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.auth.reserveExchange).not.toHaveBeenCalled();
   });
 
-  it("start returns Google's URL and a Lax binding cookie; an unusable link is 410", async () => {
+  it("start returns Google's URL and a Lax binding cookie", async () => {
     const api = await fixture();
     const login = await api.post("/login/start", {});
     expect(login.status).toBe(200);
@@ -339,19 +337,7 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(login.headers.get("set-cookie")).toBe(
       `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
     );
-    expect(api.webLogin.start).toHaveBeenLastCalledWith(
-      undefined,
-      new Date(at),
-    );
-    await api.post("/login/start", { token: linkToken });
-    expect(api.webLogin.start).toHaveBeenLastCalledWith(
-      linkToken,
-      new Date(at),
-    );
-    api.webLogin.start.mockResolvedValueOnce(null);
-    const used = await api.post("/login/start", { token: linkToken });
-    expect(used.status).toBe(410);
-    expect(used.headers.get("set-cookie")).toBeNull();
+    expect(api.webLogin.start).toHaveBeenLastCalledWith(new Date(at));
   });
 
   it("callback opens the same revocable session only for a linked, active operator", async () => {
@@ -400,7 +386,6 @@ describe("entrar con Google (ADR 0020)", () => {
 
   it.each([
     ["unlinked", "no-vinculada"],
-    ["taken", "ya-vinculada"],
     ["unverified", "sin-verificar"],
     ["rejected", "vencido"],
     ["failed", "error"],
@@ -435,11 +420,7 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(started.headers.getSetCookie()).toEqual([
         `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
       ]);
-      await api.post("/login/start", { token: linkToken, return: "app" });
-      expect(api.webLogin.start).toHaveBeenLastCalledWith(
-        linkToken,
-        new Date(at),
-      );
+      expect(api.webLogin.start).toHaveBeenLastCalledWith(new Date(at));
     });
 
     it("start without return sets only the binding cookie", async () => {
@@ -505,9 +486,6 @@ describe("entrar con Google (ADR 0020)", () => {
         withBack("https://evil.example"),
       );
       expect(evil.headers.get("location")).toBe("/app/");
-      api.webLogin.complete.mockResolvedValueOnce({ kind: "taken" });
-      const taken = await api.callback(`state=${state}&code=abc`);
-      expect(taken.headers.get("location")).toBe("/app/#login=ya-vinculada");
     });
   });
 
@@ -634,89 +612,12 @@ describe("entrar con Google (ADR 0020)", () => {
     );
   });
 
-  it("serves /vincular privately; the script erases the fragment before anything else", async () => {
+  it("/vincular is gone: there are no Vincular Google links anymore", async () => {
     const api = await fixture();
-    const page = await api.request("/vincular");
-    expect(page.status).toBe(200);
-    expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(page.headers.get("content-security-policy")).toContain(
-      "script-src 'self'",
-    );
-    expect(await page.text()).toBe(linkPage);
-    expect(linkPage).not.toMatch(/<script>|\son[a-z]+=/i);
+    for (const path of ["/vincular", "/vincular.js"])
+      expect((await api.request(path)).status).toBe(404);
     expect((await api.request("/portal.css")).status).toBe(200);
-    expect(linkScript.indexOf("history.replaceState")).toBeLessThan(
-      linkScript.indexOf("DOMContentLoaded"),
-    );
-    expect(linkScript).not.toMatch(/innerHTML|eval\(|console\./);
   });
-
-  it.each([200, 410, 429])(
-    "/vincular sends the token once by POST (%i)",
-    async (code) => {
-      const listeners = new Map<string, () => unknown>();
-      const elements = new Map<string, Record<string, unknown>>();
-      const document = {
-        addEventListener: (event: string, callback: () => unknown) => {
-          listeners.set(event, callback);
-        },
-        getElementById: (id: string) => {
-          if (!elements.has(id))
-            elements.set(id, {
-              hidden: true,
-              textContent: "",
-              addEventListener: (event: string, callback: () => unknown) => {
-                listeners.set(`${id}:${event}`, callback);
-              },
-            });
-          return elements.get(id);
-        },
-      };
-      const location = {
-        hash: `#${linkToken}`,
-        pathname: "/vincular",
-        assign: vi.fn(),
-      };
-      const history = {
-        replaceState: vi.fn(() => {
-          location.hash = "";
-        }),
-      };
-      const fetch = vi.fn(async () => ({
-        ok: code === 200,
-        status: code,
-        headers: { get: () => "30" },
-        json: async () => ({
-          url: "https://accounts.google.com/o/oauth2/v2/auth?x=1",
-        }),
-      }));
-      runInNewContext(linkScript, { document, location, history, fetch });
-      expect(location.hash).toBe("");
-      listeners.get("DOMContentLoaded")?.();
-      expect(fetch).not.toHaveBeenCalled();
-      await listeners.get("go:click")?.();
-      expect(fetch).toHaveBeenCalledWith("/login/start", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: linkToken }),
-      });
-      if (code === 200)
-        expect(location.assign).toHaveBeenCalledWith(
-          "https://accounts.google.com/o/oauth2/v2/auth?x=1",
-        );
-      else expect(location.assign).not.toHaveBeenCalled();
-      expect(String(elements.get("status")?.textContent)).toMatch(
-        code === 429
-          ? /30 segundos/
-          : code === 410
-            ? /Vincular Google/
-            : /Google/,
-      );
-    },
-  );
 });
 
 describe("business portal", () => {

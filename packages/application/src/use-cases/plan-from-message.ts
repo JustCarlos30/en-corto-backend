@@ -102,8 +102,7 @@ export async function planFromMessage(
     { ...d, calendar: Boolean(d.calendar) },
     result.steps,
   );
-  const { steps, missing, chargeProblem, google } = draft;
-  let { link } = draft;
+  const { steps, missing, chargeProblem, link } = draft;
   const discarded = draft.rejected.length + draft.overflow;
 
   const missingText =
@@ -117,8 +116,6 @@ export async function planFromMessage(
       ? `\n⚠️ Descarté ${discarded} paso(s) no permitidos o inválidos.`
       : ""
   }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
-  // Enlaces que el sistema manda a la propia operadora (no entran al plan).
-  if (google) link = link ? `${link}\n\n${google}` : google;
   const linkText = link ? `\n\n${link}` : "";
   if (steps.length === 0)
     return link
@@ -155,13 +152,12 @@ export type PlanDraft = {
   chargeProblem: string;
   /** Enlaces de un uso que el sistema manda a la propia operadora. */
   link: string;
-  google: string;
 };
 
 /** Dependencias para validar pasos; no envían nada ni escriben fuera de borradores. */
 export type PlanBuildDeps = Pick<
   AssistantDeps,
-  "task" | "store" | "allowed" | "now" | "connect" | "linkGoogle"
+  "task" | "store" | "allowed" | "now" | "connect"
 > & {
   /** `media`: imagen, audio o documento que pudo venir de un paciente. */
   origin: "text" | "media";
@@ -238,14 +234,10 @@ export async function buildPlanSteps(
   // Conectar solo manda a la operadora su propio enlace de un uso; la
   // autorización real la da ella en el proveedor, así que no pasa por el plan.
   let link = "";
-  let google = "";
   for (const [index, text] of raw.slice(0, MAX_PLAN_STEPS).entries()) {
     const op = parseOperation(text);
     if (op?.kind === "connect" && d.connect) {
       if (!link) link = await d.connect(op.provider);
-    } else if (op?.kind === "googleLink" && d.linkGoogle) {
-      // Igual que Conectar: el enlace es suyo y la vinculación espera su Sí.
-      if (!google) google = await d.linkGoogle();
     } else if (op?.kind === "drafts") entries.push(...op.entries);
     else if (op?.kind === "remind" && Date.parse(op.at) > d.now().getTime())
       others.push({
@@ -405,7 +397,7 @@ export async function buildPlanSteps(
   overflow += Math.max(0, queue.length - room);
   steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
-  return { steps, rejected, overflow, missing, chargeProblem, link, google };
+  return { steps, rejected, overflow, missing, chargeProblem, link };
 }
 
 /** Por qué un paso no entra al plan, en palabras de la operadora. */
@@ -414,10 +406,6 @@ function whyRejected(op: Operation | null, d: PlanBuildDeps): string {
   if (op?.kind === "event") return "no hay un calendario conectado";
   if (op?.kind === "remember")
     return "lo que llega en medios no se vuelve memoria";
-  if (
-    (op?.kind === "connect" && !d.connect) ||
-    (op?.kind === "googleLink" && !d.linkGoogle)
-  )
-    return "eso no es un paso del plan";
+  if (op?.kind === "connect" && !d.connect) return "eso no es un paso del plan";
   return INVALID;
 }

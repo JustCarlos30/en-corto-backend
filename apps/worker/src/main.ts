@@ -17,7 +17,6 @@ import {
   operatorPointer,
   type PaymentStore,
   POINTER_WINDOW_MS,
-  requestGoogleLink,
   strangerPointer,
 } from "@encorto/application";
 import {
@@ -25,10 +24,7 @@ import {
   readWorkerConfig,
   readWorkerV1Config,
 } from "@encorto/config";
-import {
-  createOperatorReply,
-  openOptionalWebLogin,
-} from "./business-access.js";
+import { createOperatorReply } from "./business-access.js";
 import { composeOtpDelivery } from "./compose/app-auth.js";
 import { composeBankRegistration } from "./compose/bank.js";
 import { composeAppChat } from "./compose/chat.js";
@@ -57,7 +53,6 @@ function paymentFlows(
     PaymentPorts,
     | "assistant"
     | "connections"
-    | "linkGoogle"
     | "events"
     | "yaCayoTemplate"
     | "chargeUpdated"
@@ -257,23 +252,6 @@ async function main() {
             cfg.mode,
           )
         : undefined;
-    // Entrar con Google (ADR 0020): solo con panel (cobros) y cliente OAuth.
-    // Sin permisos en Atlas para sus colecciones queda apagado: «Vincular
-    // Google» contesta que no está activado y lo demás sigue.
-    const webLogin =
-      business && cfg.connections && cfg.payments
-        ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
-        : undefined;
-    const linkGoogle =
-      webLogin && business
-        ? (task: ChatTask) =>
-            requestGoogleLink({
-              store: webLogin,
-              operatorId: task.operatorId,
-              origin: business.origin,
-              now: new Date(),
-            })
-        : undefined;
     // Una falla aquí (p. ej. permisos de Atlas) apaga solo el flujo de cita
     // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
     const patientInbox =
@@ -298,7 +276,6 @@ async function main() {
               ...(platformConnections
                 ? { connections: platformConnections }
                 : {}),
-              ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(business.businessId, mongo, platformStore)),
               // Ventana de 24 h con los pacientes (pasos `Mensaje`, aviso al
               // mover una cita): mismo `patient_inbox` que llena el api.
@@ -350,7 +327,6 @@ async function main() {
             {
               assistant: await stores.openAssistantStore(),
               ...(connections ? { connections } : {}),
-              ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(businessId, stores, store)),
               patientWindow: mongo.patientWindow(businessId),
             },

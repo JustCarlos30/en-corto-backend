@@ -6,22 +6,6 @@ import { KAPSO_API } from "./http.js";
 /** IDs fijos de los botones del plan; el decodificador solo acepta estos. */
 export const PLAN_BUTTONS = { plan_si: "Sí", plan_no: "No" } as const;
 
-/**
- * Botones de la confirmación de «Vincular Google» (ADR 0020). Equivalen a
- * escribir «Sí vincular» o «No vincular»; nunca a un «Sí» del plan.
- */
-export const GOOGLE_BUTTONS = {
-  google_si: "Sí vincular",
-  google_no: "No vincular",
-} as const;
-
-/**
- * Botón atado a una confirmación concreta: `google_si:<id>` / `google_no:<id>`.
- * Tocar el botón de una confirmación ya reemplazada no activa la nueva.
- */
-export const GOOGLE_PROMPT_BUTTON =
-  /^google_(si|no):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-
 export async function sendKapsoText(
   apiKey: string,
   phoneNumberId: string,

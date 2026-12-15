@@ -1,6 +1,6 @@
 import { brandMark, portalHead } from "./portal-theme.js";
 
-// Página de conexión (ADR 0015). Igual que /vincular: el secreto viaja en el
+// Página de conexión (ADR 0015). El secreto viaja en el
 // fragmento, se borra de la barra antes de cualquier petición y solo se
 // envía por POST del mismo origen, con la sesión de la operadora.
 const shell = (title: string, body: string, script = false) => `<!doctype html>

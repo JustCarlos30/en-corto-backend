@@ -62,11 +62,12 @@ login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
 otro valor es 400; `return` se acepta pero ya no cambia nada). `GET
 /login/callback` vuelve siempre a `/app/` (sesión abierta) o
 `/app/#login=<resultado>`, con `<resultado>` uno de `no-vinculada`,
-`ya-vinculada`, `sin-verificar`, `vencido`, `error` o `limite`. No hay URL de
+`sin-verificar`, `vencido`, `error` o `limite`. No hay URL de
 destino libre, así que no hay redirección abierta. `no-vinculada`: esa cuenta
 de Google no está vinculada a ninguna operadora activa; el dashboard pide
-entrar con teléfono y código. Ya no se emiten `revisa-whatsapp`, `codigo=` ni
-`sin-vincular`. Antes había una cookie
+entrar con teléfono y código. Ya no se emiten `revisa-whatsapp`, `codigo=`,
+`sin-vincular` ni `ya-vinculada` (esta última solo salía de un enlace de
+`/vincular`, que ya no existe). `POST /login/start` con `token` es 400. Antes había una cookie
 `__Secure-encorto-login-return` para elegir entre `/app/` y `/panel`; con el
 panel retirado ya no se pone.
 
@@ -488,10 +489,10 @@ comportamiento es el que era `pointer`:
   (`operator_chat_pointers`, TTL), así que no hay bucles ni spam.
 - «Vincular Google» se confirmaba por WhatsApp; esa confirmación ya no existe.
   Las vinculaciones activas siguen sirviendo para entrar con Google. Una
-  identidad sin vincular (también desde un enlace de `/vincular`) vuelve a
-  `/app/#login=no-vinculada` y no deja ninguna vinculación pendiente. Vincular
-  una cuenta nueva desde una sesión con código está pendiente
-  (`docs/deuda.md`).
+  identidad sin vincular vuelve a `/app/#login=no-vinculada` y no deja nada
+  pendiente. El asistente ya no ofrece «Vincular Google» y `/vincular` ya no
+  existe. Vincular (y desvincular) una cuenta desde una sesión con código está
+  pendiente (`docs/deuda.md`).
 - El panel viejo (`/panel`) ya no existe: el login con Google y su cookie
   vuelven siempre al dashboard (`/app/`), que usa `/v1` con esa cookie.
 
