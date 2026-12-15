@@ -11,7 +11,7 @@ import { PANEL_IMPORT_LIMIT, type PanelStore, panelPatient } from "./panel.js";
 
 /** Cobros que acompañan el detalle de un paciente. */
 export const APP_PATIENT_CHARGES = 50;
-export const APP_PATIENT_QUERY_MAX = 80;
+const APP_PATIENT_QUERY_MAX = 80;
 
 /** Id opaco de paciente: ObjectId en hex. */
 export const isPatientId = (value: unknown): value is string =>

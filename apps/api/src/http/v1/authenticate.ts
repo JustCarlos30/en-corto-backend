@@ -13,7 +13,7 @@ export const hashAppToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
 /** Token de `Authorization: Bearer …`; undefined sin cabecera, null si mal formado. */
-export function bearerToken(req: IncomingMessage): string | null | undefined {
+function bearerToken(req: IncomingMessage): string | null | undefined {
   const header = req.headers.authorization;
   if (header === undefined) return undefined;
   const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(header);

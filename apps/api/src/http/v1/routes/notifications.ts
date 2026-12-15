@@ -11,7 +11,7 @@ export type NotificationsDeps = {
 };
 
 // GET /v1/notifications/preferences
-export const getNotificationPreferences = operation<"operator">({
+const getNotificationPreferences = operation<"operator">({
   operationId: "getNotificationPreferences",
   method: "GET",
   path: "/notifications/preferences",
@@ -23,7 +23,7 @@ export const getNotificationPreferences = operation<"operator">({
 });
 
 // PATCH /v1/notifications/preferences
-export const updateNotificationPreferences = operation<"operator">({
+const updateNotificationPreferences = operation<"operator">({
   operationId: "updateNotificationPreferences",
   method: "PATCH",
   path: "/notifications/preferences",

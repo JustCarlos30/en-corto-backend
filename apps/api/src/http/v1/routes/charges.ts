@@ -60,7 +60,7 @@ function day(ctx: V1Context<"operator">, name: string): string | undefined {
 }
 
 // GET /v1/charges
-export const listCharges = operation<"operator">({
+const listCharges = operation<"operator">({
   operationId: "listCharges",
   method: "GET",
   path: "/charges",
@@ -92,7 +92,7 @@ export const listCharges = operation<"operator">({
 });
 
 // GET /v1/charges/{id}
-export const getCharge = operation<"operator">({
+const getCharge = operation<"operator">({
   operationId: "getCharge",
   method: "GET",
   path: "/charges/{id}",
@@ -106,7 +106,7 @@ export const getCharge = operation<"operator">({
 });
 
 // POST /v1/charges/{id}/cancel
-export const cancelCharge = operation<"operator">({
+const cancelCharge = operation<"operator">({
   operationId: "cancelCharge",
   method: "POST",
   path: "/charges/{id}/cancel",

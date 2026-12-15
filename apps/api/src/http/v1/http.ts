@@ -4,9 +4,9 @@ import { HttpError } from "../respond.js";
 import { codeForStatus, V1Error } from "./errors.js";
 import type { V1Context } from "./types.js";
 
-export const V1_BODY_LIMIT = 16 * 1024;
-export const DEFAULT_PAGE = 50;
-export const MAX_PAGE = 200;
+const V1_BODY_LIMIT = 16 * 1024;
+const DEFAULT_PAGE = 50;
+const MAX_PAGE = 200;
 
 export function send(
   ctx: Pick<V1Context, "res">,

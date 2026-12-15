@@ -1,5 +1,8 @@
 import { brandMark, portalBase, portalHead } from "./portal-theme.js";
 
+// @deprecated Panel viejo: lo reemplaza el dashboard en /app/ (API v1).
+// Se retira cuando producción tenga API_V1=on; ver docs/deuda.md.
+//
 // Panel web de la operadora: se entra con Google (ADR 0020) y muestra
 // pacientes, agenda, conexiones (MCP) y memoria de SU consultorio.
 // Sin dependencias ni HTML dinámico: todo el texto entra con textContent.

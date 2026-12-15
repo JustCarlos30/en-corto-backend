@@ -3,8 +3,8 @@
 API y worker de En Corto, más el núcleo compartido (dominio, casos de uso y adaptadores). Parte del monorepo [en-corto](https://github.com/JustCarlos30/en-corto) (submodule `backend/`).
 
 ```
-apps/api        servidor HTTP: webhooks de Kapso y pey, panel, login con Google, /health
-apps/worker     loop sobre Mongo: chat con la operadora, cobros, CEP, asistente (Claude)
+apps/api        servidor HTTP: /v1 (app y dashboard), webhooks de Kapso y pey, login con Google, /health, panel viejo (deprecado)
+apps/worker     loop sobre Mongo: cobros, CEP, asistente (Claude), chat de la app, push, eventos, chat de WhatsApp de la operadora (deprecado)
 packages/
   domain        tipos y reglas puras (cobros, dinero, plantillas)
   application   casos de uso y puertos; la lógica vive aquí, una sola vez
@@ -23,5 +23,7 @@ pnpm oauth:keys  # par de llaves para sellar tokens OAuth
 ## Release
 
 Al mergear a `main`, `release.yml` construye y sube api y worker a ECR (environment `release-images`) y dispara `images-published` en [en-corto-infra](https://github.com/JustCarlos30/en-corto-infra), que aplica `runtime` con aprobación. Requiere el secreto `INFRA_DISPATCH_TOKEN` (token fine-grained con *Contents: read & write* sobre en-corto-infra); sin él, el job deja en el log el JSON para correr el release de infra a mano.
+
+Decisiones de la API v1: [docs/api/DECISIONS.md](docs/api/DECISIONS.md). Deprecados y deuda: [docs/deuda.md](docs/deuda.md).
 
 Documentación: [en-corto/docs](https://github.com/JustCarlos30/en-corto/tree/main/docs).

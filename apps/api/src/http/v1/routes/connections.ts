@@ -63,7 +63,7 @@ function provider(value: string | undefined) {
 }
 
 // GET /v1/connections
-export const listConnections = operation<"operator">({
+const listConnections = operation<"operator">({
   operationId: "listConnections",
   method: "GET",
   path: "/connections",
@@ -80,7 +80,7 @@ export const listConnections = operation<"operator">({
 });
 
 // POST /v1/connections/{provider}/connect
-export const connectProvider = operation<"operator">({
+const connectProvider = operation<"operator">({
   operationId: "connectProvider",
   method: "POST",
   path: "/connections/{provider}/connect",
@@ -148,7 +148,7 @@ async function connectWithBearer(
 }
 
 // POST /v1/connections/{provider}/complete
-export const completeProvider = operation<"operator">({
+const completeProvider = operation<"operator">({
   operationId: "completeProvider",
   method: "POST",
   path: "/connections/{provider}/complete",
@@ -202,7 +202,7 @@ export const completeProvider = operation<"operator">({
 });
 
 // POST /v1/connections/{provider}/disconnect
-export const disconnectProvider = operation<"operator">({
+const disconnectProvider = operation<"operator">({
   operationId: "disconnectProvider",
   method: "POST",
   path: "/connections/{provider}/disconnect",

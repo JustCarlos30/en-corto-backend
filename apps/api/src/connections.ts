@@ -49,8 +49,8 @@ const oauthProviders = (
  * o `app-link`, nunca una URL. `state` y `ticket` solo van con `autorizado`.
  * En https van en el fragmento (no llegan a logs ni a Referer).
  */
-export const APP_RETURN_SCHEME = "encorto://conexion";
-export function appReturnLocation(
+const APP_RETURN_SCHEME = "encorto://conexion";
+function appReturnLocation(
   origin: string,
   back: {
     returnTo: AppConnectReturn;

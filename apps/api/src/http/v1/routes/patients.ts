@@ -26,7 +26,7 @@ export type PatientsDeps = {
 };
 
 // GET /v1/patients
-export const listPatients = operation<"operator">({
+const listPatients = operation<"operator">({
   operationId: "listPatients",
   method: "GET",
   path: "/patients",
@@ -47,7 +47,7 @@ export const listPatients = operation<"operator">({
 });
 
 // POST /v1/patients
-export const createPatients = operation<"operator">({
+const createPatients = operation<"operator">({
   operationId: "createPatients",
   method: "POST",
   path: "/patients",
@@ -69,7 +69,7 @@ export const createPatients = operation<"operator">({
 });
 
 // GET /v1/patients/{id}
-export const getPatient = operation<"operator">({
+const getPatient = operation<"operator">({
   operationId: "getPatient",
   method: "GET",
   path: "/patients/{id}",

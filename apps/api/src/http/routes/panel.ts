@@ -57,6 +57,11 @@ async function single(req: IncomingMessage, field: string): Promise<unknown> {
 // GET /panel/api/memoria (+ POST olvidar).
 // Todo lo de /panel/api exige la sesión de la operadora; los POST, mismo origen.
 // Cada sesión ve solo los datos de su consultorio (`tenantOf`, ADR 0020).
+/**
+ * @deprecated Rutas del panel viejo (/panel, /panel/api/*). El dashboard
+ * (/app/) usa /v1 con la misma cookie; se retiran con API_V1=on en
+ * producción. Ver docs/deuda.md.
+ */
 export function panelRoute(
   tenantOf: (operatorId: string) => Promise<PanelTenant | null>,
   sessions: Sessions,
