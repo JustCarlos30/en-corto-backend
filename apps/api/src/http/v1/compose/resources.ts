@@ -1,4 +1,4 @@
-// Composición de /v1 para pacientes, pagos, perfil, memoria y conexiones.
+// Composición de /v1 para pacientes, pagos, perfil, memoria, alma y conexiones.
 // Cada consultorio abre sus stores con `forBusiness(businessId)`; el de la
 // plataforma (operadoras fijas) usa los stores de la plataforma, igual que el
 // panel (ADR 0020). El businessId siempre sale del registro de operadoras.
@@ -11,6 +11,7 @@ import type {
   PatientDirectory,
   PaymentHistory,
   PaymentStore,
+  SoulStore,
   TestMode,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
@@ -25,6 +26,7 @@ import type { MeDeps } from "../routes/me.js";
 import type { MemoryDeps } from "../routes/memory.js";
 import type { PatientsDeps } from "../routes/patients.js";
 import type { PaymentsDeps } from "../routes/payments.js";
+import type { SoulDeps } from "../routes/soul.js";
 import { readOnlyPayments } from "./plans.js";
 
 type ConnectionsConfig = NonNullable<
@@ -38,6 +40,7 @@ type ScopedOpeners = {
   openPaymentHistory(): Promise<PaymentHistory>;
   openBusinessMemory(): Promise<PanelMemoryStore>;
   openConnectionStore(): Promise<ConnectionStore & ConnectionCloseQueue>;
+  openBusinessSoul(): Promise<SoulStore>;
 };
 
 type TenantStores = {
@@ -45,6 +48,7 @@ type TenantStores = {
   directory: PatientDirectory;
   history: PaymentHistory;
   memory?: PanelMemoryStore;
+  soul?: SoulStore;
   connections?: NonNullable<PanelTenant["connections"]>;
 };
 
@@ -53,6 +57,7 @@ type V1ResourceDeps = {
   payments: PaymentsDeps;
   me: MeDeps;
   memory: MemoryDeps;
+  soul: SoulDeps;
   connections: ConnectionsDeps;
 };
 
@@ -78,12 +83,14 @@ export function composeV1Resources(d: {
   const openTenant = async (businessId: string): Promise<TenantStores> => {
     const platform = businessId === d.platformBusinessId;
     const stores = platform ? d.platform : d.forBusiness(businessId);
-    const [store, directory, history, memory, own] = await Promise.all([
+    const [store, directory, history, memory, soul, own] = await Promise.all([
       stores.openPaymentStore(),
       stores.openPatientDirectory(),
       stores.openPaymentHistory(),
       // Sin permisos en Atlas la memoria queda «no disponible», como el panel.
       stores.openBusinessMemory().catch(() => undefined),
+      // Alma del equipo (D18): no crea índices; sin abrir, «no disponible».
+      stores.openBusinessSoul().catch(() => undefined),
       d.connections ? stores.openConnectionStore() : undefined,
     ]);
     return {
@@ -93,6 +100,7 @@ export function composeV1Resources(d: {
       directory,
       history,
       ...(memory ? { memory } : {}),
+      ...(soul ? { soul } : {}),
       ...(d.connections && own
         ? {
             // Las solicitudes de un uso viven en la plataforma, donde las
@@ -145,6 +153,7 @@ export function composeV1Resources(d: {
     },
     me: d.accounts ? { accounts: d.accounts } : {},
     memory: { open: async (businessId) => (await tenant(businessId)).memory },
+    soul: { open: async (businessId) => (await tenant(businessId)).soul },
     connections: {
       open: async (businessId) => (await tenant(businessId)).connections,
       bindingCookie,

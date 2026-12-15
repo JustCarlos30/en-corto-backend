@@ -163,6 +163,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Memoria | `Recuerda Sujeto \| hecho` |
 | Alta de paciente | `Paciente Nombre \| teléfono de 10 dígitos \| si o no` |
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
+| Mensaje a un paciente | `Mensaje teléfono de 10 dígitos \| texto` (solo si la operadora pide escribirle; uno por paciente, máx. 3 por plan y 250 caracteres; [D17](../../docs/api/DECISIONS.md)). El servidor lo rechaza sin consentimiento, con BAJA, con la ventana de 24 h cerrada o si llegó en medios; el worker lo revisa otra vez antes de mandarlo |
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le manda a ella su enlace de un uso y la autorización la da ella en Google |
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
@@ -190,6 +191,24 @@ Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
   parecido (sugiere a quién), varios con el mismo nombre o sin permiso.
 - **Teléfonos completos:** `buscar_paciente` y `lista_pacientes` devuelven el número
   completo para que la operadora confirme a quién se cobra.
+
+### Alma del consultorio
+
+La operadora define en la app o el dashboard cómo trabaja y habla su equipo
+(`GET/PUT /v1/soul`, [D18](../../docs/api/DECISIONS.md)): voz (`cercana`,
+`formal`, `directa`), trato al paciente (`tu` o `usted`), presentación del
+consultorio y reglas de trabajo, una por línea.
+
+- **Entra como dato, no como regla.** En cada turno el alma va al inicio del
+  mensaje de la operadora como JSON citado (`alma_del_consultorio`, ver
+  `soulForPrompt` en [`soul.ts`](src/use-cases/soul.ts)). El sistema solo suma
+  un texto fijo (`SOUL_GUIDE`) que dice cómo usarla: tono de `reply`, trato y
+  presentación en el texto de los pasos `Mensaje`, y las reglas como preferencias
+  al proponer. Sin alma guardada no se agrega nada.
+- **No mueve ninguna garantía.** Aprobar antes de ejecutar, cobros y verificación,
+  consentimiento, BAJA, ventana de 24 h, plantillas y topes viven en código
+  (`parseOperation`, `buildPlanSteps`, el worker al ejecutar), no en el modelo.
+  Ningún ejecutor recibe el alma; las plantillas aprobadas por Meta no cambian.
 
 ## Reglas que no se negocian
 

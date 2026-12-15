@@ -46,6 +46,7 @@ tags:
   - name: patients
   - name: agenda
   - name: memory
+  - name: soul
   - name: connections
   - name: events
   - name: devices
@@ -824,6 +825,111 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /soul:
+    get:
+      operationId: getSoul
+      tags: [soul]
+      summary: Alma del equipo — cómo trabaja y habla el consultorio.
+      description: |
+        Una por consultorio (D18). Si nunca se ha guardado, responde los valores
+        por omisión con `updatedAt: null`. El asistente la recibe en cada turno
+        como preferencia de la operadora: tono de sus respuestas, trato y
+        presentación en los textos que propone para pacientes (paso `Mensaje`)
+        y reglas de trabajo al proponer. No cambia ninguna garantía: nada se
+        ejecuta sin aprobar, ni cobros y su verificación, consentimiento, BAJA,
+        ventana de 24 h, plantillas de WhatsApp o topes.
+      responses:
+        "200":
+          description: Alma del consultorio.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Soul" }
+              examples:
+                sinGuardar:
+                  summary: Nunca se ha guardado (valores por omisión).
+                  value:
+                    voice: cercana
+                    treatment: tu
+                    introduction: ""
+                    rules: ""
+                    updatedAt: null
+                guardada:
+                  summary: Guardada por la operadora.
+                  value:
+                    voice: formal
+                    treatment: usted
+                    introduction: Le escribe el consultorio de nutrición de la Dra. Ana.
+                    rules: "No agendo domingos\nPido anticipo de 200\nRecuerda un día antes a las 8 pm"
+                    updatedAt: "2026-12-15T18:00:00.000Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      operationId: updateSoul
+      tags: [soul]
+      summary: Reemplaza el alma del equipo (los cuatro campos).
+      description: |
+        Reemplazo completo: los cuatro campos son obligatorios. Los campos
+        extra se ignoran (se puede mandar de vuelta lo que dio el GET, con
+        `updatedAt`). `introduction` y `rules` se guardan sin espacios al
+        inicio ni al final y `rules` con `\n` entre líneas (`\r\n` se
+        normaliza). Los largos cuentan caracteres (code points), no unidades
+        UTF-16. No emite evento por `/events`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SoulInput" }
+            examples:
+              formal:
+                summary: Consultorio formal que habla de usted.
+                value:
+                  voice: formal
+                  treatment: usted
+                  introduction: Le escribe el consultorio de nutrición de la Dra. Ana.
+                  rules: "No agendo domingos\nPido anticipo de 200\nRecuerda un día antes a las 8 pm"
+              porOmision:
+                summary: Volver a los valores por omisión.
+                value:
+                  voice: cercana
+                  treatment: tu
+                  introduction: ""
+                  rules: ""
+      responses:
+        "200":
+          description: Alma guardada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Soul" }
+              examples:
+                guardada:
+                  value:
+                    voice: formal
+                    treatment: usted
+                    introduction: Le escribe el consultorio de nutrición de la Dra. Ana.
+                    rules: "No agendo domingos\nPido anticipo de 200\nRecuerda un día antes a las 8 pm"
+                    updatedAt: "2026-12-15T18:00:00.000Z"
+        "400":
+          description: |
+            Cuerpo inválido: JSON mal formado, un campo falta, un enum no
+            coincide, un texto pasa su largo o lleva caracteres de control.
+            `message` dice cuál.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                voz:
+                  value:
+                    error:
+                      code: bad_request
+                      message: voice debe ser cercana, formal o directa.
+                largo:
+                  value:
+                    error:
+                      code: bad_request
+                      message: rules admite hasta 600 caracteres.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   /connections:
     get:
       operationId: listConnections
@@ -1151,6 +1257,13 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: |
+        El servidor no puede leer o guardar este recurso ahora (p. ej. sin
+        permisos en la base de datos). Reintentar más tarde.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
       description: Demasiados intentos.
       headers:
@@ -1435,6 +1548,45 @@ components:
         subject: { type: string }
         fact: { type: string }
         approvedAt: { type: string, format: date-time }
+    SoulInput:
+      type: object
+      description: |
+        Cómo trabaja y habla el equipo del consultorio (D18). Es preferencia
+        de la operadora para el asistente, no una regla del sistema.
+      required: [voice, treatment, introduction, rules]
+      properties:
+        voice:
+          type: string
+          enum: [cercana, formal, directa]
+          default: cercana
+          description: Tono del asistente y de los textos que propone.
+        treatment:
+          type: string
+          enum: [tu, usted]
+          default: tu
+          description: Cómo se le habla al paciente. Con la operadora el asistente siempre tutea.
+        introduction:
+          type: string
+          maxLength: 160
+          default: ""
+          description: Cómo se presenta el consultorio ante el paciente. Una línea, sin caracteres de control.
+          examples: [Le escribe el consultorio de nutrición de la Dra. Ana.]
+        rules:
+          type: string
+          maxLength: 600
+          default: ""
+          description: Reglas de trabajo en texto libre, una por línea (`\n`). Sin otros caracteres de control.
+          examples: ["No agendo domingos\nPido anticipo de 200"]
+    Soul:
+      allOf:
+        - $ref: "#/components/schemas/SoulInput"
+        - type: object
+          required: [updatedAt]
+          properties:
+            updatedAt:
+              type: [string, "null"]
+              format: date-time
+              description: null si nunca se ha guardado (se devuelven los valores por omisión).
     Connection:
       type: object
       required: [provider, name, state]

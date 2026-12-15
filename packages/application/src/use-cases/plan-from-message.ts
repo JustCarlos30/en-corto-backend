@@ -18,6 +18,7 @@ import { parseOperation } from "../operations/parse.js";
 import type { PlanStep } from "../ports/assistant-store.js";
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { Planner } from "../ports/planner.js";
+import type { SoulReader } from "../ports/soul-store.js";
 import {
   ASSISTANT_PERSONA,
   ASSISTANT_SKILLS,
@@ -27,6 +28,7 @@ import {
 import { planQuestion, stepNumber } from "./conversation.js";
 import { operatorMoveProblem } from "./operator-move.js";
 import { messageRecipient } from "./patient-message.js";
+import { loadSoul, SOUL_GUIDE, soulForPrompt } from "./soul.js";
 
 const ATTENDANCE: Record<Attendance, string> = {
   scheduled: "queda con cita",
@@ -71,6 +73,17 @@ export async function planFromMessage(
     image?: { data: Buffer; mime: string };
     /** `media`: imagen, audio o documento que pudo venir de un paciente. */
     origin: "text" | "media";
+    /**
+     * Alma del consultorio (D18): preferencia de la operadora para el tono y
+     * los textos que propone. Solo llega al modelo; los pasos se validan
+     * igual con o sin alma.
+     */
+    soul?: SoulReader;
+    /**
+     * Ventana de WhatsApp con cada paciente (D17). Sin esto, los pasos
+     * `Mensaje` que proponga el modelo se rechazan.
+     */
+    messages?: PatientWindow;
   },
 ): Promise<string> {
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
@@ -81,15 +94,20 @@ export async function planFromMessage(
         .conversation(d.task.operatorId, d.task.grantId, d.now())
         .catch(() => [])
     : [];
+  const soul = await loadSoul(d.soul);
   const result = await d.planner({
     text: d.text,
+    // El alma va citada en el mensaje; el sistema solo dice cómo usarla.
+    ...(soul ? { soul: soulForPrompt(soul) } : {}),
     ...(history.length > 0 ? { history } : {}),
     ...(pending.length > 0
       ? { pending: pending.map((s) => `${s.n}. ${s.summary}`) }
       : {}),
     ...(d.image ? { image: d.image } : {}),
     now: d.now(),
-    instructions: ASSISTANT_PERSONA,
+    instructions: soul
+      ? `${ASSISTANT_PERSONA}\n${SOUL_GUIDE}`
+      : ASSISTANT_PERSONA,
     skills: [...ASSISTANT_SKILLS, ...(d.sources ?? []).map((s) => s.spec)],
     runSkill: (name, args) => runSkill(d, name, args),
   });
