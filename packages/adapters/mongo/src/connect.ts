@@ -37,6 +37,12 @@ import { templateUsage } from "./templates/usage.js";
 import { openWebLoginStore } from "./web-login/store.js";
 
 type Tenant = { businessId: string; mode: TestMode };
+/** Lo que un aviso de pago dice de su cobro; solo sirve para buscarlo. */
+type ChargeRef = {
+  transactionId: string;
+  chargeId?: string;
+  codiQrId?: string;
+};
 
 // Punto de entrada del adaptador: conecta, prepara índices y expone los stores.
 export async function connectTemplateStore(
@@ -66,10 +72,14 @@ export async function connectTemplateStore(
      * Consultorio dueño del cobro de un aviso de pago (ADR 0017); undefined si no
      * existe. El aviso entra a la cola de ese consultorio, no a la de la plataforma.
      */
-    chargeOwner: (event: {
-      transactionId: string;
-      chargeId?: string;
-    }) => Promise<string | undefined>;
+    chargeOwner: (event: ChargeRef) => Promise<string | undefined>;
+    /**
+     * Consultorio y operadora dueños del cobro de un aviso de pago, leídos del
+     * cobro guardado (nunca del aviso); undefined si no existe.
+     */
+    chargeAccount: (
+      event: ChargeRef,
+    ) => Promise<{ businessId: string; operatorId: string } | undefined>;
     /** Datos de un consultorio dado de alta; memoizado por id. */
     forBusiness: (businessId: string) => ReturnType<typeof scopedStores>;
     /**
@@ -122,6 +132,28 @@ export async function connectTemplateStore(
     let patientInbox: Promise<PatientInbox> | undefined;
     let outbox: Promise<EventOutbox> | undefined;
     let appChat: Promise<AppChatStores> | undefined;
+    // Cobro de un aviso de pago en cualquier consultorio: por transactionId,
+    // por nuestro chargeId o, en QR, por el IDC que guardamos al crearlo.
+    const chargeOf = async (event: ChargeRef) => {
+      if (!configuredTenant) return undefined;
+      const or: Record<string, string>[] = [
+        { transactionId: event.transactionId },
+      ];
+      if (event.chargeId) or.push({ id: event.chargeId });
+      if (event.codiQrId) or.push({ payMethod: "qr", codiId: event.codiQrId });
+      const doc = await db
+        .collection<{ businessId: string; operatorId: string }>(
+          "payment_charges",
+        )
+        .findOne(
+          { mode: configuredTenant.mode, $or: or },
+          {
+            projection: { _id: 0, businessId: 1, operatorId: 1 },
+            timeoutMS: 2000,
+          },
+        );
+      return doc ?? undefined;
+    };
     const openAccounts = () => {
       if (!configuredTenant) throw new Error("Business required");
       accounts ??= openAccountStore(db, configuredTenant.mode).catch(
@@ -179,20 +211,14 @@ export async function connectTemplateStore(
         );
         return appChat;
       },
-      chargeOwner: async (event) => {
-        if (!configuredTenant) return undefined;
-        const charges = db.collection<{ businessId: string }>(
-          "payment_charges",
-        );
-        const or: Record<string, string>[] = [
-          { transactionId: event.transactionId },
-        ];
-        if (event.chargeId) or.push({ id: event.chargeId });
-        const doc = await charges.findOne(
-          { mode: configuredTenant.mode, $or: or },
-          { projection: { _id: 0, businessId: 1 }, timeoutMS: 2000 },
-        );
-        return doc?.businessId;
+      chargeOwner: async (event) => (await chargeOf(event))?.businessId,
+      chargeAccount: async (event) => {
+        const doc = await chargeOf(event);
+        return doc &&
+          typeof doc.businessId === "string" &&
+          typeof doc.operatorId === "string"
+          ? { businessId: doc.businessId, operatorId: doc.operatorId }
+          : undefined;
       },
       patientOwner: async (phone) => {
         if (!configuredTenant || !/^\d{10}$/.test(phone)) return undefined;
