@@ -15,6 +15,7 @@ import type { PatientsDeps } from "./routes/patients.js";
 import type { PaymentsDeps } from "./routes/payments.js";
 import type { PlansDeps } from "./routes/plans.js";
 import type { SignupDeps } from "./routes/signup.js";
+import type { SoulDeps } from "./routes/soul.js";
 
 /** Operadora con cuenta activa: lo que reciben las rutas `auth: "operator"`. */
 export type OperatorCaller = {
@@ -125,6 +126,7 @@ export interface V1Dependencies {
   patients?: PatientsDeps;
   agenda?: AgendaDeps;
   memory?: MemoryDeps;
+  soul?: SoulDeps;
   connections?: ConnectionsDeps;
   events?: EventsDeps;
   devices?: DevicesDeps;
