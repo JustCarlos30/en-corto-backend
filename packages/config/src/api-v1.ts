@@ -21,19 +21,14 @@ export function readTrustProxyHops(env: Env): number {
   return integer(env, "TRUST_PROXY_HOPS", 0, 0, 5);
 }
 
-/** APP_OTP_SECRET: HMAC de los códigos; 32+ bytes, la misma en api y worker. */
+/**
+ * APP_OTP_SECRET: HMAC de los códigos de preview (D19); 32+ bytes. Solo la lee
+ * el api.
+ */
 function otpSecret(env: Env): string {
   const value = required(env, "APP_OTP_SECRET");
   if (Buffer.byteLength(value) < 32) throw new Error("Revisa APP_OTP_SECRET");
   return value;
-}
-
-/** Nombre de plantilla de Kapso/Meta (minúsculas, dígitos y `_`). */
-function template(env: Env, key: string): string | undefined {
-  const value = env[key]?.trim();
-  if (value && !/^[a-z0-9_]{1,512}$/.test(value))
-    throw new Error(`Revisa ${key}`);
-  return value || undefined;
 }
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -73,14 +68,11 @@ export function readApiV1Config(env: Env) {
     Buffer.byteLength(rateSecret) < 16
   )
     throw new Error("Revisa APP_RATE_SECRET");
-  const otpTemplate = template(env, "KAPSO_TEMPLATE_OTP");
   return {
     otpSecret: otpSecret(env),
     /** Sin ella, los topes usan KAPSO_WEBHOOK_SECRET (como `reserveExchange`). */
     ...(rateSecret ? { rateSecret } : {}),
     corsOrigins: corsOrigins(env),
-    /** El api solo mira si hay plantilla (503 en live sin ella). */
-    canSendOtp: Boolean(otpTemplate),
     eventsPollMs: readAppEventsConfig(env).pollMs,
   };
 }
@@ -88,11 +80,7 @@ export function readApiV1Config(env: Env) {
 /** Configuración de las tareas v1 del worker; undefined con API_V1 apagada. */
 export function readWorkerV1Config(env: Env) {
   if (!readApiV1(env)) return undefined;
-  const otpTemplate = template(env, "KAPSO_TEMPLATE_OTP");
-  const language = env.KAPSO_TEMPLATE_LANGUAGE?.trim() || "es_MX";
   return {
-    otpSecret: otpSecret(env),
-    ...(otpTemplate ? { otpTemplate: { name: otpTemplate, language } } : {}),
     /** EXPO_ACCESS_TOKEN, APP_PUSH_POLL_MS y KAPSO_TEMPLATE_YA_CAYO. */
     push: readAppPushConfig(env),
   };

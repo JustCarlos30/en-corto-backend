@@ -194,7 +194,6 @@ export { isCepDocument, WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
 export type {
   OtpCheck,
   OtpRequest,
-  OtpSender,
   OtpStore,
 } from "./ports/otp-store.js";
 // API v1: pacientes, pagos verificados y perfil (app y dashboard).
@@ -281,7 +280,6 @@ export {
 export {
   type AppIdentity,
   appTokenDigest,
-  deliverNextOtp,
   exchangeGoogleCode,
   type GoogleExchangeDeps,
   type IdentityDeps,

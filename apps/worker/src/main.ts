@@ -26,7 +26,6 @@ import {
   readWorkerV1Config,
 } from "@encorto/config";
 import { createOperatorReply } from "./business-access.js";
-import { composeOtpDelivery } from "./compose/app-auth.js";
 import { composeBankRegistration } from "./compose/bank.js";
 import { composeAppChat } from "./compose/chat.js";
 import {
@@ -195,7 +194,7 @@ async function main() {
         phoneOf: async (id) =>
           registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
       });
-    // ── API v1: outbox de eventos, push, «¡Ya cayó!», chat y códigos ──
+    // ── API v1: outbox de eventos, push, «¡Ya cayó!» y chat ──
     const outbox = v1 && business ? await mongo.openEventOutbox() : undefined;
     const yaCayo =
       v1 && business
@@ -403,21 +402,6 @@ async function main() {
             onError: () => console.error("Push failed"),
           })
         : undefined;
-    // Códigos para entrar a la app (D2): solo en live con plantilla aprobada.
-    const processOtp = v1
-      ? await composeOtpDelivery({
-          mongo,
-          mode: cfg.mode,
-          business:
-            business && "apiKey" in business
-              ? {
-                  phoneNumberId: business.phoneNumberId,
-                  apiKey: business.apiKey,
-                }
-              : undefined,
-          config: v1,
-        })
-      : undefined;
     const maintain =
       payments &&
       (async () => {
@@ -479,7 +463,6 @@ async function main() {
       ...(maintain ? { processPayments: maintain } : {}),
       ...(appChat ? { processAppChat: appChat.processAppChat } : {}),
       ...(processPush ? { processPush } : {}),
-      ...(processOtp ? { processOtp } : {}),
       ...(bank ? { processBanks: bank.processBanks } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,

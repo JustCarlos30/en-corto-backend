@@ -76,7 +76,12 @@ panel retirado ya no se pone.
 
 ## D2 · Código por WhatsApp con plantilla de autenticación
 
-**Decisión.** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
+> **Reemplazada por D19 en live.** El código solo existe en preview (`testCode`,
+> E2E del repo padre). El envío por WhatsApp desde el worker, la plantilla
+> `KAPSO_TEMPLATE_OTP` y el reclamo de pedidos (`claim`) ya no existen; lo que
+> sigue describe el diseño original.
+
+**Decisión (original).** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
 6 dígitos, lo manda con una **plantilla de autenticación** de WhatsApp (categoría
 *Authentication*, botón «copiar código») y guarda su HMAC-SHA256 con
 `APP_OTP_SECRET`. Mismo patrón que el enlace de «Entrar» (`queueLogin` →
@@ -93,7 +98,10 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
   `POST /v1/auth/otp` y `POST /v1/auth/otp/verify` responden 410
   `otp_disabled` («Entra con Google.») sin leer el cuerpo ni contar topes. En
   preview siguen igual (E2E del repo padre con `testCode`). «Entrar» por
-  WhatsApp ya no abre nada (D16).
+  WhatsApp ya no abre nada (D16). Después se borró lo que solo servía para
+  mandar el código en live: el paso del worker, `OtpSender`, el remitente de
+  Kapso y `KAPSO_TEMPLATE_OTP`. El worker ya no lee `APP_OTP_SECRET` ni abre
+  `app_otp`.
 
 ## D3 · Topes
 
@@ -509,8 +517,7 @@ hay, `planId`) por SSE y push: cobro enviado, cobro no enviado (QR o pey),
 resultado desconocido, mensaje del paciente, pedido de cambio, cambio sin
 confirmar y asistencia confirmada. No sale ningún texto libre a la
 operadora por WhatsApp; solo quedan las plantillas que no dependen de la
-ventana de 24 h: el código de acceso (`KAPSO_TEMPLATE_OTP`) y «¡Ya cayó!»
-(`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
+ventana de 24 h: «¡Ya cayó!» (`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
 app (`plan.created`) sin pedir un «Sí» por WhatsApp.
 
 **Cambios de cita que no se aprueban.** Si el plan «Mover cita» vence o se
@@ -869,9 +876,8 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | --- | --- | --- |
 | `API_V1` | api | `on` monta `/v1` (sin esto no existe). |
 | `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
-| `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
+| `APP_OTP_SECRET` | api | Secreto del HMAC del código de preview (32+ bytes). El worker ya no la lee. |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
-| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. Desde D19 el código por WhatsApp no es una forma de entrar en live (410), así que ya no hace falta; el worker la seguiría leyendo. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
 | `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
@@ -892,7 +898,7 @@ obligatoria en cualquier despliegue con operadoras.
 
 - Dominio puro: `packages/domain/src/app/` (sesión, OTP, dispositivo, evento,
   mensaje de chat).
-- Puertos: `AppSessionStore`, `OtpStore`/`OtpSender`, `DeviceStore`/`PushSender`,
+- Puertos: `AppSessionStore`, `OtpStore`, `DeviceStore`/`PushSender`,
   `EventOutbox`, `ChatHistoryStore` en `packages/application/src/ports/`, con
   fakes en memoria en `src/testing/memory.ts`.
 - HTTP: `apps/api/src/http/v1/`. Un archivo por recurso en `routes/`, cada uno con

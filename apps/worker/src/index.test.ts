@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { runWorker } from "./index.js";
 
 describe("worker loop", () => {
-  it("corre las tareas de la API v1 (chat de la app, push, códigos, banco)", async () => {
+  it("corre las tareas de la API v1 (chat de la app, push, banco)", async () => {
     const controller = new AbortController();
     const store: TemplateStore = {
       insert: vi.fn(),
@@ -14,10 +14,9 @@ describe("worker loop", () => {
     };
     const processAppChat = vi.fn(async () => true);
     const processPush = vi.fn(async () => {});
-    const processBanks = vi.fn(async () => false);
-    const processOtp = vi.fn(async () => {
+    const processBanks = vi.fn(async () => {
       controller.abort();
-      return true;
+      return false;
     });
     await runWorker({
       store,
@@ -26,12 +25,11 @@ describe("worker loop", () => {
       processAppChat,
       processPush,
       processBanks,
-      processOtp,
       templatesEnabled: false,
       pollMs: 1,
       signal: controller.signal,
     });
-    for (const task of [processAppChat, processPush, processBanks, processOtp])
+    for (const task of [processAppChat, processPush, processBanks])
       expect(task).toHaveBeenCalledTimes(1);
   });
 

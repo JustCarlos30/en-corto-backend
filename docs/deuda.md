@@ -19,7 +19,7 @@ publicado en `/app/`.
 | Respuesta «la app está en…» una vez cada 24 h (`process-next-operator-command.ts`, `operator_chat_pointers`) | Es el comportamiento elegido para quien le escribe al número | No se retira |
 | Adjuntar el XML del CEP por WhatsApp (documento con pie `CEP <id>`; `kapso-webhook.ts`, `apps/worker/src/payments/flows.ts` `evidence`, `cep-evidence.ts`) | No hay subida de CEP en `/v1`; es la única vía para adjuntar esa evidencia. Exige, como antes, una sesión web vigente de la operadora (la cookie de Entrar con Google; antes también valía «Entrar») | Exista `POST /v1/charges/{id}/evidence` (o similar) en la app y el dashboard |
 | «¡Ya cayó!» por plantilla (`KAPSO_TEMPLATE_YA_CAYO`) | Plantilla aprobada; no depende de la ventana de 24 h. No sale a quien entró solo con Google (sin teléfono, D19) | No se retira |
-| Código de acceso por WhatsApp (`POST /v1/auth/otp`, `KAPSO_TEMPLATE_OTP`, `deliverNextOtp` del worker) | Desde D19 solo existe en preview (E2E del repo padre con `testCode`); en live responde 410 `otp_disabled` y el worker no recibe pedidos | El E2E del padre entre con otra vía de prueba |
+| Código de acceso de preview (`POST /v1/auth/otp` y `/otp/verify` con `testCode`, `app_otp`, `APP_OTP_SECRET` en el api, topes `otp.*`) | Solo existe en preview: el E2E del repo padre entra así. En live responde 410 `otp_disabled`. El envío real por WhatsApp (paso del worker, remitente de Kapso, `KAPSO_TEMPLATE_OTP`) ya se borró | El E2E del padre entre con otra vía de prueba |
 
 ## Deprecado que sigue vivo
 
@@ -50,7 +50,7 @@ No se borró ningún dato ni hay migraciones destructivas.
 ## Qué implicaría quitar `API_V1`
 
 - `/v1` se montaría siempre: el api leería `readApiV1Config` en cada arranque
-  (`APP_OTP_SECRET`, `API_CORS_ORIGINS`, `KAPSO_TEMPLATE_OTP` en live, etc.) y el
+  (`APP_OTP_SECRET`, `API_CORS_ORIGINS`, etc.) y el
   worker `readWorkerV1Config` (outbox, push). Sin esas variables no arrancaría.
 - El arranque tolerante (`v1Unavailable`/`v1StartupFailure`) dejaría de ser
   opcional: un fallo de Mongo en las colecciones de v1 tumbaría el api.
