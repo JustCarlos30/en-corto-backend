@@ -1,6 +1,6 @@
 // Mensaje libre → plan numerado. Lo que escribe queda pendiente de aprobación.
 import { createHash } from "node:crypto";
-import { type Attendance, formatPesos } from "@encorto/domain";
+import { type Attendance, formatPesos, type Patient } from "@encorto/domain";
 import {
   formatPhone,
   formatWhen,
@@ -10,11 +10,13 @@ import {
 } from "../operations/handlers/drafts.js";
 import {
   MAX_DRAFTS,
+  MAX_MESSAGE_STEPS,
   MAX_PLAN_STEPS,
   type Operation,
 } from "../operations/operation.js";
 import { parseOperation } from "../operations/parse.js";
 import type { PlanStep } from "../ports/assistant-store.js";
+import type { PatientWindow } from "../ports/patient-window.js";
 import type { Planner } from "../ports/planner.js";
 import {
   ASSISTANT_PERSONA,
@@ -23,6 +25,7 @@ import {
   runSkill,
 } from "./assistant-skills.js";
 import { planQuestion, stepNumber } from "./conversation.js";
+import { messageRecipient } from "./patient-message.js";
 
 const ATTENDANCE: Record<Attendance, string> = {
   scheduled: "queda con cita",
@@ -169,9 +172,62 @@ export type PlanBuildDeps = Pick<
    * aprobado. Así el api nunca escribe en `payment_charges`.
    */
   deferDrafts?: boolean;
+  /**
+   * Ventana de WhatsApp con cada paciente. Sin esto, los pasos `Mensaje` se
+   * rechazan: los mensajes a pacientes no están activados.
+   */
+  messages?: PatientWindow;
 };
 
 const INVALID = "formato inválido o paso no permitido";
+
+/**
+ * Por qué no se puede mover esa cita, o null. Pide lo mismo que el cambio que
+ * propone el paciente y que exige `store.reschedule` al ejecutar: la cita es
+ * de esta operadora, no está cancelada y el paciente pidió cambiarla (paso
+ * `moving` del flujo de cita). La fecha nueva debe ser futura.
+ */
+async function moveProblem(
+  d: PlanBuildDeps,
+  op: { id: string; at: string },
+): Promise<string | null> {
+  if (Date.parse(op.at) <= d.now().getTime())
+    return "la nueva fecha de la cita ya pasó";
+  const charge = await d.store.get(op.id).catch(() => null);
+  if (!charge || charge.operatorId !== d.task.operatorId)
+    return "esa cita no existe o no es tuya";
+  if (charge.attendance === "cancelled" || charge.status === "cancelled")
+    return "esa cita está cancelada";
+  if (charge.flow?.step !== "moving")
+    return "esa cita no tiene un cambio de horario pedido por el paciente; solo se puede mover cuando el paciente pidió cambiarla";
+  return null;
+}
+
+/**
+ * Por qué no entra un `Mensaje`, o el paciente que lo recibe. Solo por texto
+ * de la operadora (lo que llega en medios puede venir de un paciente), un
+ * paciente por paso, sin repetir paciente y con tope por plan.
+ */
+async function messageProblem(
+  d: PlanBuildDeps,
+  op: { phone: string; text: string },
+  others: readonly PlanStep[],
+): Promise<string | Patient> {
+  if (!d.messages)
+    return "los mensajes a pacientes no están activados en este consultorio";
+  if (d.origin !== "text")
+    return "lo que llega en medios no se vuelve mensaje a un paciente";
+  const queued = others.filter((o) => o.kind === "message");
+  if (queued.length >= MAX_MESSAGE_STEPS)
+    return `máximo ${MAX_MESSAGE_STEPS} mensajes a pacientes por plan`;
+  if (queued.some((o) => o.phone === op.phone))
+    return "ya hay un mensaje para ese paciente en el plan";
+  const check = await messageRecipient(
+    { store: d.store, window: d.messages, now: d.now },
+    op.phone,
+  );
+  return "reason" in check ? check.reason : check.patient;
+}
 
 /**
  * Valida cada paso con `parseOperation` y la lista permitida del asistente y
@@ -225,6 +281,34 @@ export async function buildPlanSteps(
           phone: op.phone,
           consent,
           summary: `👤 Alta de *${op.alias}* · ${formatPhone(op.phone)}${consent ? "" : " · sin mensajes ni cobros"}`,
+        });
+    } else if (op?.kind === "move") {
+      const problem = others.some(
+        (o) => o.kind === "move" && o.chargeId === op.id,
+      )
+        ? "esa cita ya se mueve en este plan"
+        : await moveProblem(d, op);
+      if (problem) rejected.push({ index, reason: problem });
+      else
+        others.push({
+          n: 0,
+          kind: "move",
+          chargeId: op.id,
+          at: op.at,
+          summary: `📅 Mover la cita de ${await whoPays(d, op.id)} al ${formatWhen(op.at)}`,
+        });
+    } else if (op?.kind === "message") {
+      const problem = await messageProblem(d, op, others);
+      if (typeof problem === "string")
+        rejected.push({ index, reason: problem });
+      else
+        others.push({
+          n: 0,
+          kind: "message",
+          phone: op.phone,
+          alias: problem.alias,
+          text: op.text,
+          summary: `💬 Mensaje a *${problem.alias}* · ${formatPhone(op.phone)}: «${op.text}»`,
         });
     } else if (op?.kind === "event" && d.calendar)
       // Solo con un calendario conectado que acepte citas (ADR 0018).

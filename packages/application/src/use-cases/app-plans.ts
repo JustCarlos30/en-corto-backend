@@ -12,6 +12,7 @@ import type {
 } from "../ports/assistant-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { ChatTask } from "../ports/operator-chat-store.js";
+import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 import { runPlanSteps } from "./assistant-commands.js";
 import type { AssistantDeps } from "./assistant-skills.js";
@@ -200,6 +201,8 @@ export async function proposeAppPlan(d: {
   steps: readonly string[];
   /** Hay un calendario conectado que acepta citas. */
   calendar: boolean;
+  /** Ventana de WhatsApp por paciente; sin ella, `Mensaje` se rechaza. */
+  messages?: PatientWindow;
   now: () => Date;
   id?: () => string;
 }): Promise<ProposeResult> {
@@ -226,6 +229,7 @@ export async function proposeAppPlan(d: {
       origin: "text",
       calendar: d.calendar,
       deferDrafts: true,
+      ...(d.messages ? { messages: d.messages } : {}),
     },
     d.steps,
   );

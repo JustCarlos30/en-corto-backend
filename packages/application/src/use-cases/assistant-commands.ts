@@ -144,6 +144,10 @@ export async function runPlanSteps(
       result = d.move
         ? await d.move(step)
         : "⚠️ No puedo mover citas en este consultorio.";
+    else if (step.kind === "message")
+      result = d.message
+        ? await d.message(step)
+        : `⚠️ No le escribí a *${step.alias}*: los mensajes a pacientes no están activados en este consultorio.`;
     else if (step.kind === "event")
       result = d.calendar
         ? await d.calendar.createEvent(step)

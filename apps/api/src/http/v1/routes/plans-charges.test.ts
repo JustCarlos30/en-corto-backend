@@ -73,7 +73,14 @@ const draft = (
   ...extra,
 });
 
-async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
+async function fixture(
+  options: {
+    wait?: number;
+    charges?: Charge[];
+    /** Último mensaje entrante por teléfono (ventana de WhatsApp). */
+    inbound?: Record<string, Date>;
+  } = {},
+) {
   const appSessions = memoryAppSessions();
   for (const [token, operatorId, phone] of [
     [ACCESS, "op-1", "5512345678"],
@@ -159,7 +166,20 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
     },
     limiter,
     ...composed,
-    plans: { ...composed.plans, approvalPollMs: 10 },
+    plans: {
+      ...composed.plans,
+      approvalPollMs: 10,
+      ...(options.inbound
+        ? {
+            messages: async (businessId: string) => ({
+              lastInbound: async (phone: string) =>
+                businessId === "biz-1"
+                  ? (options.inbound?.[phone] ?? null)
+                  : null,
+            }),
+          }
+        : {}),
+    },
     charges: { ...composed.charges, pollMs: 10 },
   };
   const server = createApi({
@@ -360,6 +380,83 @@ describe("/v1/plans", () => {
         steps: [expect.objectContaining({ state: "pending" })],
       }),
     });
+  });
+});
+
+describe("/v1/plans: Mover y Mensaje desde formularios", () => {
+  const moving = () =>
+    draft("a000000000000001", "2026-12-15T10:00:00-06:00", {
+      status: "offered",
+      flow: { step: "moving", updatedAt: NOW.toISOString() },
+    });
+  const propose =
+    (call: (p: string, i?: object) => Promise<Response>) =>
+    async (steps: string[]) => {
+      const res = await call("/v1/plans", { method: "POST", body: { steps } });
+      return { status: res.status, body: await json(res) };
+    };
+
+  it("Mover con el Charge.id de GET /v1/charges; 422 si no es suya o la fecha pasó", async () => {
+    const { call, writes, store } = await fixture({ charges: [moving()] });
+    const listed = await json(await call("/v1/charges"));
+    const [first] = listed.items as { id: string }[];
+    const id = first?.id ?? "";
+    const post = propose(call);
+    const created = await post([`Mover ${id} | 2026-12-17T12:00:00-06:00`]);
+    expect(created.status).toBe(201);
+    expect(created.body.steps).toEqual([
+      expect.objectContaining({
+        kind: "move",
+        state: "pending",
+        summary: expect.stringContaining("Mover la cita de *Ana López*"),
+      }),
+    ]);
+    // Cobro de otro consultorio (b000…): no existe para esta operadora.
+    for (const [step, message] of [
+      [
+        "Mover b000000000000001 | 2026-12-17T12:00:00-06:00",
+        "Paso 1: esa cita no existe o no es tuya.",
+      ],
+      [
+        `Mover ${id} | 2026-12-01T12:00:00-06:00`,
+        "Paso 1: la nueva fecha de la cita ya pasó.",
+      ],
+    ] as const) {
+      const bad = await post([step]);
+      expect(bad.status).toBe(422);
+      expect(bad.body.error).toEqual({ code: "unprocessable", message });
+    }
+    expect(store.charges[0]?.appointmentAt).toBe("2026-12-15T10:00:00-06:00");
+    expect(writes).toEqual([]);
+  });
+
+  it("Mensaje: 422 sin activar o con la ventana cerrada; 201 con texto exacto", async () => {
+    const MSG = "Mensaje 5512345678 | Hola Ana, te espero mañana";
+    const off = await fixture();
+    expect((await propose(off.call)([MSG])).body.error).toEqual({
+      code: "unprocessable",
+      message:
+        "Paso 1: los mensajes a pacientes no están activados en este consultorio.",
+    });
+    const closed = await fixture({ inbound: {} });
+    const shut = await propose(closed.call)([MSG]);
+    expect(shut.status).toBe(422);
+    expect(shut.body.error?.message).toContain(
+      "la ventana de 24 h de WhatsApp con *Ana López* está cerrada",
+    );
+    const open = await fixture({
+      inbound: { "5512345678": new Date(NOW.getTime() - 60_000) },
+    });
+    const created = await propose(open.call)([MSG]);
+    expect(created.status).toBe(201);
+    expect(created.body.steps).toEqual([
+      expect.objectContaining({
+        kind: "message",
+        summary:
+          "💬 Mensaje a *Ana López* · 55 1234 5678: «Hola Ana, te espero mañana»",
+      }),
+    ]);
+    expect(open.writes).toEqual([]);
   });
 });
 

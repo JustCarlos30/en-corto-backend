@@ -9,6 +9,7 @@ import { memoryProblem } from "./memory.js";
 import {
   MAX_DRAFTS,
   MAX_EVENT_MS,
+  MAX_MESSAGE_CHARS,
   MAX_PLAN_STEPS,
   type Operation,
 } from "./operation.js";
@@ -198,6 +199,25 @@ export function parseOperation(text: string): Operation | null {
     return ids.test(parts[0] ?? "") && validInstant(parts[1] ?? "")
       ? { kind: "remind", id: parts[0] ?? "", at: parts[1] ?? "" }
       : { kind: "help" };
+  if (command === "mover")
+    // Mover <id del cobro> | fecha ISO con zona (paso de plan; ver buildPlanSteps).
+    return parts.length === 2 &&
+      ids.test(parts[0] ?? "") &&
+      validInstant(parts[1] ?? "")
+      ? { kind: "move", id: parts[0] ?? "", at: parts[1] ?? "" }
+      : { kind: "help" };
+  if (command === "mensaje") {
+    // Mensaje <teléfono de 10 dígitos> | texto (el texto puede llevar «|»).
+    const cut = args.indexOf("|");
+    const phone = args.slice(0, Math.max(0, cut)).replace(/[\s-]/g, "");
+    const body = args.slice(cut + 1).trim();
+    return cut > 0 &&
+      /^\d{10}$/.test(phone) &&
+      body.length > 0 &&
+      body.length <= MAX_MESSAGE_CHARS
+      ? { kind: "message", phone, text: body }
+      : { kind: "help" };
+  }
   if (command === "asistencia") {
     const values: Record<string, Attendance> = {
       asistio: "attended",

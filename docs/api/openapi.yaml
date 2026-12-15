@@ -422,6 +422,33 @@ paths:
         Queda pendiente hasta POST /plans/{id}/approve. Solo escribe el plan:
         cada cobro queda como paso `chargeNew` y el borrador se crea al
         ejecutar el paso aprobado (el api no escribe cobros).
+
+        Pasos de formulario (además de `Cobrar`, `Paciente`, `Recuerda`,
+        `Evento`):
+        - `Recordar <chargeId> | <fecha ISO con zona>` y
+          `Asistencia <chargeId> | asistio|falto|cancelada`.
+        - `Mover <chargeId> | <fecha ISO con zona>` (paso `move`): reagenda la
+          cita. Solo una cita de la operadora, no cancelada, cuyo paciente pidió
+          cambiarla (flujo de cita) y con fecha futura; si no, 422 con
+          «Paso N: la nueva fecha de la cita ya pasó.», «Paso N: esa cita no
+          existe o no es tuya.», «Paso N: esa cita está cancelada.», «Paso N:
+          esa cita no tiene un cambio de horario pedido por el paciente; solo se
+          puede mover cuando el paciente pidió cambiarla.» o «Paso N: esa cita
+          ya se mueve en este plan.». Al aprobar, se mueve y se avisa al
+          paciente.
+        - `Mensaje <teléfono de 10 dígitos> | <texto>` (paso `message`): texto
+          libre a un paciente del consultorio, de 1 a 250 caracteres, hasta 3
+          por plan y uno por paciente. Solo con consentimiento, sin BAJA y con
+          la ventana de 24 h de WhatsApp abierta (el paciente escribió en las
+          últimas 24 h); nunca sale como plantilla. Si no se cumple, 422 con el
+          motivo (p. ej. «Paso N: la ventana de 24 h de WhatsApp con *Ana* está
+          cerrada: …»). Si el consultorio no tiene activados los mensajes a
+          pacientes, 422 con «Paso N: los mensajes a pacientes no están
+          activados en este consultorio.». Al ejecutar se revisa todo de nuevo:
+          si ya no se puede, el paso queda `failed` con el motivo y no se envía.
+
+        `chargeId` es el `id` de `Charge` tal cual (GET /charges, /agenda):
+        16 caracteres hexadecimales en minúsculas.
       requestBody:
         required: true
         content:
@@ -440,6 +467,8 @@ paths:
                     maxLength: 300
                     examples:
                       - "Cobrar Ana López | 650 | 2026-12-15T10:00:00-06:00 | Consulta"
+                      - "Mover a1b2c3d4e5f60718 | 2026-12-17T12:00:00-06:00"
+                      - "Mensaje 5500000000 | Hola, ¿te queda bien a las 5?"
       responses:
         "201":
           description: Plan pendiente.
@@ -1177,7 +1206,10 @@ components:
         n: { type: integer, minimum: 1 }
         kind:
           type: string
-          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event]
+          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event, message]
+          description: |
+            `message`: texto de la operadora a un paciente; `summary` lleva el
+            nombre del paciente y el texto exacto que se enviará.
         summary:
           type: string
           description: Texto que la operadora aprueba; mismo que en WhatsApp.

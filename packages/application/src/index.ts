@@ -63,6 +63,8 @@ export {
   type ConnectionOperation,
   isWebLoginOperation,
   MAX_DRAFTS,
+  MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_STEPS,
   MAX_PLAN_STEPS,
   type Operation,
   type WebLoginOperation,
@@ -206,6 +208,7 @@ export type {
   PatientSender,
   PatientTemplate,
 } from "./ports/patient-sender.js";
+export type { PatientWindow } from "./ports/patient-window.js";
 export type {
   CreationResult,
   PaymentGateway,
@@ -455,6 +458,11 @@ export {
   sendConfirmation,
   sendReceipt,
 } from "./use-cases/patient-flow.js";
+export {
+  messageRecipient,
+  type PatientMessageDeps,
+  sendPatientMessage,
+} from "./use-cases/patient-message.js";
 export {
   deliverPaymentNotices,
   type PaymentEvents,
