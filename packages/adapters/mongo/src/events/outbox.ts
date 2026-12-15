@@ -31,7 +31,7 @@ type EventDoc = {
 };
 type CounterDoc = { _id: string; seq: number };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 const cursorOf = (seq: number) => String(seq).padStart(12, "0");
 const seqOf = (cursor: string): number | null =>
   /^\d{1,15}$/.test(cursor) ? Number(cursor) : null;
@@ -66,7 +66,7 @@ export async function openEventOutbox(
   ]);
   const counterId = `app_events:${mode}`;
   const head = async () =>
-    (await counters.findOne({ _id: counterId }, { timeoutMS: 2000 }))?.seq ?? 0;
+    (await counters.findOne({ _id: counterId }))?.seq ?? 0;
   return {
     async publish(event, now) {
       const counter = await counters.findOneAndUpdate(
@@ -103,21 +103,18 @@ export async function openEventOutbox(
         return { events: [], cursor: cursorOf(last), reset: true };
       const oldest = await events.findOne(
         { mode },
-        { sort: { seq: 1 }, projection: { seq: 1 }, timeoutMS: 2000 },
+        { sort: { seq: 1 }, projection: { seq: 1 } },
       );
       // Lo que había entre el cursor y lo más viejo ya venció (TTL).
       if (oldest ? after < oldest.seq - 1 : after < last)
         return { events: [], cursor: cursorOf(last), reset: true };
       const docs = await events
-        .find(
-          {
-            mode,
-            businessId,
-            seq: { $gt: after },
-            $or: [{ operatorId: { $exists: false } }, { operatorId }],
-          },
-          { timeoutMS: 2000 },
-        )
+        .find({
+          mode,
+          businessId,
+          seq: { $gt: after },
+          $or: [{ operatorId: { $exists: false } }, { operatorId }],
+        })
         .sort({ seq: 1 })
         .limit(Math.max(1, limit))
         .toArray();
@@ -128,7 +125,7 @@ export async function openEventOutbox(
       const after = cursor === null ? null : seqOf(cursor);
       if (after === null) return { events: [], cursor: cursorOf(await head()) };
       const docs = await events
-        .find({ mode, seq: { $gt: after } }, { timeoutMS: 2000 })
+        .find({ mode, seq: { $gt: after } })
         .sort({ seq: 1 })
         .limit(Math.max(1, limit))
         .toArray();

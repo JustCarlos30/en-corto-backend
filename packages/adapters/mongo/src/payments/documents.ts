@@ -35,7 +35,6 @@ export type PatientDoc = Patient &
 
 export const options = {
   writeConcern: { w: "majority" as const },
-  timeoutMS: 2000,
 };
 export const normalize = (v: string) =>
   v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();

@@ -164,7 +164,6 @@ export async function connectTemplateStore(
           { mode: configuredTenant.mode, $or: or },
           {
             projection: { _id: 0, businessId: 1, operatorId: 1 },
-            timeoutMS: 2000,
           },
         );
       return doc ?? undefined;
@@ -248,7 +247,6 @@ export async function connectTemplateStore(
             {
               sort: { "flow.updatedAt": -1 },
               projection: { _id: 0, businessId: 1 },
-              timeoutMS: 2000,
             },
           );
         return doc?.businessId;
@@ -296,7 +294,7 @@ export async function connectTemplateStore(
           .updateMany(
             { mode: configuredTenant.mode, phone },
             { $set: { consent: false, reminders: false, updatedAt: now } },
-            { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+            { writeConcern: { w: "majority" } },
           );
       },
       forBusiness: (businessId) => {

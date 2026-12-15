@@ -77,7 +77,6 @@ describe("Mongo store driver contract", () => {
       serverSelectionTimeoutMS: 2_000,
       connectTimeoutMS: 2_000,
       socketTimeoutMS: 2_000,
-      timeoutMS: 2_000,
     });
     await close();
     expect(fake.close).toHaveBeenCalledTimes(1);

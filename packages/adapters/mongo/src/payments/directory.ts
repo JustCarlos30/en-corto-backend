@@ -11,7 +11,6 @@ import { paymentCollections } from "./indexes.js";
 
 // Lecturas de la API v1: pacientes con id opaco y pagos verificados.
 
-const read = { timeoutMS: 2000 };
 const escapeRegex = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const toPatient = (d: PatientDoc & { publicId: string }): DirectoryPatient => ({
@@ -68,7 +67,7 @@ export async function openPatientDirectory(
       const missing = await patients
         .find(
           { ...scope, publicId: { $exists: false } },
-          { projection: { _id: 1 }, ...read },
+          { projection: { _id: 1 } },
         )
         .limit(5000)
         .toArray();
@@ -80,7 +79,7 @@ export async function openPatientDirectory(
             update: { $set: { publicId: new ObjectId().toHexString() } },
           },
         })),
-        { ordered: false, writeConcern: { w: "majority" }, timeoutMS: 5000 },
+        { ordered: false, writeConcern: { w: "majority" } },
       );
     })().catch((error: unknown) => {
       backfilled = undefined;
@@ -96,7 +95,7 @@ export async function openPatientDirectory(
       if (after) {
         const last = await patients.findOne(
           { ...scope, publicId: after },
-          { projection: { aliasKey: 1, publicId: 1 }, ...read },
+          { projection: { aliasKey: 1, publicId: 1 } },
         );
         if (!last) return null;
         range = {
@@ -107,7 +106,7 @@ export async function openPatientDirectory(
         };
       }
       const docs = (await patients
-        .find({ $and: [{ ...scope, ...withId }, search(q), range] }, read)
+        .find({ $and: [{ ...scope, ...withId }, search(q), range] })
         .sort({ aliasKey: 1, publicId: 1 })
         .limit(limit + 1)
         .toArray()) as (PatientDoc & { publicId: string })[];
@@ -118,7 +117,7 @@ export async function openPatientDirectory(
       };
     },
     async byId(id) {
-      const doc = await patients.findOne({ ...scope, publicId: id }, read);
+      const doc = await patients.findOne({ ...scope, publicId: id });
       return doc?.publicId
         ? toPatient(doc as PatientDoc & { publicId: string })
         : null;
@@ -130,7 +129,7 @@ export async function openPatientDirectory(
       const docs = await patients
         .find(
           { ...scope, ...withId, phone: { $in: [...phones].slice(0, 500) } },
-          { projection: { _id: 0, phone: 1, publicId: 1 }, ...read },
+          { projection: { _id: 0, phone: 1, publicId: 1 } },
         )
         .toArray();
       for (const d of docs) if (d.publicId) ids.set(d.phone, d.publicId);
@@ -140,12 +139,12 @@ export async function openPatientDirectory(
       const own = { ...scope, "patient.phone": phone };
       const [list, verifiedPayments, missed] = await Promise.all([
         charges
-          .find(own, read)
+          .find(own)
           .sort({ appointmentAt: -1, _id: 1 })
           .limit(limit)
           .toArray(),
-        charges.countDocuments({ ...own, status: "verified" }, read),
-        charges.countDocuments({ ...own, attendance: "missed" }, read),
+        charges.countDocuments({ ...own, status: "verified" }),
+        charges.countDocuments({ ...own, attendance: "missed" }),
       ]);
       return {
         charges: list.map(
@@ -207,7 +206,6 @@ export async function openPaymentHistory(
             verifiedAt: 1,
             evidence: 1,
           },
-          ...read,
         })
         .sort({ verifiedAt: -1, id: -1 })
         .limit(limit)

@@ -37,8 +37,7 @@ type PreferencesDoc = Partial<NotificationPreferences> & {
   updatedAt: Date;
 };
 
-const timeoutMS = 2_000;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS };
+const options = { writeConcern: { w: "majority" as const } };
 const MAX_DEVICES = 500;
 /** Un dispositivo quitado se purga a los 7 días (TTL). */
 const PURGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -74,19 +73,15 @@ export async function openDeviceStore(
     "app_notification_preferences",
   );
   await Promise.all([
-    devices.createIndex({ mode: 1, expoToken: 1 }, { unique: true, timeoutMS }),
-    devices.createIndex(
-      { mode: 1, businessId: 1, operatorId: 1 },
-      { timeoutMS },
-    ),
+    devices.createIndex({ mode: 1, expoToken: 1 }, { unique: true }),
+    devices.createIndex({ mode: 1, businessId: 1, operatorId: 1 }),
     devices.createIndex(
       { mode: 1, sessionId: 1 },
       {
         partialFilterExpression: { sessionId: { $type: "string" } },
-        timeoutMS,
       },
     ),
-    devices.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
+    devices.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   /** Marca como quitados los dispositivos del filtro (sin REMOVE). */
   const retire = (filter: Record<string, unknown>) => {
@@ -146,15 +141,12 @@ export async function openDeviceStore(
     },
     async forEvent(businessId, operatorId) {
       const docs = await devices
-        .find(
-          {
-            mode,
-            businessId,
-            ...(operatorId ? { operatorId } : {}),
-            ...active,
-          },
-          { timeoutMS },
-        )
+        .find({
+          mode,
+          businessId,
+          ...(operatorId ? { operatorId } : {}),
+          ...active,
+        })
         .limit(MAX_DEVICES)
         .toArray();
       return docs.map(toDevice);
@@ -164,7 +156,7 @@ export async function openDeviceStore(
     },
     async preferences(operatorId) {
       return withDefaults(
-        await preferences.findOne({ _id: prefId(operatorId) }, { timeoutMS }),
+        await preferences.findOne({ _id: prefId(operatorId) }),
       );
     },
     async savePreferences(operatorId, patch) {

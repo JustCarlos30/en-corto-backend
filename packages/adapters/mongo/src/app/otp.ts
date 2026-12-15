@@ -33,14 +33,13 @@ type OtpDoc = {
 const ISSUE_MS = 60_000;
 const RETENTION_MS = 24 * 60 * 60_000;
 const DIGEST = /^[a-f0-9]{64}$/;
-const timeoutMS = 2_000;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
   const codes = db.collection<OtpDoc>("app_otp");
   await Promise.all([
-    codes.createIndex({ requestId: 1 }, { unique: true, timeoutMS }),
-    codes.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
+    codes.createIndex({ requestId: 1 }, { unique: true }),
+    codes.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   const key = (phone: string) => `${mode}:${phone}`;
   return {
@@ -75,7 +74,7 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
           throw error;
         const prev = await codes.findOne(
           { _id: key(phone) },
-          { timeoutMS, projection: { createdAt: 1 } },
+          { projection: { createdAt: 1 } },
         );
         const wait = prev
           ? prev.createdAt.getTime() + OTP_RESEND_MS - now.getTime()
@@ -127,7 +126,7 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
           status: "invalid",
           attemptsLeft: Math.max(0, OTP_MAX_ATTEMPTS - failed.attempts),
         };
-      const doc = await codes.findOne({ _id: key(phone) }, { timeoutMS });
+      const doc = await codes.findOne({ _id: key(phone) });
       return doc?.status === "issued" &&
         doc.expiresAt &&
         doc.expiresAt > now &&

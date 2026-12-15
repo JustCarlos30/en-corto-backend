@@ -10,7 +10,6 @@ import {
   CLAIM_MS,
   commands,
   RETENTION_MS,
-  timeoutMS,
   writeOptions,
 } from "./records.js";
 
@@ -47,10 +46,7 @@ export async function openOperatorChatStore(
   const pointersReady = () => {
     pointerIndex ??= Promise.resolve()
       .then(() =>
-        pointers.createIndex(
-          { purgeAt: 1 },
-          { expireAfterSeconds: 0, timeoutMS },
-        ),
+        pointers.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
       )
       .catch((error: unknown) => {
         pointerIndex = undefined;

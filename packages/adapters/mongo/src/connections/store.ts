@@ -43,7 +43,7 @@ type ConnectionDoc = Scope &
     revokeUnconfirmed?: boolean;
   };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openConnectionStore(
   db: Db,
