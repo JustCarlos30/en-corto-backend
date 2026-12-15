@@ -49,6 +49,11 @@ export {
   validExpoPushToken,
   validOtpCode,
 } from "@encorto/domain";
+export {
+  MAX_DEPOSIT_PERCENT,
+  percentDeposit,
+  validDepositPercent,
+} from "./operations/deposit.js";
 // Operaciones de pagos por chat.
 export { executeOperation } from "./operations/execute.js";
 export {
@@ -268,6 +273,8 @@ export { memorySoulStore } from "./testing/memory-soul.js";
 export {
   clabeCheckDigit,
   confirmSignup,
+  DEPOSIT_BOTH_MESSAGE,
+  DEPOSIT_PERCENT_MESSAGE,
   newBusinessId,
   parseSignup,
   validClabe,
@@ -422,8 +429,13 @@ export {
   type BusinessFactsReader,
   businessFactsOf,
   businessForPrompt,
+  type DepositHabit,
   defaultDeposit,
+  depositHabit,
+  hasDeposit,
   isHealthBusiness,
+  noDepositHint,
+  saveDepositHabit,
 } from "./use-cases/business-facts.js";
 export {
   CLABE_TAKEN_MESSAGE,
@@ -512,6 +524,13 @@ export {
   processPanelDisconnects,
   requestPanelDisconnect,
 } from "./use-cases/panel-connections.js";
+export {
+  appointmentPast,
+  appointmentWhen,
+  PAST_TOLERANCE_MS,
+  pastAppointmentText,
+  pastQuestion,
+} from "./use-cases/past-appointment.js";
 export {
   OPEN_WINDOW_HINT,
   type PatientDelivery,

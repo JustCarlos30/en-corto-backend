@@ -9,7 +9,14 @@ export type MemoryFact = {
 };
 
 export type PlanStep =
-  | { n: number; kind: "charge"; chargeId: string; summary: string }
+  | {
+      n: number;
+      kind: "charge";
+      chargeId: string;
+      summary: string;
+      /** Ella confirmó cobrar aunque la cita ya pasó (D27). */
+      pastOk?: true;
+    }
   /**
    * Cobro a un paciente que se da de alta en el mismo plan: el borrador se crea
    * al aprobar, después del paso `patient`, y se aprueba en el acto.
@@ -23,6 +30,8 @@ export type PlanStep =
         appointmentAt: string;
         concept: string;
         depositMinor?: number;
+        /** Ella confirmó cobrar aunque la cita ya pasó (D27). */
+        pastOk?: true;
       };
       summary: string;
     }

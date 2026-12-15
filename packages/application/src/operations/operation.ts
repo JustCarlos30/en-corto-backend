@@ -11,8 +11,15 @@ export type Operation =
         amountMinor: number;
         appointmentAt: string;
         concept: string;
-        /** Anticipo opcional (flujo de cita), menor que el total. */
+        /**
+         * Anticipo opcional (flujo de cita), menor que el total. 0 = ella dijo
+         * «sin anticipo» para este cobro (no se aplica el del negocio).
+         */
         depositMinor?: number;
+        /** Si el anticipo salió de un porcentaje (solo para mostrarlo). */
+        depositPercent?: number;
+        /** Ella confirmó cobrar aunque la cita ya pasó (`| ya pasó`, D27). */
+        pastOk?: true;
       }[];
     }
   | { kind: "approve" | "cancel" | "status" | "recheck"; ids: string[] }

@@ -17,8 +17,13 @@ export type AccountProfile = {
   specialty?: string;
   /** Centavos. */
   priceMinor: number;
-  /** Centavos; 0 = sin anticipo. */
+  /** Centavos; 0 = sin anticipo fijo (o se usa `depositPercent`). */
   depositMinor: number;
+  /**
+   * Anticipo como % del total de cada cobro, entero de 0 a 90 (D27). A lo
+   * más uno de `depositMinor` y `depositPercent` es mayor que 0. Ausente = 0.
+   */
+  depositPercent?: number;
   clabe: string;
   holder: string;
 };
@@ -124,4 +129,14 @@ export interface AccountStore {
   ): Promise<void>;
   /** Cuentas con CLABE por registrar o pendiente de activar. */
   pendingBanks(): Promise<Account[]>;
+  /**
+   * Cambia solo el anticipo habitual de una cuenta activa con perfil (fijo o
+   * en %, el otro queda en 0). Lo escribe el worker al ejecutar un `Recuerda
+   * Anticipo | …` aprobado (D27). false si la cuenta no está activa.
+   */
+  setDeposit?(
+    operatorId: string,
+    deposit: { depositMinor: number; depositPercent: number },
+    now: Date,
+  ): Promise<boolean>;
 }

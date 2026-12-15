@@ -5,6 +5,7 @@ import {
   validInstant,
 } from "@encorto/domain";
 import { CONNECTION_PROVIDERS } from "../ports/connection-store.js";
+import { MAX_DEPOSIT_PERCENT, percentDeposit } from "./deposit.js";
 import { memoryProblem } from "./memory.js";
 import {
   MAX_DRAFTS,
@@ -40,6 +41,34 @@ const DECLINE = new Set([
   "ahorita no",
   "no mandes nada",
 ]);
+
+/**
+ * Quinto campo de un `Cobrar`. `depositMinor: 0` = ella dijo que sin anticipo
+ * (no se aplica el del negocio); -1 = inválido. Un porcentaje se calcula sobre
+ * el importe de ese cobro (`percentDeposit`); si no queda menor que el
+ * importe, el cobro va sin anticipo.
+ */
+function parseDeposit(
+  raw: string,
+  amountMinor: number,
+): { depositMinor?: number; depositPercent?: number } {
+  if (!raw) return {};
+  const v = norm(raw);
+  if (v === "sin anticipo") return { depositMinor: 0 };
+  const body = v.replace(/^anticipo\s*(de\s*)?/, "").trim();
+  const percent = /^(\d{1,3})\s*(%|por ?ciento)$/.exec(body);
+  if (percent) {
+    const n = Number(percent[1]);
+    if (n < 1 || n > MAX_DEPOSIT_PERCENT) return { depositMinor: -1 };
+    return {
+      depositMinor: percentDeposit(amountMinor, n) ?? 0,
+      depositPercent: n,
+    };
+  }
+  const pesos = body.replace(/^\$\s*|\s*(mxn|pesos?)$/g, "");
+  if (/^0+(\.0{1,2})?$/.test(pesos)) return { depositMinor: 0 };
+  return { depositMinor: moneyMinor(pesos) ?? -1 };
+}
 
 /** null si no es un comando de pagos; help si lo es pero está mal formado. */
 export function parseOperation(text: string): Operation | null {
@@ -83,19 +112,23 @@ export function parseOperation(text: string): Operation | null {
         amount = "",
         appointmentAt = "",
         concept = "Consulta",
-        deposit = "",
+        ...extra
       ] = line.split("|").map((v) => v.trim());
-      // Quinto campo opcional: «anticipo 200».
-      const depositMinor = deposit
-        ? (moneyMinor(deposit.replace(/^anticipo\s*/i, "")) ?? -1)
-        : undefined;
+      // Campos opcionales después del concepto: el anticipo («anticipo 200»,
+      // «anticipo 30%» sobre este importe, «sin anticipo» o «anticipo 0») y
+      // «ya pasó» (ella confirmó cobrar una cita cuya hora ya pasó; D27).
+      const pastOk = extra.some((v) => norm(v) === "ya paso");
+      const deposit = extra.find((v) => norm(v) !== "ya paso") ?? "";
+      const amountMinor =
+        moneyMinor(amount.replace(/^\$\s*|\s*(mxn|pesos?)$/gi, "")) ?? 0;
+      const parsed = parseDeposit(deposit, amountMinor);
       return {
         query,
-        amountMinor:
-          moneyMinor(amount.replace(/^\$\s*|\s*(mxn|pesos?)$/gi, "")) ?? 0,
+        amountMinor,
         appointmentAt,
         concept,
-        ...(depositMinor !== undefined ? { depositMinor } : {}),
+        ...parsed,
+        ...(pastOk ? { pastOk: true as const } : {}),
       };
     });
     return entries.length <= MAX_DRAFTS &&
@@ -108,6 +141,7 @@ export function parseOperation(text: string): Operation | null {
           entry.concept.length > 0 &&
           entry.concept.length <= 40 &&
           (entry.depositMinor === undefined ||
+            entry.depositMinor === 0 ||
             (entry.depositMinor > 0 && entry.depositMinor < entry.amountMinor)),
       )
       ? { kind: "drafts", entries }

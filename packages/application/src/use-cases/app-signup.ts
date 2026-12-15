@@ -20,6 +20,7 @@ export const appProfile = (p: AccountProfile) => ({
   ...(p.specialty ? { specialty: p.specialty } : {}),
   priceMinor: p.priceMinor,
   depositMinor: p.depositMinor,
+  depositPercent: p.depositPercent ?? 0,
   clabeMasked: maskClabe(p.clabe),
   holder: p.holder,
 });
@@ -44,6 +45,7 @@ const KEYS = new Set([
   "specialty",
   "priceMinor",
   "depositMinor",
+  "depositPercent",
   "clabe",
   "holder",
 ]);
@@ -76,6 +78,12 @@ export async function saveSignupDraft(
     especialidad: input.specialty ?? "",
     precio: minor(input.priceMinor),
     anticipo: input.depositMinor === undefined ? 0 : minor(input.depositMinor),
+    // Entero 0–90; otro tipo (texto, decimal) no pasa `validDepositPercent`.
+    anticipo_pct:
+      input.depositPercent === undefined ||
+      typeof input.depositPercent === "number"
+        ? (input.depositPercent ?? 0)
+        : Number.NaN,
     clabe: input.clabe,
     titular: input.holder,
   });

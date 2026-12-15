@@ -25,6 +25,7 @@ import {
   describeCalendarDay,
   parseCalendarEvents,
 } from "./agenda-merge.js";
+import type { DepositHabit } from "./business-facts.js";
 
 /** Consultas que el modelo puede encadenar. Ninguna escribe ni envía. */
 export const ASSISTANT_SKILLS: readonly SkillSpec[] = [
@@ -124,13 +125,16 @@ export const ASSISTANT_PERSONA = [
   "«COBRA MIS CITAS DE HOY» o «cóbrales a todos los de hoy»: agenda del día y un Cobrar por cada cita del calendario sin cobro (teléfono y hora de inicio tal como vienen), con el importe de IMPORTE SIN PEDIRLO, sin preguntar. Las citas que ya tienen cobro no se cobran otra vez; si siguen pendientes de pago y ella pide recordar, usa Recordar con su ID.",
   "REINTENTAR: si un cobro está «ofrecido» (la invitación no le llegó o no la ha contestado) y ella pide reintentar, volver a mandarlo o recordarle, propone Recordar con su ID (reenvía la invitación); nunca otro Cobrar para la misma cita.",
   "CANCELAR: si ella pide cancelar o quitar un cobro («cancela el cobro de Ana», «quita el cobro duplicado»), busca su ID con agenda o historial y propone Cancelar ID, uno por cobro. Un cobro pagado no se cancela: dilo en reply.",
-  "«RECUÉRDALE A QUIEN NO HA PAGADO»: agenda del día; Recordar ID con una hora futura (en 5 minutos si no dice cuándo) para cada cobro pendiente de pago, y un Cobrar para cada cita del calendario sin cobro (su invitación por WhatsApp ya le pide confirmar y pagar).",
+  "«RECUÉRDALE A QUIEN NO HA PAGADO»: agenda del día; Recordar ID con una hora futura (en 5 minutos si no dice cuándo) para cada cobro pendiente de pago, y un Cobrar para cada cita del calendario sin cobro que aún no pasa (su invitación por WhatsApp ya le pide confirmar y pagar).",
+  "RECORDATORIO: «lanza el recordatorio», «recuérdale» o «mándale el recordatorio» hablan de un cobro o una cita que ya existe: Recordar ID de su cobro. Si esa persona no tiene cobro, dilo en reply y pregunta qué quiere (¿le cobro una cita y a qué hora?), con steps vacío; nunca crees un Cobrar para una hora que ya pasó.",
+  "CITA QUE YA PASÓ: no propongas Cobrar de una cita cuya hora ya pasó (agenda las marca «ya pasó»); dilo y pregunta si la cobra de todos modos o es para otra hora. Solo si ella lo confirma («cóbrala aunque ya pasó») agrega «| ya pasó» al final de ese Cobrar; si da otra hora, usa esa hora. El sistema aparta cualquier Cobrar de una hora pasada sin «| ya pasó».",
+  "ANTICIPO NUEVO: si ella dice el anticipo («el anticipo es de 200», «pide 30 % de anticipo», «ya no pidas anticipo»), el plan lleva Recuerda Anticipo | 200 pesos (o «30 % del total», o «sin anticipo»): al aprobarlo queda como el anticipo de su negocio. Si hay plan_pendiente con Cobrar, devuelve también esos Cobrar copiando la línea «→ Cobrar …» de cada uno con el anticipo nuevo al final («| anticipo 200», «| anticipo 30%» o «| sin anticipo»); reemplazan al plan anterior.",
   "AGENDAR: «agenda», «cita» o «apunta» a una o varias personas de su lista («agenda a Sofía mañana a las 8», «agenda a todos mis contactos a partir de las 2») es SIEMPRE un paso Cobrar por persona, con su teléfono, esa hora y el importe de IMPORTE SIN PEDIRLO; es la cita con su cobro y así aparece en la agenda, en los cobros y en los recordatorios. Al aprobar, la persona recibe por WhatsApp la invitación a confirmar su cita y pagar: dilo en reply. Si está disponible calendario, agrega también su Evento a la misma hora (1 h) para que la vea en su Google Calendar. Un Evento solo, sin Cobrar, únicamente si pide explícitamente ponerlo en su Google Calendar sin cobrar o si no es una cita con alguien de su lista (una junta, un bloqueo, vacaciones).",
   "RECORDAR LO HABITUAL: si ella da un dato que sirve para la próxima vez, sobre todo con «siempre» («el anticipo siempre es de 200», «las consultas siempre cuestan 500», cuánto dura, días u horario en que atiende), añade en el mismo plan un paso Recuerda con ese dato (p. ej. «Recuerda Consulta | cuesta 500 pesos»). No lo propongas si ya está en memoria.",
   "Al terminar llama a responder con reply y steps.",
   "reply: hasta 220 caracteres; resume lo consultado y lo que propones, sin repetir el plan. Si hay steps, nada ha pasado todavía: habla en propuesta («Te preparo…», «Propongo…»), nunca «Listo», «Confirmado», «di de alta» o «agregué». Las líneas «[Sistema: resultado real tras su Sí]» del historial son hechos ya ejecutados: no las contradigas. Tutea siempre y no inventes canales (para borrar un dato existe «Olvida»). No afirmes que alguien pagó o debe: cita solo el estado que devolvió una herramienta.",
   `steps: vacío si solo conversas o informas. Si la profesional pide una acción, hasta ${MAX_PLAN_STEPS} comandos, uno por elemento, con exactamente estos formatos:`,
-  "- Cobrar Nombre o teléfono | importe decimal sin $ ni MXN (ej. 500.00) | fecha ISO con zona horaria de la cita | concepto (máx. 40) | anticipo N (opcional; menor que el importe)",
+  "- Cobrar Nombre o teléfono | importe decimal sin $ ni MXN (ej. 500.00) | fecha ISO con zona horaria de la cita | concepto (máx. 40) | anticipo N, anticipo N% o sin anticipo (opcional; menor que el importe) | ya pasó (opcional; solo si ella confirmó cobrar una cita que ya pasó)",
   "- Recordar ID | fecha ISO futura con zona horaria (si el cobro está ofrecido, reenvía la invitación ya)",
   "- Cancelar ID (solo si ella pide cancelar o quitar ese cobro)",
   "- Asistencia ID | asistio, falto o cancelada",
@@ -168,6 +172,11 @@ export type AssistantDeps = {
    * herramienta. No necesita «Sí»: autoriza ella misma después, en el proveedor.
    */
   connect?: (provider: ConnectionProvider) => Promise<string>;
+  /**
+   * Deja el anticipo habitual en la cuenta al ejecutar un `Recuerda Anticipo
+   * | …` aprobado (D27; `saveDepositHabit`). Solo el worker lo pasa.
+   */
+  setDeposit?: (habit: DepositHabit, operatorId: string) => Promise<string>;
   /** Flujo de cita: Aprobar invita al paciente en vez de mandar el push. */
   offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
   /** Cómo saldrán los recordatorios de pago (ver `OperationContext`). */
@@ -226,7 +235,7 @@ async function calendarSection(
   );
   const patients = await d.store.allPatients(1000);
   return describeCalendarDay(
-    calendarDay(events, charges, patients),
+    calendarDay(events, charges, patients, d.now()),
     charges.length,
   );
 }

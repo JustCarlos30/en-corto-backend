@@ -5,13 +5,16 @@
 // Solo lectura: el asistente propone el `Cobrar` de cada una y ella aprueba.
 import type { Charge, Patient } from "@encorto/domain";
 import { formatWhen } from "../operations/handlers/drafts.js";
+import { appointmentPast } from "./past-appointment.js";
 
 /** Evento tal como lo entrega la herramienta `calendario` (JSON). */
 export type CalendarEntry = { inicio: string; titulo: string };
 
 export type CalendarDay = {
-  /** Eventos con un cliente único y sin cobro ese día. */
+  /** Eventos con un cliente único, sin cobro ese día y que aún no pasan. */
   appointments: { at: string; title: string; patient: Patient }[];
+  /** Igual, pero la cita ya pasó (D27): se listan, no se cobran. */
+  past: { at: string; title: string; patient: Patient }[];
   /** El título nombra a varios clientes posibles. */
   ambiguous: { at: string; title: string; options: Patient[] }[];
   /** Eventos que no nombran a un cliente (juntas, pendientes…). */
@@ -77,9 +80,12 @@ export function calendarDay(
   events: readonly CalendarEntry[],
   charges: readonly Charge[],
   patients: readonly Patient[],
+  /** Hora actual: las citas que ya pasaron van a `past`. */
+  now?: Date,
 ): CalendarDay {
   const result: CalendarDay = {
     appointments: [],
+    past: [],
     ambiguous: [],
     other: [],
     charged: 0,
@@ -107,7 +113,9 @@ export function calendarDay(
     // Dos eventos del mismo cliente el mismo día: cuenta el primero.
     if (seen.has(patient.phone)) continue;
     seen.add(patient.phone);
-    result.appointments.push({ at: e.inicio, title: e.titulo, patient });
+    if (now && appointmentPast(e.inicio, now))
+      result.past.push({ at: e.inicio, title: e.titulo, patient });
+    else result.appointments.push({ at: e.inicio, title: e.titulo, patient });
   }
   return result;
 }
@@ -117,8 +125,9 @@ export function describeCalendarDay(
   day: CalendarDay,
   chargesCount: number,
 ): string {
+  const onlyCalendar = day.appointments.length + day.past.length;
   const lines = [
-    `Total de citas del día: ${chargesCount + day.appointments.length} (${chargesCount} con cobro, ${day.appointments.length} solo en el calendario).`,
+    `Total de citas del día: ${chargesCount + onlyCalendar} (${chargesCount} con cobro, ${onlyCalendar} solo en el calendario).`,
   ];
   if (day.appointments.length > 0)
     lines.push(
@@ -126,6 +135,14 @@ export function describeCalendarDay(
       ...day.appointments.map(
         (a) =>
           `• ${a.patient.alias} · teléfono ${a.patient.phone} · ${formatWhen(a.at)} · inicio ${a.at} · evento «${a.title}»${a.patient.consent ? "" : " · sin permiso para mensajes y cobros"}`,
+      ),
+    );
+  if (day.past.length > 0)
+    lines.push(
+      "Citas del calendario sin cobro que ya pasaron (no propongas Cobrar; si ella pide cobrarlas, pregunta si las cobra de todos modos o es para otra hora):",
+      ...day.past.map(
+        (a) =>
+          `• ${a.patient.alias} · ${formatWhen(a.at)} · ya pasó · evento «${a.title}»`,
       ),
     );
   if (day.ambiguous.length > 0)

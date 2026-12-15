@@ -35,7 +35,7 @@ El modelo o un formulario **propone** → la profesional **aprueba** → el work
 | Algo que ejecuta el worker (cobros, push, mensajes) | `apps/worker/src/` y `apps/worker/src/payments/`. |
 | Persistencia o permisos de colecciones | `packages/adapters/mongo/src/` (índices, `forBusiness`) y, para los roles de Atlas, `aws/atlas/users.tf` en en-corto-infra. |
 | Una variable de entorno | `packages/config/src/` y «Variables de entorno nuevas» en `docs/api/DECISIONS.md`. |
-| Por qué algo es así, o qué sigue vivo y por qué | `docs/api/DECISIONS.md` (D1–D26) y `docs/deuda.md`. |
+| Por qué algo es así, o qué sigue vivo y por qué | `docs/api/DECISIONS.md` (D1–D27) y `docs/deuda.md`. |
 
 ## Comandos
 

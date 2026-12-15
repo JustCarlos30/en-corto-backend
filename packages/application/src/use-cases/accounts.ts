@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { validDepositPercent } from "../operations/deposit.js";
 import type {
   Account,
   AccountProfile,
@@ -64,6 +65,15 @@ export function parseSignup(
       : pesos(input.anticipo, 0, priceMinor / 100);
   if (depositMinor === undefined)
     return "El anticipo debe ser de 0 hasta el precio de la consulta.";
+  const rawPercent = input.anticipo_pct;
+  const depositPercent =
+    rawPercent === undefined || rawPercent === "" || rawPercent === null
+      ? 0
+      : typeof rawPercent === "string"
+        ? Number(rawPercent)
+        : rawPercent;
+  if (!validDepositPercent(depositPercent)) return DEPOSIT_PERCENT_MESSAGE;
+  if (depositMinor > 0 && depositPercent > 0) return DEPOSIT_BOTH_MESSAGE;
   const clabe =
     typeof input.clabe === "string" ? input.clabe.replace(/\s/g, "") : "";
   if (!validClabe(clabe)) return "Revisa tu CLABE.";
@@ -75,10 +85,18 @@ export function parseSignup(
     ...(specialty ? { specialty } : {}),
     priceMinor,
     depositMinor,
+    ...(depositPercent > 0 ? { depositPercent } : {}),
     clabe,
     holder,
   };
 }
+
+/** Error de `depositPercent` fuera de rango (D27). */
+export const DEPOSIT_PERCENT_MESSAGE =
+  "El anticipo en porcentaje debe ser un número entero de 0 a 90.";
+/** Error de anticipo fijo y porcentaje a la vez (D27). */
+export const DEPOSIT_BOTH_MESSAGE =
+  "Elige un anticipo fijo o un porcentaje, no los dos.";
 
 export const newBusinessId = () => `c${randomBytes(10).toString("hex")}`;
 
@@ -117,6 +135,7 @@ const toInput = (p: AccountProfile): Record<string, unknown> => ({
   especialidad: p.specialty,
   precio: p.priceMinor / 100,
   anticipo: p.depositMinor / 100,
+  anticipo_pct: p.depositPercent ?? 0,
   clabe: p.clabe,
   titular: p.holder,
 });

@@ -505,6 +505,7 @@ describe("alta desde la app", () => {
         clinic: "Nutri Ana",
         priceMinor: 65_000,
         depositMinor: 20_000,
+        depositPercent: 0,
         clabeMasked: "•••• 7771",
         holder: "Ana López",
       },
