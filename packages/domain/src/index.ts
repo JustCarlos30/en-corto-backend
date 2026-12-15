@@ -1,6 +1,5 @@
 export const packageName = "@encorto/domain";
 
-export { BUSINESS_SESSION_MS, LOGIN_LINK_MS } from "./access.js";
 export * from "./app/index.js";
 export type {
   Attendance,

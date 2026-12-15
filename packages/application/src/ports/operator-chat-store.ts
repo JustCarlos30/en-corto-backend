@@ -19,20 +19,14 @@ export type OperatorMessage = {
   /** Teléfono de quien escribe, solo si no es una operadora fija (ADR 0017). */
   phone?: string;
 };
-/**
- * XML del CEP de Banxico mandado por WhatsApp: lo único que la operadora
- * todavía hace por ahí (no hay subida de CEP en /v1; ver docs/deuda.md).
- */
-export function isCepDocument(
-  operation: Operation | undefined,
-): operation is Extract<Operation, { kind: "media" }> {
-  return operation?.kind === "media" && operation.mediaType === "document";
-}
-
 export type ChatTask = {
   id: string;
   operatorId: string;
   command: OperatorCommand;
+  /**
+   * Contexto de conversación del asistente: en el chat de la app es
+   * `app:<sesión>`. Lo que llega por WhatsApp siempre trae null.
+   */
   grantId: string | null;
   operation?: Operation;
   waMessageId?: string;
@@ -45,8 +39,6 @@ export interface OperatorChatStore {
     now: Date,
   ): Promise<"queued" | "duplicate">;
   claim(now: Date): Promise<ChatTask | null>;
-  authorized(task: ChatTask, now: Date): Promise<boolean>;
-  signOut(task: ChatTask, now: Date): Promise<void>;
   finish(
     id: string,
     status: "done" | "denied" | "unknown",

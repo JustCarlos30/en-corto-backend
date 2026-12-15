@@ -3,8 +3,6 @@ import {
   accessToken,
   type ConnectionCloseQueue,
   type ConnectionStore,
-  completeConnection,
-  connectFromSession,
   forgetPanelFact,
   listPanelMemory,
   type OAuthProvider,
@@ -46,22 +44,6 @@ function fakeStore() {
       if (!r) return null;
       Object.assign(r, pending, { status: "started" });
       return { provider: "google-calendar" };
-    },
-    async complete(stateHash, bindingHash, at) {
-      const r = requests.find(
-        (x) =>
-          x.stateHash === stateHash &&
-          x.bindingHash === bindingHash &&
-          x.status === "started" &&
-          x.expiresAt > at,
-      );
-      if (!r?.verifier) return null;
-      r.status = "done";
-      return {
-        operatorId: r.operatorId,
-        provider: "google-calendar",
-        verifier: r.verifier,
-      };
     },
     async save(c) {
       connection = c;
@@ -177,55 +159,6 @@ describe("panel: conexiones", () => {
       connectedAt: now.toISOString(),
     });
     expect(states[3]?.account).toBeUndefined();
-  });
-
-  it("conecta con la sesión: sin enlace de WhatsApp, con state, PKCE y vínculo", async () => {
-    const m = fakeStore();
-    const google = fakeGoogle();
-    const providers = new Map([[google.provider, google]]);
-    const started = await connectFromSession({
-      store: m.store,
-      providers,
-      provider: "google-calendar",
-      operatorId: "op",
-      now,
-    });
-    if (!started || started === "connected") throw new Error("no inició");
-    // El secreto de la solicitud nunca sale: solo se guarda su hash.
-    expect(m.requests).toHaveLength(1);
-    expect(m.requests[0]?.status).toBe("started");
-    expect(m.requests[0]?.tokenHash).toMatch(/^[0-9a-f]{64}$/);
-    const url = new URL(started.url);
-    expect(url.searchParams.get("code_challenge")).toBeTruthy();
-    const state = url.searchParams.get("state") ?? "";
-    // Sin la cookie de vínculo de este navegador, el regreso se rechaza.
-    const complete = (binding: string) =>
-      completeConnection({
-        store: m.store,
-        providers,
-        cipher,
-        businessId: "b",
-        mode: "live",
-        state,
-        binding,
-        code: "code",
-        hasOperator: () => true,
-        now,
-      });
-    expect(await complete("x".repeat(43))).toBe("rejected");
-    expect(await complete(started.binding)).toBe("connected");
-    expect(m.connection()?.status).toBe("active");
-    // Con una conexión activa no se emite otra solicitud.
-    expect(
-      await connectFromSession({
-        store: m.store,
-        providers,
-        provider: "google-calendar",
-        operatorId: "op",
-        now,
-      }),
-    ).toBe("connected");
-    expect(m.requests).toHaveLength(1);
   });
 
   it("desconectar desde el panel encola; el worker revoca y borra el token", async () => {

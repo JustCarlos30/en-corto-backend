@@ -48,7 +48,7 @@ export function accountProfileWriter(
               }
             : {}),
         },
-        { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+        { writeConcern: { w: "majority" } },
       );
       if (result.matchedCount !== 1) return null;
       return get(operatorId);
@@ -68,7 +68,7 @@ export function accountProfileWriter(
             : { "bank.status": expected.status }),
         },
         { $set: { bank: next, updatedAt: now } },
-        { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+        { writeConcern: { w: "majority" } },
       );
       if (result.matchedCount !== 1) return null;
       return get(operatorId);

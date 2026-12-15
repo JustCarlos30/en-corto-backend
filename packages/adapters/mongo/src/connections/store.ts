@@ -43,7 +43,7 @@ type ConnectionDoc = Scope &
     revokeUnconfirmed?: boolean;
   };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openConnectionStore(
   db: Db,
@@ -111,28 +111,6 @@ export async function openConnectionStore(
         { returnDocument: "after", includeResultMetadata: false, ...options },
       );
       return doc ? { provider: doc.provider } : null;
-    },
-    async complete(stateHash, bindingHash, now) {
-      const doc = await requests.findOneAndUpdate(
-        {
-          ...scope,
-          stateHash,
-          bindingHash,
-          status: "started",
-          // Las solicitudes con bearer nunca se completan con cookie.
-          returnTo: { $exists: false },
-          expiresAt: { $gt: now },
-        },
-        { $set: { status: "done" }, $unset: { verifier: "" } },
-        { returnDocument: "before", includeResultMetadata: false, ...options },
-      );
-      return doc?.verifier
-        ? {
-            operatorId: doc.operatorId,
-            provider: doc.provider,
-            verifier: doc.verifier,
-          }
-        : null;
     },
     async capture(stateHash, outcome, now) {
       const filter = {

@@ -24,7 +24,7 @@ type AccountDoc = Omit<Account, "operatorId" | "createdAt" | "bank"> & {
 };
 type DailyDoc = { _id: string; count: number; purgeAt: Date };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 const dayOf = (now: Date) => now.toISOString().slice(0, 10);
 
 const toAccount = (doc: AccountDoc): Account => ({
@@ -54,9 +54,7 @@ export async function openAccountStore(
   return {
     async touch(operatorId, phone, now) {
       const day = dayOf(now);
-      const existing = await accounts.findOne(id(operatorId), {
-        timeoutMS: 2000,
-      });
+      const existing = await accounts.findOne(id(operatorId));
       if (!existing) {
         // Tope global de prospectos nuevos por día.
         const gate = await daily.findOneAndUpdate(
@@ -97,12 +95,12 @@ export async function openAccountStore(
       return "ok";
     },
     async get(operatorId) {
-      const doc = await accounts.findOne(id(operatorId), { timeoutMS: 2000 });
+      const doc = await accounts.findOne(id(operatorId));
       return doc ? toAccount(doc) : null;
     },
     async active() {
       const docs = await accounts
-        .find({ mode, status: "activa" }, { timeoutMS: 2000 })
+        .find({ mode, status: "activa" })
         .limit(10_000)
         .toArray();
       return docs.map(toAccount);
@@ -155,14 +153,11 @@ export async function openAccountStore(
     },
     async pendingBanks() {
       const docs = await accounts
-        .find(
-          {
-            mode,
-            status: "activa",
-            "bank.status": { $in: ["por-registrar", "pendiente"] },
-          },
-          { timeoutMS: 2000 },
-        )
+        .find({
+          mode,
+          status: "activa",
+          "bank.status": { $in: ["por-registrar", "pendiente"] },
+        })
         .limit(50)
         .toArray();
       return docs.map(toAccount);

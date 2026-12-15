@@ -12,7 +12,7 @@ import {
 import type { AccountStore } from "../ports/account-store.js";
 import type { AppSessionStore } from "../ports/app-session-store.js";
 import type { DeviceStore } from "../ports/device-store.js";
-import type { OtpSender, OtpStore } from "../ports/otp-store.js";
+import type { OtpStore } from "../ports/otp-store.js";
 import type { WebLoginStore } from "../ports/web-login.js";
 import {
   clientChallengeOf,
@@ -144,33 +144,6 @@ export async function requestAppOtp(
   if (!issued) return { status: "unavailable" };
   (deps.log ?? console.info)(`OTP preview ${maskPhone(phone)}: ${code}`);
   return { ...accepted, testCode: code };
-}
-
-// ── worker: mandar el código ────────────────────────────────────────────────
-
-/**
- * Reclama un pedido, guarda el digest y manda el código. El digest se guarda
- * antes de enviar: si WhatsApp lo entrega, el código ya sirve. Devuelve true
- * si hubo trabajo (para que el bucle siga sin esperar).
- */
-export async function deliverNextOtp(deps: {
-  otp: OtpStore;
-  sender: OtpSender;
-  secret: string;
-  now: () => Date;
-}): Promise<boolean> {
-  const now = deps.now();
-  const claimed = await deps.otp.claim(now);
-  if (!claimed) return false;
-  const code = newOtpCode();
-  const issued = await deps.otp.issue(
-    claimed.requestId,
-    otpDigest(deps.secret, claimed.phone, code),
-    now,
-    new Date(now.getTime() + OTP_MS),
-  );
-  if (issued) await deps.sender.send(claimed.phone, code);
-  return true;
 }
 
 // ── Verificar código ────────────────────────────────────────────────────────

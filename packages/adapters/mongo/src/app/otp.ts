@@ -9,7 +9,8 @@ import {
 } from "@encorto/application";
 import { type Db, MongoServerError } from "mongodb";
 
-// Códigos de WhatsApp para entrar a la app (docs/api/DECISIONS.md, D2). Un
+// Códigos para entrar a la app (docs/api/DECISIONS.md, D2 y D19); desde D19
+// solo en preview, donde el api los genera y los devuelve como `testCode`. Un
 // documento por teléfono y modo: un pedido nuevo reemplaza al anterior (el
 // código viejo deja de servir). Solo se guarda el HMAC del código.
 
@@ -19,9 +20,8 @@ type OtpDoc = {
   mode: TestMode;
   phone: string;
   requestId: string;
-  status: "queued" | "processing" | "issued" | "used";
+  status: "queued" | "issued" | "used";
   createdAt: Date;
-  claimedAt?: Date;
   codeHash?: string;
   expiresAt?: Date;
   attempts: number;
@@ -29,19 +29,17 @@ type OtpDoc = {
   purgeAt: Date;
 };
 
-/** El worker solo manda pedidos recientes: un código tardío confunde. */
-const CLAIM_MS = 60_000;
+/** Un pedido solo recibe código durante su primer minuto. */
+const ISSUE_MS = 60_000;
 const RETENTION_MS = 24 * 60 * 60_000;
 const DIGEST = /^[a-f0-9]{64}$/;
-const timeoutMS = 2_000;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
   const codes = db.collection<OtpDoc>("app_otp");
   await Promise.all([
-    codes.createIndex({ requestId: 1 }, { unique: true, timeoutMS }),
-    codes.createIndex({ mode: 1, status: 1, createdAt: 1 }, { timeoutMS }),
-    codes.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
+    codes.createIndex({ requestId: 1 }, { unique: true }),
+    codes.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   const key = (phone: string) => `${mode}:${phone}`;
   return {
@@ -66,7 +64,7 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
               attempts: 0,
               purgeAt: new Date(now.getTime() + RETENTION_MS),
             },
-            $unset: { codeHash: "", expiresAt: "", claimedAt: "" },
+            $unset: { codeHash: "", expiresAt: "" },
           },
           { ...options, upsert: true },
         );
@@ -76,7 +74,7 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
           throw error;
         const prev = await codes.findOne(
           { _id: key(phone) },
-          { timeoutMS, projection: { createdAt: 1 } },
+          { projection: { createdAt: 1 } },
         );
         const wait = prev
           ? prev.createdAt.getTime() + OTP_RESEND_MS - now.getTime()
@@ -87,18 +85,6 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
         };
       }
     },
-    async claim(now) {
-      const doc = await codes.findOneAndUpdate(
-        {
-          mode,
-          status: "queued",
-          createdAt: { $gt: new Date(now.getTime() - CLAIM_MS), $lte: now },
-        },
-        { $set: { status: "processing", claimedAt: now } },
-        { ...options, sort: { createdAt: 1 }, returnDocument: "after" },
-      );
-      return doc ? { requestId: doc.requestId, phone: doc.phone } : null;
-    },
     async issue(requestId, codeHash, now, expiresAt) {
       const ttl = expiresAt.getTime() - now.getTime();
       if (!DIGEST.test(codeHash) || ttl <= 0 || ttl > OTP_MS) return false;
@@ -106,8 +92,8 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
         {
           mode,
           requestId,
-          status: { $in: ["queued", "processing"] },
-          createdAt: { $gt: new Date(now.getTime() - CLAIM_MS) },
+          status: "queued",
+          createdAt: { $gt: new Date(now.getTime() - ISSUE_MS) },
         },
         { $set: { status: "issued", codeHash, expiresAt, attempts: 0 } },
         options,
@@ -140,7 +126,7 @@ export async function openOtpStore(db: Db, mode: TestMode): Promise<OtpStore> {
           status: "invalid",
           attemptsLeft: Math.max(0, OTP_MAX_ATTEMPTS - failed.attempts),
         };
-      const doc = await codes.findOne({ _id: key(phone) }, { timeoutMS });
+      const doc = await codes.findOne({ _id: key(phone) });
       return doc?.status === "issued" &&
         doc.expiresAt &&
         doc.expiresAt > now &&

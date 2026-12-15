@@ -25,9 +25,9 @@ export type OperatorCaller = {
   businessId: string;
   role: "operator";
   phone: string;
-  via: "cookie" | "bearer";
-  /** Sesión de la app; undefined con la cookie de sesión del dashboard. */
-  sessionId?: string;
+  via: "bearer";
+  /** Sesión (`app_sessions`) del bearer. */
+  sessionId: string;
 };
 
 /** Teléfono verificado sin cuenta activa (alta en curso). Solo bearer. */
@@ -82,12 +82,6 @@ export type V1Operation = {
 export const operation = <A extends V1AuthLevel>(
   op: Extract<V1Operation, { auth: A }>,
 ): V1Operation => op as V1Operation;
-
-/** Sesión de la cookie de sesión del dashboard (businessSessions); opcional. */
-export type PanelCookieSessions = {
-  operator(req: IncomingMessage, now: Date): Promise<string | null>;
-  sameOrigin(req: IncomingMessage): boolean;
-};
 
 /**
  * Dependencias de /v1. Núcleo obligatorio (autenticación) y un bloque

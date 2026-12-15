@@ -28,7 +28,6 @@ type RequestDoc = Scope & {
   purgeAt: Date;
 };
 
-const read = { timeoutMS: 2000 };
 /** Un pedido reclamado y no cerrado vuelve a la cola tras este tiempo. */
 const LEASE_MS = 60_000;
 const RETENTION_MS = 7 * 86_400_000;
@@ -54,17 +53,10 @@ export async function openChargeRequests(
       {
         unique: true,
         partialFilterExpression: { openKey: { $type: "string" } },
-        timeoutMS: 2000,
       },
     ),
-    requests.createIndex(
-      { businessId: 1, mode: 1, status: 1, claimUntil: 1 },
-      { timeoutMS: 2000 },
-    ),
-    requests.createIndex(
-      { purgeAt: 1 },
-      { expireAfterSeconds: 0, timeoutMS: 2000 },
-    ),
+    requests.createIndex({ businessId: 1, mode: 1, status: 1, claimUntil: 1 }),
+    requests.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   return {
     async enqueueCancel({ chargeId, operatorId, now }) {
@@ -86,13 +78,13 @@ export async function openChargeRequests(
         return toRequest(doc);
       } catch (error) {
         if (!duplicate(error)) throw error;
-        const open = await requests.findOne({ ...scope, openKey }, read);
+        const open = await requests.findOne({ ...scope, openKey });
         if (!open) throw error;
         return toRequest(open);
       }
     },
     async get(id) {
-      const doc = await requests.findOne({ ...scope, _id: id }, read);
+      const doc = await requests.findOne({ ...scope, _id: id });
       return doc ? toRequest(doc) : null;
     },
     async claim(now) {

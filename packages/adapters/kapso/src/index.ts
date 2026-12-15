@@ -1,11 +1,5 @@
-export { createMediaDownloader } from "./media.js";
-export {
-  createLoginDecoder,
-  createOperatorDecoder,
-} from "./operator-decoder.js";
+export { createOperatorDecoder } from "./operator-decoder.js";
 export { operatorDirectory } from "./operator-directory.js";
-export type { KapsoOtpSenderOptions } from "./otp-sender.js";
-export { createKapsoOtpSender } from "./otp-sender.js";
 export { createPatientDecoder } from "./patient-decoder.js";
 export { createPatientOptOutDecoder } from "./patient-opt-out.js";
 export { createKapsoPatientSender } from "./patient-sender.js";

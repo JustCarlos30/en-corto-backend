@@ -17,6 +17,7 @@ import type { V1Dependencies } from "./types.js";
 
 const NOW = new Date("2026-12-14T18:00:00.000Z");
 const ORIGIN = "https://panel.example";
+const cookie = { cookie: "s=ok", origin: ORIGIN };
 const ACCESS = "a".repeat(43);
 const ID = "65a1b2c3d4e5f6a7b8c9d0e1";
 const BIZ = "c00000000000000000001";
@@ -71,10 +72,6 @@ function resources() {
   };
   const connections = {
     list: vi.fn(async () => []),
-    connect: vi.fn(async () => ({
-      url: "https://accounts.google.com/o?x",
-      binding: "bind",
-    })),
     disconnect: vi.fn(async () => "closing" as const),
   };
   const updateProfile = vi.fn(async () => account);
@@ -118,8 +115,6 @@ function resources() {
     memory: { open: async () => memory },
     connections: {
       open: async () => connections,
-      bindingCookie: (value, maxAge) =>
-        `__Host-encorto-oauth=${value}; Max-Age=${maxAge}`,
     } satisfies ConnectionsDeps,
   };
   return { deps, opened, savePatient, memory, connections, updateProfile };
@@ -148,10 +143,6 @@ async function fixture(extra: Partial<V1Dependencies>) {
     },
     V1_OPERATIONS,
     { iso: () => NOW.toISOString(), date: () => NOW },
-    {
-      operator: async (req) => (req.headers.cookie === "s=ok" ? "op-1" : null),
-      sameOrigin: (req) => req.headers.origin === ORIGIN,
-    },
   );
   const server = createServer((req, res) => {
     void route(req, res, (req.url ?? "").split("?")[0] ?? "");
@@ -168,7 +159,6 @@ const json = (body: unknown, headers: Record<string, string> = bearer) => ({
   headers: { ...headers, "content-type": "application/json" },
   body: JSON.stringify(body),
 });
-const cookie = { cookie: "s=ok", origin: ORIGIN };
 
 describe("v1 pacientes, pagos, perfil, memoria y conexiones", () => {
   it("responde 501 sin las deps de cada recurso", async () => {
@@ -292,7 +282,7 @@ describe("v1 pacientes, pagos, perfil, memoria y conexiones", () => {
       ).toBe(404);
   });
 
-  it("conexiones: con bearer lista y desconecta, pero conectar es 501", async () => {
+  it("conexiones: con bearer lista y desconecta; sin `app`, conectar es 501", async () => {
     const r = resources();
     const call = await fixture(r.deps);
     expect(
@@ -303,7 +293,6 @@ describe("v1 pacientes, pagos, perfil, memoria y conexiones", () => {
       headers: bearer,
     });
     expect(connect.status).toBe(501);
-    expect(r.connections.connect).not.toHaveBeenCalled();
     const off = await call("/v1/connections/google-calendar/disconnect", {
       method: "POST",
       headers: bearer,
@@ -320,33 +309,10 @@ describe("v1 pacientes, pagos, perfil, memoria y conexiones", () => {
     ).toBe(404);
   });
 
-  it("conexiones: con la cookie del panel conecta y ata el regreso", async () => {
+  it("la cookie del panel ya no autentica nada (D19)", async () => {
     const r = resources();
     const call = await fixture(r.deps);
-    const res = await call("/v1/connections/google-calendar/connect", {
-      method: "POST",
-      headers: cookie,
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      url: "https://accounts.google.com/o?x",
-    });
-    expect(res.headers.get("set-cookie")).toBe(
-      "__Host-encorto-oauth=bind; Max-Age=600",
-    );
-    expect(r.connections.connect).toHaveBeenCalledWith(
-      "google-calendar",
-      "op-1",
-      NOW,
-    );
-    r.connections.connect.mockResolvedValueOnce("connected" as never);
-    expect(
-      (
-        await call("/v1/connections/google-calendar/connect", {
-          method: "POST",
-          headers: cookie,
-        })
-      ).status,
-    ).toBe(409);
+    for (const path of ["/v1/me", "/v1/connections"])
+      expect((await call(path, { headers: cookie })).status).toBe(401);
   });
 });

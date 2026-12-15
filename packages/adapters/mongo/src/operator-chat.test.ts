@@ -10,7 +10,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { openBusinessAuthStore } from "./business-access/store.js";
 import { connectTemplateStore } from "./index.js";
 import { openOperatorChatStore } from "./operator-chat/store.js";
 
@@ -55,7 +54,7 @@ describe("operator chat uncertain writes", () => {
   });
 });
 
-describe("pointer replies (OPERATOR_WHATSAPP=pointer)", () => {
+describe("pointer replies (D16)", () => {
   it("opening the store (api) never touches operator_chat_pointers; the worker creates its TTL on first use", async () => {
     const used: string[] = [];
     const collections = new Map<
@@ -173,28 +172,6 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     await client?.close();
   });
 
-  async function login(
-    businessId = "a",
-    mode: "live" | "preview" = "preview",
-    operatorId = "op",
-    at = later(-60_000),
-  ) {
-    const auth = await openBusinessAuthStore(db, businessId, mode);
-    const secret = randomUUID();
-    await auth.queueLogin(operatorId, secret, at);
-    const request = await auth.claimLogin(at);
-    if (!request) throw new Error("No login fixture");
-    await auth.issueLink(
-      request.requestId,
-      `link-${secret}`,
-      at,
-      new Date(at.getTime() + 600_000),
-    );
-    expect(
-      await auth.exchangeLink(`link-${secret}`, secret, at, later(3_600_000)),
-    ).toEqual({ operatorId });
-    return { auth, secret };
-  }
   async function task(id: string, businessId = "a") {
     const store = await openOperatorChatStore(db, businessId, "preview");
     await store.enqueue(message(id), now);
@@ -204,7 +181,6 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
   }
 
   it("deduplicates atomically across deliveries and store instances, preserving the pseudonym and minimal BSON history", async () => {
-    const { secret } = await login();
     const stores = await Promise.all(
       Array.from({ length: 12 }, () =>
         openOperatorChatStore(db, "a", "preview"),
@@ -230,9 +206,8 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
       id: "same-pseudonym",
       operatorId: "op",
       command: "uso",
-      grantId: expect.any(String),
+      grantId: null,
     });
-    expect(claimed.grantId).not.toBe(secret);
     const record = await db.collection("operator_chat_commands").findOne({});
     expect(Object.keys(record ?? {}).sort()).toEqual(
       [
@@ -260,9 +235,7 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     ])
       expect(record?.[field]).toBeInstanceOf(Date);
     expect(record?.purgeAt).toEqual(later(86_400_000));
-    expect(await stores[0]?.authorized(claimed, now)).toBe(true);
     await stores[0]?.finish(claimed.id, "unknown", now);
-    expect(await stores[0]?.authorized(claimed, now)).toBe(false);
     expect(await stores[0]?.claim(later(1))).toBeNull();
     expect(await stores[0]?.enqueue(message(claimed.id), later(1))).toBe(
       "duplicate",
@@ -279,66 +252,44 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     );
   });
 
-  it("seals denial before exchange, including ambiguous same-second timestamps and legacy sessions", async () => {
+  it("never stores an operation or a grant, even with a live web session in business_auth_requests", async () => {
+    // Una sesión vigente de la operadora (formato de los grants viejos).
+    await db.collection("business_auth_requests").insertOne({
+      businessId: "a",
+      mode: "preview",
+      operatorId: "op",
+      status: "active",
+      grantId: "grant-1",
+      authenticatedAt: later(-60_000),
+      sessionExpiresAt: later(3_600_000),
+      purgeAt: later(3_600_000),
+    });
     const store = await openOperatorChatStore(db, "a", "preview");
-    await store.enqueue(message("before"), now);
-    await login("a", "preview", "op", later(500));
-    const denied = (await store.claim(later(1_000))) as ChatTask;
-    expect(denied.grantId).toBeNull();
-    expect(await store.authorized(denied, later(1_000))).toBe(false);
-    // A delayed pre-login message cannot borrow a session from that same second.
-    await store.enqueue(message("same-second"), later(1_000));
-    expect((await store.claim(later(1_000)))?.grantId).toBeNull();
-    await store.enqueue(message("after", later(1_000)), later(1_000));
-    const valid = (await store.claim(later(1_000))) as ChatTask;
-    expect(await store.authorized(valid, later(1_000))).toBe(true);
-    await db
-      .collection("business_auth_requests")
-      .updateMany({}, { $unset: { authenticatedAt: "" } });
-    expect(await store.authorized(valid, later(1_000))).toBe(false);
-    await store.enqueue(message("legacy", later(2_000)), later(2_000));
-    expect((await store.claim(later(2_000)))?.grantId).toBeNull();
-  });
-
-  it("rejects expired and revoked grants and never revives a sealed grant after reauthentication", async () => {
-    const { auth, secret } = await login();
-    const { store, task: claimed } = await task("m");
-    expect(await store.authorized(claimed, now)).toBe(true);
-    await db
-      .collection("business_auth_requests")
-      .updateMany({}, { $set: { sessionExpiresAt: now } });
-    expect(await store.authorized(claimed, now)).toBe(false);
-    await auth.revoke(secret);
-    await login("a", "preview", "op", now);
-    expect(await store.authorized(claimed, now)).toBe(false);
-    expect(await store.authorized({ ...claimed, grantId: secret }, now)).toBe(
-      false,
+    await store.enqueue(
+      {
+        ...message("cep"),
+        command: "operacion",
+        operation: {
+          kind: "media",
+          mediaId: "media-1",
+          mediaType: "document",
+          caption: "CEP 0123456789abcdef",
+        },
+      },
+      now,
     );
+    const claimed = await store.claim(now);
+    expect(claimed).toEqual({
+      id: "cep",
+      operatorId: "op",
+      command: "operacion",
+      grantId: null,
+    });
+    const record = await db.collection("operator_chat_commands").findOne({});
+    expect(record).not.toHaveProperty("operation");
   });
 
-  it.each(["browser", "chat"])(
-    "%s logout revokes prior same-operator sessions only, across neither business nor mode",
-    async (kind) => {
-      const old = await login();
-      const current = await login("a", "preview", "op", now);
-      const other = await login("a", "preview", "other");
-      const tenant = await login("b");
-      const live = await login("a", "live");
-      const { store, task: claimed } = await task("logout");
-      if (kind === "browser") await current.auth.revoke(current.secret);
-      else await store.signOut(claimed, now);
-      for (const session of [old, current])
-        expect(await session.auth.session(session.secret, now)).toBeNull();
-      for (const session of [other, tenant, live])
-        expect(await session.auth.session(session.secret, now)).not.toBeNull();
-      expect(await store.authorized(claimed, now)).toBe(false);
-      await login("a", "preview", "op", later(60_000));
-      expect(await store.authorized(claimed, later(60_000))).toBe(false);
-    },
-  );
-
-  it("isolates grants, queue, task identity and finalization by tenant and mode", async () => {
-    await login();
+  it("isolates queue, task identity and finalization by tenant and mode", async () => {
     const { store, task: claimed } = await task("m");
     for (const [businessId, mode] of [
       ["b", "preview"],
@@ -346,19 +297,15 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     ] as const) {
       const other = await openOperatorChatStore(db, businessId, mode);
       expect(await other.claim(now)).toBeNull();
-      expect(await other.authorized(claimed, now)).toBe(false);
-      await other.signOut(claimed, now);
       await other.finish(claimed.id, "denied", now);
       await other.enqueue(message("m"), now);
-      expect((await other.claim(now))?.grantId).toBeNull();
+      expect((await other.claim(now))?.id).toBe("m");
     }
-    expect(await store.authorized(claimed, now)).toBe(true);
-    expect(
-      await store.authorized({ ...claimed, operatorId: "other" }, now),
-    ).toBe(false);
-    expect(await store.authorized({ ...claimed, command: "salir" }, now)).toBe(
-      false,
-    );
+    await store.finish(claimed.id, "done", now);
+    const record = await db
+      .collection("operator_chat_commands")
+      .findOne({ businessId: "a", mode: "preview", messageKey: "m" });
+    expect(record?.status).toBe("done");
   });
 
   it("pointer reservations: once per window, per tenant, concurrent-safe", async () => {

@@ -11,7 +11,6 @@ export function createTemplateClient(uri: string, live: boolean): MongoClient {
       serverSelectionTimeoutMS: 2_000,
       connectTimeoutMS: 2_000,
       socketTimeoutMS: 2_000,
-      timeoutMS: 2_000,
     });
   } catch {
     // Parse errors can include credentials or arbitrary URI option values.

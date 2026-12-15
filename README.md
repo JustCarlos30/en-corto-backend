@@ -3,8 +3,8 @@
 API y worker de En Corto, más el núcleo compartido (dominio, casos de uso y adaptadores). Parte del monorepo [en-corto](https://github.com/JustCarlos30/en-corto) (submodule `backend/`).
 
 ```
-apps/api        servidor HTTP: /v1 (app y dashboard), webhooks de Kapso y pey, login con Google (cookie del dashboard), /conectar, /health
-apps/worker     loop sobre Mongo: cobros, CEP, asistente (Claude), chat de la app, push, eventos, flujo de cita del paciente por WhatsApp
+apps/api        servidor HTTP: /v1 (app y dashboard), webhooks de Kapso y pey, login con Google (código de canje, D19), regreso de OAuth del calendario, /health
+apps/worker     loop sobre Mongo: cobros, asistente (Claude), chat de la app, push, eventos, flujo de cita del paciente por WhatsApp
 packages/
   domain        tipos y reglas puras (cobros, dinero, plantillas)
   application   casos de uso y puertos; la lógica vive aquí, una sola vez

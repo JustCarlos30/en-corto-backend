@@ -113,7 +113,7 @@ type ConversationDoc = Scope & {
   expiresAt: Date;
 };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openAssistantStore(
   db: Db,

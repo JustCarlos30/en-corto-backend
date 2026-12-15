@@ -147,7 +147,7 @@ export type AssistantDeps = {
   /** Calendario conectado que acepta citas aprobadas (ADR 0018). */
   calendar?: CalendarWriter;
   /**
-   * Manda a la propia operadora su enlace de un uso para conectar una
+   * Le indica a la propia operadora dónde conectar (Conexiones en Ajustes) una
    * herramienta. No necesita «Sí»: autoriza ella misma después, en el proveedor.
    */
   connect?: (provider: ConnectionProvider) => Promise<string>;

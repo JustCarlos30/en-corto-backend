@@ -5,7 +5,6 @@ import type {
   BankRegistrationStore,
   BankRetryWriter,
   BusinessAuthStore,
-  BusinessUsage,
   ChargeRequestQueue,
   ChargeRequestWorker,
   ConnectionCloseQueue,
@@ -36,7 +35,6 @@ import { OPEN_STEPS } from "./payments/flow.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
 import { templateStore } from "./templates/store.js";
-import { templateUsage } from "./templates/usage.js";
 import { openWebLoginStore } from "./web-login/store.js";
 
 type Tenant = { businessId: string; mode: TestMode };
@@ -57,7 +55,6 @@ export async function connectTemplateStore(
     openReplyStore: () => Promise<TestReplyStore>;
     openBusinessAuthStore: () => Promise<BusinessAuthStore>;
     openOperatorChatStore: () => Promise<OperatorChatStore>;
-    usage: () => Promise<BusinessUsage>;
     close: () => Promise<void>;
     openPaymentStore: () => Promise<PaymentStore>;
     openAssistantStore: () => Promise<AssistantStore>;
@@ -164,7 +161,6 @@ export async function connectTemplateStore(
           { mode: configuredTenant.mode, $or: or },
           {
             projection: { _id: 0, businessId: 1, operatorId: 1 },
-            timeoutMS: 2000,
           },
         );
       return doc ?? undefined;
@@ -248,7 +244,6 @@ export async function connectTemplateStore(
             {
               sort: { "flow.updatedAt": -1 },
               projection: { _id: 0, businessId: 1 },
-              timeoutMS: 2000,
             },
           );
         return doc?.businessId;
@@ -296,7 +291,7 @@ export async function connectTemplateStore(
           .updateMany(
             { mode: configuredTenant.mode, phone },
             { $set: { consent: false, reminders: false, updatedAt: now } },
-            { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+            { writeConcern: { w: "majority" } },
           );
       },
       forBusiness: (businessId) => {
@@ -313,7 +308,6 @@ export async function connectTemplateStore(
         return stores;
       },
       store: templateStore(collection, configuredTenant),
-      usage: () => templateUsage(db, collection, configuredTenant),
       close: () => client.close(),
     };
   } catch {

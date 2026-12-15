@@ -3,9 +3,8 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { businessSessions } from "./business-access.js";
+import { sameOriginGuard } from "./business-access.js";
 import { HttpError, replyFailure } from "./http/respond.js";
-import { authRoute } from "./http/routes/auth.js";
 import { connectionsRoute } from "./http/routes/connections.js";
 import { healthRoute } from "./http/routes/health.js";
 import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
@@ -47,33 +46,30 @@ export function createApi(deps: ApiDependencies) {
   }
   const clock = createClock(deps);
   const routes: Route[] = [peyWebhookRoute(deps, clock)];
-  // Sin login con Google no hay forma de validar una sesión abierta con
-  // Google: businessSessions la rechaza (ADR 0020).
-  const sessions = deps.business
-    ? businessSessions(deps.business, deps.mode, deps.webLogin?.owner)
+  // Valida el origen público aunque no haya login: un error de configuración
+  // se ve al arrancar.
+  const sameOrigin = deps.business
+    ? sameOriginGuard(deps.business.origin, deps.mode)
     : undefined;
-  // /v1 solo existe si la composición lo pide; acepta la cookie de sesión
-  // (dashboard en /app/) cuando hay business, y siempre el bearer de la app.
-  if (deps.v1) routes.push(v1Route(deps.v1, V1_OPERATIONS, clock, sessions));
+  // /v1 solo existe si la composición lo pide; solo con bearer (D19).
+  if (deps.v1) routes.push(v1Route(deps.v1, V1_OPERATIONS, clock));
   // API_V1=on pero sus colecciones no abrieron: /v1 responde 503 y lo demás
   // (webhooks de pey y Kapso, login) sigue arriba.
   else if (deps.v1Unavailable) routes.push(v1UnavailableRoute());
-  if (deps.business && sessions) {
-    routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
+  if (deps.business && sameOrigin) {
+    routes.push(portalAssetsRoute());
     if (deps.webLogin)
       routes.push(
         loginRoute(
           deps.business,
           deps.webLogin,
-          sessions,
+          sameOrigin,
           clock,
           deps.trustProxyHops ?? 0,
         ),
       );
     if (deps.connections)
-      routes.push(
-        connectionsRoute(deps.business, deps.connections, sessions, clock),
-      );
+      routes.push(connectionsRoute(deps.connections, clock));
   }
   routes.push(
     healthRoute(deps),

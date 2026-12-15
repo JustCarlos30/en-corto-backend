@@ -65,15 +65,9 @@ describe("Mongo reply store driver contract", () => {
     expect(a).toBe(b);
     expect(fake.constructor).toHaveBeenCalledTimes(1);
     expect(fake.replies.createIndex.mock.calls).toEqual([
-      [
-        { scope: 1, deliveryKey: 1 },
-        { unique: true, timeoutMS: 2_000 },
-      ],
-      [
-        { scope: 1, messageKey: 1 },
-        { unique: true, timeoutMS: 2_000 },
-      ],
-      [{ scope: 1, sentAt: -1 }, { timeoutMS: 2_000 }],
+      [{ scope: 1, deliveryKey: 1 }, { unique: true }],
+      [{ scope: 1, messageKey: 1 }, { unique: true }],
+      [{ scope: 1, sentAt: -1 }],
     ]);
     await connection.close();
     expect(fake.close).toHaveBeenCalledTimes(1);
@@ -90,7 +84,7 @@ describe("Mongo reply store driver contract", () => {
     expect(fake.replies.insertOne).toHaveBeenCalledTimes(1);
     expect(fake.replies.insertOne).toHaveBeenCalledWith(
       { ...record, sentAt: new Date(record.sentAt) },
-      { timeoutMS: 2_000, writeConcern: { w: "majority" } },
+      { writeConcern: { w: "majority" } },
     );
     expect(fake.replies.findOne).not.toHaveBeenCalled();
   });
@@ -143,7 +137,6 @@ describe("Mongo reply store driver contract", () => {
       {
         sort: { sentAt: -1 },
         projection: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 },
-        timeoutMS: 2_000,
       },
     );
     fake.replies.findOne.mockResolvedValueOnce(null);
@@ -185,7 +178,7 @@ describe("Mongo reply store driver contract", () => {
         businessId: "a",
         mode: "live",
       },
-      { timeoutMS: 2_000, writeConcern: { w: "majority" } },
+      { writeConcern: { w: "majority" } },
     );
     fake.replies.aggregate.mockReturnValue({
       next: async () => ({
@@ -199,21 +192,18 @@ describe("Mongo reply store driver contract", () => {
       sentAt: new Date(record.sentAt).toISOString(),
       receivedAt: record.receivedAt,
     });
-    expect(fake.replies.aggregate).toHaveBeenCalledWith(
-      [
-        { $match: { scope: record.scope, businessId: "a", mode: "live" } },
-        {
-          $set: {
-            sentAt: { $toDate: "$sentAt" },
-            receivedAt: { $toDate: "$receivedAt" },
-          },
+    expect(fake.replies.aggregate).toHaveBeenCalledWith([
+      { $match: { scope: record.scope, businessId: "a", mode: "live" } },
+      {
+        $set: {
+          sentAt: { $toDate: "$sentAt" },
+          receivedAt: { $toDate: "$receivedAt" },
         },
-        { $sort: { sentAt: -1, receivedAt: -1, _id: -1 } },
-        { $limit: 1 },
-        { $project: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 } },
-      ],
-      { timeoutMS: 2_000 },
-    );
+      },
+      { $sort: { sentAt: -1, receivedAt: -1, _id: -1 } },
+      { $limit: 1 },
+      { $project: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 } },
+    ]);
     fake.replies.aggregate.mockReturnValue({ next: async () => null });
     expect(await store.latest(record.scope)).toBeNull();
   });
@@ -228,8 +218,8 @@ describe("Mongo reply store driver contract", () => {
       return {
         documents,
         createIndex: vi.fn(
-          async (keys: Document, options: { unique?: boolean }) => {
-            if (options.unique) uniqueIndexes.push(Object.keys(keys));
+          async (keys: Document, options?: { unique?: boolean }) => {
+            if (options?.unique) uniqueIndexes.push(Object.keys(keys));
           },
         ),
         insertOne: vi.fn(async (doc: Document) => {
@@ -326,16 +316,20 @@ describe("Mongo reply store driver contract", () => {
     });
     expect(tenants.createIndex).toHaveBeenCalledWith(
       { businessId: 1, mode: 1, scope: 1, deliveryKey: 1 },
-      { unique: true, timeoutMS: 2_000 },
+      { unique: true },
     );
     expect(tenants.createIndex).toHaveBeenCalledWith(
       { businessId: 1, mode: 1, scope: 1, messageKey: 1 },
-      { unique: true, timeoutMS: 2_000 },
+      { unique: true },
     );
-    expect(tenants.createIndex).toHaveBeenCalledWith(
-      { businessId: 1, mode: 1, scope: 1, sentAt: -1, receivedAt: -1, _id: -1 },
-      { timeoutMS: 2_000 },
-    );
+    expect(tenants.createIndex).toHaveBeenCalledWith({
+      businessId: 1,
+      mode: 1,
+      scope: 1,
+      sentAt: -1,
+      receivedAt: -1,
+      _id: -1,
+    });
     expect(legacy.createIndex).toHaveBeenCalledTimes(3);
     expect(legacy.createIndex.mock.calls.map(([keys]) => keys)).toEqual([
       { scope: 1, deliveryKey: 1 },

@@ -31,8 +31,7 @@ type ChatDoc = {
 /** Tope por mensaje guardado; las respuestas largas se recortan. */
 export const CHAT_STORED_CHARS = 8000;
 const RETENTION_MS = CHAT_RETENTION_DAYS * 86_400_000;
-const timeoutMS = 2_000;
-const writeOptions = { timeoutMS, writeConcern: { w: "majority" as const } };
+const writeOptions = { writeConcern: { w: "majority" as const } };
 const ROLES = new Set(["operadora", "asistente"]);
 const CHANNELS = new Set(["whatsapp", "app"]);
 const STATUSES = new Set(["queued", "done", "failed"]);
@@ -45,22 +44,15 @@ export async function openChatHistoryStore(
     throw new Error("Invalid chat history scope");
   const collection = db.collection<ChatDoc>("chat_messages");
   await Promise.all([
-    collection.createIndex(
-      { businessId: 1, mode: 1, operatorId: 1, _id: -1 },
-      { timeoutMS },
-    ),
+    collection.createIndex({ businessId: 1, mode: 1, operatorId: 1, _id: -1 }),
     collection.createIndex(
       { businessId: 1, mode: 1, operatorId: 1, clientId: 1 },
       {
         unique: true,
         partialFilterExpression: { clientId: { $type: "string" } },
-        timeoutMS,
       },
     ),
-    collection.createIndex(
-      { purgeAt: 1 },
-      { expireAfterSeconds: 0, timeoutMS },
-    ),
+    collection.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
 
   const view = (doc: ChatDoc): ChatMessage => ({
@@ -123,15 +115,12 @@ export async function openChatHistoryStore(
       } catch (error) {
         if (!(error instanceof MongoServerError && error.code === 11000))
           throw error;
-        const found = await collection.findOne(
-          {
-            businessId: doc.businessId,
-            mode,
-            operatorId: doc.operatorId,
-            clientId,
-          },
-          { timeoutMS },
-        );
+        const found = await collection.findOne({
+          businessId: doc.businessId,
+          mode,
+          operatorId: doc.operatorId,
+          clientId,
+        });
         if (!found) throw error;
         return { message: view(found), created: false };
       }
@@ -161,7 +150,7 @@ export async function openChatHistoryStore(
             operatorId,
             ...(before ? { _id: { $lt: new ObjectId(before) } } : {}),
           },
-          { sort: { _id: -1 }, limit: limit + 1, timeoutMS },
+          { sort: { _id: -1 }, limit: limit + 1 },
         )
         .toArray();
       const page = docs.slice(0, limit).map(view);

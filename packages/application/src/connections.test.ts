@@ -1,14 +1,14 @@
-import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatTask, PaymentGateway, PaymentStore } from "./index.js";
 import {
   type AssistantStore,
   accessToken,
+  CONNECT_FROM_SETTINGS,
   type ConnectionStore,
-  completeConnection,
   connectionAad,
   disconnect,
   executeAssistantOperation,
+  finishConnection,
   type McpCaller,
   mcpCalendarWriter,
   mcpSkills,
@@ -16,14 +16,11 @@ import {
   type Planner,
   parseOperation,
   planFromMessage,
-  requestConnection,
   type StoredConnection,
-  startConnection,
   type TokenCipher,
 } from "./index.js";
 
 const now = new Date("2026-12-09T15:00:00Z");
-const later = (ms: number) => new Date(now.getTime() + ms);
 
 function memoryStore() {
   type Req = {
@@ -53,20 +50,6 @@ function memoryStore() {
       if (!r) return null;
       Object.assign(r, pending, { status: "started" });
       return { provider: r.provider };
-    },
-    async complete(stateHash, bindingHash, at) {
-      const r = requests.find(
-        (x) =>
-          x.stateHash === stateHash &&
-          x.bindingHash === bindingHash &&
-          x.status === "started" &&
-          x.expiresAt > at,
-      );
-      if (!r?.verifier) return null;
-      const verifier = r.verifier;
-      r.status = "done";
-      Object.assign(r, { verifier: "" });
-      return { operatorId: r.operatorId, provider: r.provider, verifier };
     },
     async save(c) {
       connection = c;
@@ -130,96 +113,33 @@ function fakeGoogle(overrides: Partial<OAuthProvider> = {}) {
   return provider;
 }
 
-const linkFrom = (text: string) => /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-const stateFrom = (url: string) => new URL(url).searchParams.get("state") ?? "";
-
 async function connectFlow(provider = fakeGoogle()) {
   const m = memoryStore();
-  const providers = new Map([[provider.provider, provider]]);
-  const text = await requestConnection({
-    store: m.store,
-    provider: "google-calendar",
-    operatorId: "op",
-    origin: "https://empresa.example",
-    now,
-  });
-  const token = linkFrom(text);
-  const started = await startConnection({
-    store: m.store,
-    providers,
-    token,
-    operatorId: "op",
-    now,
-  });
-  const complete = (state: string, binding: string, at = now) =>
-    completeConnection({
-      store: m.store,
-      providers,
+  // Canje con PKCE (el regreso de la app o el dashboard, D8, termina aquí).
+  const complete = (target = { store: m.store, businessId: "b" }) =>
+    finishConnection({
+      provider,
+      target,
       cipher,
-      businessId: "b",
       mode: "live",
-      state,
-      binding,
+      operatorId: "op",
+      verifier: "pkce-verifier",
       code: "auth-code",
-      hasOperator: (id) => id === "op",
-      now: at,
+      now,
     });
-  return { m, provider, providers, text, token, started, complete };
+  return { m, provider, complete };
 }
 
 describe("conectar con OAuth", () => {
-  it("el enlace solo se guarda como hash y sirve una vez a la misma operadora", async () => {
-    const f = await connectFlow();
-    expect(f.text).toContain("https://empresa.example/conectar#");
-    expect(f.m.requests[0]?.tokenHash).toBe(
-      createHash("sha256").update(f.token).digest("hex"),
-    );
-    expect(JSON.stringify(f.m.requests)).not.toContain(f.token);
-    expect(f.started?.url).toContain("code_challenge=");
-    const again = await startConnection({
-      store: f.m.store,
-      providers: f.providers,
-      token: f.token,
-      operatorId: "op",
-      now,
-    });
-    expect(again).toBeNull();
+  it("Conectar calendario en el chat manda a Conexiones, sin enlace", () => {
+    const text = CONNECT_FROM_SETTINGS("google-calendar");
+    expect(text).toContain("Conexiones");
+    expect(text).not.toMatch(/conectar#|https?:/);
   });
 
-  it("otra operadora o un enlace vencido no inician la conexión", async () => {
-    const m = memoryStore();
-    const providers = new Map([["google-calendar" as const, fakeGoogle()]]);
-    const token = linkFrom(
-      await requestConnection({
-        store: m.store,
-        provider: "google-calendar",
-        operatorId: "op",
-        origin: "https://e.example",
-        now,
-      }),
-    );
-    for (const [operatorId, at] of [
-      ["op2", now],
-      ["op", later(600_001)],
-    ] as const)
-      expect(
-        await startConnection({
-          store: m.store,
-          providers,
-          token,
-          operatorId,
-          now: at,
-        }),
-      ).toBeNull();
-  });
-
-  it("el regreso exige state + cookie de vínculo, guarda cifrado y no se repite", async () => {
+  it("guarda la conexión cifrada con el consultorio y canjea con el verificador", async () => {
     const f = await connectFlow();
-    const state = stateFrom(f.started?.url ?? "");
-    const binding = f.started?.binding ?? "";
-    expect(await f.complete(state, "x".repeat(43))).toBe("rejected");
-    expect(await f.complete(state, binding)).toBe("connected");
-    expect(await f.complete(state, binding)).toBe("rejected");
+    expect(await f.complete()).toBe("connected");
     const saved = f.m.connection();
     expect(saved).toMatchObject({
       status: "active",
@@ -227,11 +147,10 @@ describe("conectar con OAuth", () => {
       connectedBy: "op",
     });
     expect(JSON.stringify(saved)).not.toContain("refresh-secret");
-    expect(f.provider.exchange).toHaveBeenCalledTimes(1);
-    const verifier = vi.mocked(f.provider.exchange).mock.calls[0]?.[1] ?? "";
-    expect(
-      new URL(f.started?.url ?? "").searchParams.get("code_challenge"),
-    ).toBe(createHash("sha256").update(verifier).digest("base64url"));
+    expect(f.provider.exchange).toHaveBeenCalledWith(
+      "auth-code",
+      "pkce-verifier",
+    );
     // Un ciphertext de otra empresa no se descifra.
     await expect(
       cipher.open(
@@ -244,24 +163,9 @@ describe("conectar con OAuth", () => {
   it("con varios consultorios, la conexión queda en el de quien la pidió", async () => {
     const f = await connectFlow();
     const own = memoryStore();
-    const tenant = vi.fn(async (operatorId: string) =>
-      operatorId === "op" ? { store: own.store, businessId: "c-propio" } : null,
+    expect(await f.complete({ store: own.store, businessId: "c-propio" })).toBe(
+      "connected",
     );
-    const result = await completeConnection({
-      store: f.m.store,
-      providers: f.providers,
-      cipher,
-      businessId: "b",
-      mode: "live",
-      state: stateFrom(f.started?.url ?? ""),
-      binding: f.started?.binding ?? "",
-      code: "auth-code",
-      hasOperator: (id) => id === "op",
-      tenant,
-      now,
-    });
-    expect(result).toBe("connected");
-    expect(tenant).toHaveBeenCalledWith("op");
     // La plataforma no guarda el token; el consultorio propio sí, ligado a él.
     expect(f.m.connection()).toBeNull();
     const saved = own.connection();
@@ -274,26 +178,6 @@ describe("conectar con OAuth", () => {
     ).resolves.toBe("refresh-secret");
   });
 
-  it("sin consultorio para la operadora, el regreso se rechaza sin pedir tokens", async () => {
-    const f = await connectFlow();
-    expect(
-      await completeConnection({
-        store: f.m.store,
-        providers: f.providers,
-        cipher,
-        businessId: "b",
-        mode: "live",
-        state: stateFrom(f.started?.url ?? ""),
-        binding: f.started?.binding ?? "",
-        code: "auth-code",
-        hasOperator: () => true,
-        tenant: async () => null,
-        now,
-      }),
-    ).toBe("rejected");
-    expect(f.provider.exchange).not.toHaveBeenCalled();
-  });
-
   it("rechaza y revoca si el proveedor concede scopes de más", async () => {
     const provider = fakeGoogle({
       exchange: vi.fn(async () => ({
@@ -303,12 +187,7 @@ describe("conectar con OAuth", () => {
       })),
     });
     const f = await connectFlow(provider);
-    expect(
-      await f.complete(
-        stateFrom(f.started?.url ?? ""),
-        f.started?.binding ?? "",
-      ),
-    ).toBe("rejected");
+    expect(await f.complete()).toBe("rejected");
     expect(provider.revoke).toHaveBeenCalledWith("r");
     expect(f.m.connection()).toBeNull();
   });
@@ -318,7 +197,7 @@ describe("conectar con OAuth", () => {
       refresh: vi.fn(async () => "invalid" as const),
     });
     const f = await connectFlow(provider);
-    await f.complete(stateFrom(f.started?.url ?? ""), f.started?.binding ?? "");
+    await f.complete();
     const base = {
       store: f.m.store,
       provider,
@@ -333,7 +212,7 @@ describe("conectar con OAuth", () => {
 
   it("desconectar revoca ante el proveedor y borra el token", async () => {
     const f = await connectFlow();
-    await f.complete(stateFrom(f.started?.url ?? ""), f.started?.binding ?? "");
+    await f.complete();
     const text = await disconnect({
       store: f.m.store,
       provider: f.provider,

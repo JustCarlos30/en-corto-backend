@@ -11,8 +11,7 @@ type ExchangeWindow = {
 };
 
 const MINUTE_MS = 60_000;
-const timeoutMS = 2_000;
-const writeOptions = { timeoutMS, writeConcern: { w: "majority" as const } };
+const writeOptions = { writeConcern: { w: "majority" as const } };
 
 export async function openBusinessExchangeLimit(
   db: Db,
@@ -23,12 +22,9 @@ export async function openBusinessExchangeLimit(
   await Promise.all([
     collection.createIndex(
       { businessId: 1, mode: 1, minute: 1 },
-      { unique: true, timeoutMS },
+      { unique: true },
     ),
-    collection.createIndex(
-      { purgeAt: 1 },
-      { expireAfterSeconds: 0, timeoutMS },
-    ),
+    collection.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
 
   return async (peerKey, now, limits) => {

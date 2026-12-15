@@ -1,19 +1,15 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type GoogleLoginResult,
   validClientChallenge,
 } from "@encorto/application";
-import type {
-  BusinessApiAccess,
-  businessSessions,
-} from "../../business-access.js";
+import type { BusinessApiAccess } from "../../business-access.js";
 import { readRawBody } from "../body.js";
 import { clientIp, proxyFallbackWarning } from "../client-ip.js";
 import { HttpError, reply } from "../respond.js";
 import { throttledSignal } from "../throttle.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
 
-type Sessions = ReturnType<typeof businessSessions>;
 type WebLogin = NonNullable<ApiDependencies["webLogin"]>;
 type Signal = "web_login_limited" | "web_login_unavailable";
 
@@ -132,7 +128,8 @@ async function startBody(raw: Buffer): Promise<true | undefined> {
 export function loginRoute(
   business: BusinessApiAccess,
   login: WebLogin,
-  sessions: Sessions,
+  /** `Origin` exacto del dashboard (POST /login/start). */
+  sameOrigin: (req: IncomingMessage) => boolean,
   clock: Clock,
   /** Proxies de confianza delante del api (TRUST_PROXY_HOPS). */
   trustProxyHops = 0,
@@ -155,7 +152,7 @@ export function loginRoute(
   return async (req, res, path) => {
     if (req.method === "POST" && path === "/login/start") {
       // El origen se comprueba antes de leer cualquier cuerpo.
-      if (!sessions.sameOrigin(req)) throw new HttpError(403);
+      if (!sameOrigin(req)) throw new HttpError(403);
       const body = await startBody(await readRawBody(req, START_BODY_LIMIT));
       if (!body) throw new HttpError(400);
       const at = clock.date();
@@ -234,19 +231,8 @@ export function loginRoute(
         );
         return true;
       }
-      // Compatibilidad con el dashboard ya desplegado: una operadora que entra
-      // desde /app/ también recibe la cookie de sesión de siempre. Si no se
-      // puede abrir, el código de canje basta.
-      let session: string | null = null;
-      if (client === "dashboard" && result.scope === "operator")
-        session = await sessions
-          .open(result.operatorId, clock.date(), result.identity)
-          .catch(() => null);
-      redirect(
-        res,
-        destination(client, { code: result.code }),
-        session ? [session, ...clear] : clear,
-      );
+      // Solo el código de canje: ya no hay cookie de sesión web (D19).
+      redirect(res, destination(client, { code: result.code }), clear);
       return true;
     }
     return false;

@@ -5,7 +5,6 @@ import {
   appTokenDigest,
   clientChallengeOf,
   confirmAppSignup,
-  deliverNextOtp,
   exchangeCodeDigest,
   exchangeGoogleCode,
   type IdentityDeps,
@@ -116,7 +115,7 @@ describe("pedir código", () => {
     expect(await requestAppOtp(deps, PHONE, now)).toEqual({
       status: "disabled",
     });
-    expect(await deps.otp.claim(now)).toBeNull();
+    expect(deps.otp.rows.size).toBe(0);
     expect(deps.log).not.toHaveBeenCalled();
   });
 
@@ -134,22 +133,6 @@ describe("pedir código", () => {
     expect(
       await requestAppOtp(deps, PHONE, new Date(now.getTime() + 20_000)),
     ).toEqual({ status: "throttled", retryAfterSeconds: 40 });
-  });
-});
-
-describe("worker: mandar código", () => {
-  it("reclama, guarda el digest y manda la plantilla una vez", async () => {
-    const otp = memoryOtp();
-    await otp.request(PHONE, now);
-    const send = vi.fn(async () => "accepted" as const);
-    const deps = { otp, sender: { send }, secret: SECRET, now: () => now };
-    expect(await deliverNextOtp(deps)).toBe(true);
-    expect(await deliverNextOtp(deps)).toBe(false);
-    const [phone, code] = send.mock.calls[0] as unknown as [string, string];
-    expect(phone).toBe(PHONE);
-    expect(
-      await otp.verify(PHONE, otpDigest(SECRET, PHONE, code), now),
-    ).toEqual({ status: "ok" });
   });
 });
 

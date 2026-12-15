@@ -28,8 +28,6 @@ export const APP_RATE_RULES: Readonly<Record<string, readonly RateRule[]>> = {
 
 type WindowDoc = { _id: string; count: number; purgeAt: Date };
 
-const timeoutMS = 2_000;
-
 /**
  * `limiter(bucket, key, now)` → 0 si se permite; si no, segundos hasta que
  * abra la ventana más lenta que se pasó. Cada intento cuenta, también los
@@ -43,10 +41,7 @@ export async function openAppLimiter(
 ): Promise<(bucket: string, key: string, now: Date) => Promise<number>> {
   if (Buffer.byteLength(secret) < 16) throw new Error("Invalid rate secret");
   const windows = db.collection<WindowDoc>("app_rate_limits");
-  await windows.createIndex(
-    { purgeAt: 1 },
-    { expireAfterSeconds: 0, timeoutMS },
-  );
+  await windows.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 });
   const fallback = rules.default ?? APP_RATE_RULES.default ?? [];
   return async (bucket, key, now) => {
     if (
@@ -70,7 +65,7 @@ export async function openAppLimiter(
             $inc: { count: 1 },
             $setOnInsert: { purgeAt: new Date(end + MINUTE) },
           },
-          { upsert: true, returnDocument: "after", timeoutMS },
+          { upsert: true, returnDocument: "after" },
         );
       let doc: WindowDoc | null;
       try {

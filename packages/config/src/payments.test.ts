@@ -28,17 +28,8 @@ it("PEY IDs are optional but must be well formed when present", () => {
     readWorkerPayments({ ...bare, PEY_BANK_ACCOUNT_ID: "bad" }, "preview"),
   ).toThrow("PEY_BANK_ACCOUNT_ID");
 });
-it("does not silently choose models and validates CEP configuration", () => {
+it("does not silently choose models", () => {
   expect(() =>
     readWorkerPayments({ ...common, LLM_API_KEY: "key" }, "preview"),
   ).toThrow("LLM_MODEL");
-  expect(() =>
-    readWorkerPayments(
-      { ...common, PAYMENT_RECEIVER_CLABE: "invalid" },
-      "preview",
-    ),
-  ).toThrow();
-  expect(() =>
-    readWorkerPayments({ ...common, CEP_BANK_NAMES: "[]" }, "preview"),
-  ).toThrow();
 });

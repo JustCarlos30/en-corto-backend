@@ -235,7 +235,6 @@ async function main() {
               chat: await mongo.openOperatorChatStore(),
               validDelivery: (raw, headers) =>
                 validKapsoSignature(raw, headers, business.secret),
-              store: authStore,
               reserveExchange: createExchangeGate(
                 authStore,
                 business.secret,
@@ -245,27 +244,7 @@ async function main() {
           }
         : {}),
       ...(business && operators && connectionsConfig && requests
-        ? {
-            connections: createApiConnections(
-              connectionsConfig,
-              requests,
-              business,
-              cfg.mode,
-              (id) => registry?.has(id) ?? operators.has(id),
-              // Cuenta propia → su consultorio; operadora fija → plataforma.
-              async (operatorId) => {
-                const owner = registry?.get(operatorId)?.businessId;
-                return owner && owner !== business.businessId
-                  ? {
-                      store: await mongo
-                        .forBusiness(owner)
-                        .openConnectionStore(),
-                      businessId: owner,
-                    }
-                  : { store: requests, businessId: business.businessId };
-              },
-            ),
-          }
+        ? { connections: createApiConnections(requests, business.origin) }
         : {}),
       ...(webLogin ? { webLogin } : {}),
       ...(cfg.token ? { token: cfg.token } : {}),

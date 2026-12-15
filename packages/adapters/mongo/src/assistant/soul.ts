@@ -14,7 +14,7 @@ type SoulDoc = Scope &
     updatedBy: string;
   };
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 
 /**
  * Alma del equipo (colección business_soul, D18): un documento por
@@ -29,10 +29,7 @@ export async function openBusinessSoul(
   const _id = JSON.stringify([scope.businessId, scope.mode]);
   return {
     async get() {
-      const doc = await souls.findOne(
-        { _id, ...scope },
-        { timeoutMS: options.timeoutMS },
-      );
+      const doc = await souls.findOne({ _id, ...scope });
       if (!doc) return null;
       // Lo guardado se revisa igual que lo que llega: un documento que no
       // cumple el contrato no llega ni a la API ni al asistente.

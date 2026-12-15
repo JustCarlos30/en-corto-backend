@@ -68,8 +68,7 @@ type IdentityDoc = Scope & {
 
 const REQUEST_RETENTION_MS = 86_400_000;
 const AUDIT_RETENTION_MS = 30 * 86_400_000;
-const timeoutMS = 2_000;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openWebLoginStore(
   db: Db,
@@ -88,31 +87,27 @@ export async function openWebLoginStore(
       {
         unique: true,
         partialFilterExpression: { stateHash: { $type: "string" } },
-        timeoutMS,
       },
     ),
-    requests.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0, timeoutMS }),
+    requests.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
     // Una identidad Google = una operadora; una operadora = una identidad activa.
     identities.createIndex(
       { businessId: 1, mode: 1, sub: 1 },
-      { unique: true, partialFilterExpression: active, timeoutMS },
+      { unique: true, partialFilterExpression: active },
     ),
     identities.createIndex(
       { businessId: 1, mode: 1, operatorId: 1 },
-      { unique: true, partialFilterExpression: active, timeoutMS },
+      { unique: true, partialFilterExpression: active },
     ),
-    identities.createIndex(
-      { businessId: 1, mode: 1, operatorId: 1, status: 1, createdAt: -1 },
-      { timeoutMS },
-    ),
-    identities.createIndex(
-      { businessId: 1, mode: 1, status: 1, createdAt: 1 },
-      { timeoutMS },
-    ),
-    identities.createIndex(
-      { purgeAt: 1 },
-      { expireAfterSeconds: 0, timeoutMS },
-    ),
+    identities.createIndex({
+      businessId: 1,
+      mode: 1,
+      operatorId: 1,
+      status: 1,
+      createdAt: -1,
+    }),
+    identities.createIndex({ businessId: 1, mode: 1, status: 1, createdAt: 1 }),
+    identities.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   const _ended = (status: WebIdentityStatus, now: Date) => ({
     $set: {
@@ -234,7 +229,7 @@ export async function openWebLoginStore(
     async activeOperator(sub) {
       const doc = await identities.findOne(
         { ...scope, sub, status: "active" },
-        { projection: { _id: 0, operatorId: 1 }, timeoutMS },
+        { projection: { _id: 0, operatorId: 1 } },
       );
       return doc?.operatorId ?? null;
     },
