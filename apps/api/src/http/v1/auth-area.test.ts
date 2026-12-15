@@ -8,15 +8,18 @@ import {
   exchangeCodeDigest,
   googleAccountId,
   googleOperatorId,
+  hashTestPassword,
   memoryAppSessions,
   memoryDevices,
   memoryOtp,
+  passwordAccountId,
   type TemplateStore,
   type WebLoginStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../index.js";
 import {
+  composeTestLogin,
   composeV1Auth,
   createOperatorResolver,
   phoneCandidates,
@@ -155,15 +158,46 @@ function googleCodes(now: () => Date) {
   return { store, issue };
 }
 
-async function fixture(over: { preview?: boolean; hops?: number } = {}) {
+// Usuarios de prueba (D22): el hash se calcula una vez (scrypt real, N mínimo).
+const TEST_PASSWORD = "clave-de-jurado-1";
+const testUsersHash = hashTestPassword(TEST_PASSWORD, {
+  N: 2 ** 14,
+  r: 8,
+  p: 1,
+});
+
+async function fixture(
+  over: {
+    preview?: boolean;
+    hops?: number;
+    /** Correos de TEST_LOGIN_USERS (todos con TEST_PASSWORD). */
+    testUsers?: string[];
+  } = {},
+) {
   const { accounts, rows } = accountsDouble();
   const appSessions = memoryAppSessions();
   const otp = memoryOtp();
   const devices = memoryDevices();
   const operators = createOperatorResolver(business, accounts);
   const log = vi.fn();
-  const limiter = vi.fn(async () => 0);
+  const limiter = vi.fn(async (_bucket: string, _key: string, _now: Date) => 0);
   const google = googleCodes(() => NOW);
+  const password = over.testUsers
+    ? composeTestLogin({
+        business,
+        accounts,
+        log,
+        config: {
+          otpSecret: "o".repeat(32),
+          testLoginUsers: await Promise.all(
+            over.testUsers.map(async (email) => ({
+              email,
+              hash: await testUsersHash,
+            })),
+          ),
+        },
+      })
+    : undefined;
   const v1: V1Dependencies = {
     appSessions,
     operators,
@@ -174,6 +208,7 @@ async function fixture(over: { preview?: boolean; hops?: number } = {}) {
       otpSecret: "o".repeat(32),
       preview: over.preview ?? true,
       google: google.store,
+      ...(password ? { password } : {}),
       identity: {
         candidates: phoneCandidates(business),
         isOperator: async (id) => (await operators.resolve(id)) !== null,
@@ -740,5 +775,215 @@ describe("composición", () => {
         config: { otpSecret: "corto" },
       }),
     ).rejects.toThrow("APP_OTP_SECRET");
+  });
+});
+
+describe("v1 entrar con correo: usuarios de prueba (D22)", () => {
+  const JUDGE = "jurado@example.com";
+  const judgeId = passwordAccountId("platform", JUDGE);
+  const errorCode = (body: Record<string, unknown> | undefined) =>
+    (body?.error as { code: string } | undefined)?.code;
+
+  it("GET /auth/methods dice si hay formulario de correo", async () => {
+    const off = await fixture();
+    expect((await off.call("/auth/methods")).body).toEqual({
+      google: true,
+      password: false,
+    });
+    const on = await fixture({ testUsers: [JUDGE] });
+    const res = await on.call("/auth/methods");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ google: true, password: true });
+  });
+
+  it("sin usuarios de prueba: 404 password_login_disabled", async () => {
+    const f = await fixture({ preview: false });
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: JUDGE, password: TEST_PASSWORD },
+    });
+    expect(res.status).toBe(404);
+    expect(errorCode(res.body)).toBe("password_login_disabled");
+  });
+
+  it("primera vez → signup → borrador → confirmar → operator; después entra directo como operator", async () => {
+    const f = await fixture({ preview: false, testUsers: [JUDGE] });
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: {
+        email: "  Jurado@Example.com ",
+        password: TEST_PASSWORD,
+        deviceLabel: "Chrome",
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body ?? {}).sort()).toEqual([
+      "accessExpiresAt",
+      "accessToken",
+      "refreshExpiresAt",
+      "refreshToken",
+      "scope",
+    ]);
+    expect(res.body?.scope).toBe("signup");
+    expect(f.limiter).toHaveBeenCalledWith(
+      "password.ip",
+      expect.any(String),
+      expect.any(Date),
+    );
+    expect(f.limiter).toHaveBeenCalledWith(
+      "password.email",
+      JUDGE,
+      expect.any(Date),
+    );
+    expect(f.rows.get(judgeId)).toMatchObject({
+      phone: "",
+      status: "prospecto",
+    });
+    const token = res.body?.accessToken as string;
+    expect(errorCode((await f.call("/me", { token })).body)).toBe(
+      "signup_required",
+    );
+    expect(
+      (
+        await f.call("/signup/draft", {
+          method: "PUT",
+          token,
+          body: {
+            name: "Jurado Uno",
+            clinic: "Consultorio Demo",
+            priceMinor: 50_000,
+            clabe: CLABE,
+            holder: "Jurado Uno",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    const me = await f.call("/signup/confirm", { method: "POST", token });
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({ operatorId: judgeId, phone: null });
+    expect((await f.call("/me", { token })).status).toBe(200);
+    // Otra vez: ya es operadora; refresh, sesiones y salir como siempre.
+    const again = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: JUDGE, password: TEST_PASSWORD },
+    });
+    expect(again.body?.scope).toBe("operator");
+    const second = again.body?.accessToken as string;
+    expect((await f.call("/me", { token: second })).body).toMatchObject({
+      operatorId: judgeId,
+      phone: null,
+    });
+    const sessions = await f.call("/auth/sessions", { token: second });
+    expect(sessions.body?.items).toHaveLength(2);
+    const next = await f.call("/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: again.body?.refreshToken },
+    });
+    expect(next.status).toBe(200);
+    expect(next.body?.scope).toBe("operator");
+    expect(
+      (
+        await f.call("/auth/logout", {
+          method: "POST",
+          token: next.body?.accessToken as string,
+        })
+      ).status,
+    ).toBe(204);
+  });
+
+  it("correo desconocido y contraseña equivocada: el mismo 401 invalid_credentials; log sin datos y con tope", async () => {
+    const f = await fixture({ preview: false, testUsers: [JUDGE] });
+    const bodies = [
+      { email: "nadie@example.com", password: TEST_PASSWORD },
+      { email: JUDGE, password: `${TEST_PASSWORD}-otra` },
+      { email: JUDGE, password: "x".repeat(201) },
+      { email: JUDGE, password: "corta" },
+    ];
+    const answers = [];
+    for (const body of bodies) {
+      const res = await f.call("/auth/password", { method: "POST", body });
+      expect(res.status).toBe(401);
+      answers.push(res.body);
+    }
+    expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
+    expect(errorCode(answers[0])).toBe("invalid_credentials");
+    expect(f.rows.size).toBe(0);
+    expect(f.appSessions.rows).toHaveLength(0);
+    const lines = f.log.mock.calls.map(([line]) => String(line));
+    const failed = lines.filter((l) => l.includes("password_login_failed"));
+    expect(failed).toEqual(["api: password_login_failed"]);
+    for (const line of lines) {
+      expect(line).not.toMatch(/@|scrypt|clave/);
+    }
+  });
+
+  it("un correo de BUSINESS_OPERATOR_EMAILS no gana la operadora fija con contraseña", async () => {
+    const fixedEmail = "ana@example.com";
+    const f = await fixture({ preview: false, testUsers: [fixedEmail] });
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: fixedEmail, password: TEST_PASSWORD },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body?.scope).toBe("signup");
+    const ownId = passwordAccountId("platform", fixedEmail);
+    expect(ownId).not.toBe(googleOperatorId("platform", fixedEmail));
+    expect(f.appSessions.rows[0]?.operatorId).toBe(ownId);
+    expect(f.rows.has(googleOperatorId("platform", fixedEmail))).toBe(false);
+  });
+
+  it("topes: 429 rate_limited por IP o por correo, sin probar la contraseña", async () => {
+    const f = await fixture({ preview: false, testUsers: [JUDGE] });
+    f.limiter.mockImplementation(async (bucket: string) =>
+      bucket === "password.email" ? 42 : 0,
+    );
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: JUDGE, password: TEST_PASSWORD },
+    });
+    expect(res.status).toBe(429);
+    expect(errorCode(res.body)).toBe("rate_limited");
+    expect(res.headers.get("retry-after")).toBe("42");
+    expect(f.appSessions.rows).toHaveLength(0);
+  });
+
+  it("valida la forma: 400 por llaves de más, tipos o correo inválido; 413 por cuerpo grande", async () => {
+    const f = await fixture({ testUsers: [JUDGE] });
+    for (const body of [
+      {},
+      { email: JUDGE },
+      { password: TEST_PASSWORD },
+      { email: 1, password: TEST_PASSWORD },
+      { email: "no-es-correo", password: TEST_PASSWORD },
+      { email: JUDGE, password: 12345678 },
+      { email: JUDGE, password: TEST_PASSWORD, extra: true },
+      { email: JUDGE, password: TEST_PASSWORD, deviceLabel: "x".repeat(61) },
+    ])
+      expect(
+        (await f.call("/auth/password", { method: "POST", body })).status,
+      ).toBe(400);
+    expect(
+      (
+        await f.call("/auth/password", {
+          method: "POST",
+          body: { email: JUDGE, password: "x".repeat(3000) },
+        })
+      ).status,
+    ).toBe(413);
+  });
+
+  it("sin alta abierta (sin cuentas) queda apagado", () => {
+    const log = vi.fn();
+    expect(
+      composeTestLogin({
+        business,
+        log,
+        config: {
+          otpSecret: "o".repeat(32),
+          testLoginUsers: [{ email: JUDGE, hash: "scrypt$x" }],
+        },
+      }),
+    ).toBeUndefined();
+    expect(log.mock.calls[0]?.[0]).not.toContain("@");
   });
 });

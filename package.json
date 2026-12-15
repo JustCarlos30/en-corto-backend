@@ -18,7 +18,8 @@
     "setup:tools": "bash scripts/setup-gitleaks.sh",
     "prepare": "lefthook install",
     "oauth:keys": "node scripts/oauth-keys.mjs",
-    "migrate:phones": "node scripts/migrate-phones.mjs"
+    "migrate:phones": "node scripts/migrate-phones.mjs",
+    "test-login:hash": "node scripts/test-login-hash.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

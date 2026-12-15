@@ -20,6 +20,8 @@ info:
     - Cada operadora ve solo su consultorio (`businessId` de su cuenta).
     - Se entra con Google (D19): la identidad es la cuenta de Google (`sub`).
       El código por WhatsApp solo existe en preview (pruebas E2E).
+      Los usuarios de prueba configurados (TEST_LOGIN_USERS) también pueden
+      entrar con correo y contraseña (`POST /auth/password`, D22).
 
     Convenciones:
     - Solo JSON (`content-type: application/json`), salvo `/events` (SSE).
@@ -182,6 +184,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /auth/methods:
+    get:
+      operationId: authMethods
+      tags: [auth]
+      summary: Formas de entrar que ofrece este servidor.
+      description: |
+        Para decidir qué botones mostrar (D22). `google` es true cuando
+        Entrar con Google está configurado (la forma principal, D19).
+        `password` es true solo si hay usuarios de prueba configurados
+        (TEST_LOGIN_USERS) y alta abierta; si es false, no mostrar el
+        formulario de correo.
+      security: []
+      responses:
+        "200":
+          description: Formas de entrar.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [google, password]
+                properties:
+                  google: { type: boolean }
+                  password: { type: boolean }
+  /auth/password:
+    post:
+      operationId: passwordLogin
+      tags: [auth]
+      summary: Entra con correo y contraseña (solo usuarios de prueba).
+      description: |
+        Solo para los usuarios de prueba configurados por el operador
+        (TEST_LOGIN_USERS, D22); Entrar con Google sigue siendo la forma
+        principal. Misma respuesta que `POST /auth/google/exchange`: cuenta
+        activa → sesión `operator`; primera vez → sesión `signup` (ir a
+        /signup, como una cuenta de Google nueva). El correo se compara sin
+        espacios y en minúsculas. Correo desconocido o contraseña
+        equivocada: 401 `invalid_credentials`, la misma respuesta para los
+        dos. Sin usuarios de prueba: 404 `password_login_disabled`. Topes:
+        por IP (20/min, 100/h) y por correo (5/min, 30/h) → 429
+        `rate_limited`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, maxLength: 254, format: email }
+                password: { type: string, minLength: 8, maxLength: 200 }
+                deviceLabel: { type: string, maxLength: 60 }
+      responses:
+        "200":
+          description: Sesión abierta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401":
+          description: Correo o contraseña incorrectos (`invalid_credentials`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: |
+            Este servidor no tiene usuarios de prueba
+            (`password_login_disabled`): entrar con Google.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /auth/refresh:
     post:
       operationId: refreshSession
@@ -1350,6 +1426,8 @@ components:
                 - rate_limited
                 - not_implemented
                 - unavailable
+                - invalid_credentials
+                - password_login_disabled
             message: { type: string }
     Page:
       type: object

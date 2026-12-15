@@ -1,5 +1,6 @@
-// /v1 · Entrar: Google (canje del código del callback, D19) o, solo en
-// preview, código por WhatsApp; tokens opacos y sesiones (DECISIONS.md D1-D3).
+// /v1 · Entrar: Google (canje del código del callback, D19), correo y
+// contraseña solo para usuarios de prueba (D22) o, solo en preview, código por
+// WhatsApp; tokens opacos y sesiones (DECISIONS.md D1-D3).
 // Contrato: docs/api/openapi.yaml. Las reglas viven en los casos de uso de
 // @encorto/application (app-auth.ts); aquí solo se valida la forma y se responde.
 import {
@@ -8,12 +9,18 @@ import {
   type IdentityDeps,
   identifyAppPhone,
   normalizePhone,
+  normalizeTestEmail,
   type OtpStore,
+  type PasswordLoginDeps,
+  passwordLogin,
   refreshAppSession,
   requestAppOtp,
   revokeAppSession,
+  TEST_PASSWORD_MAX,
   validAppToken,
   validOtpCode,
+  validTestEmail,
+  validTestPassword,
   verifyAppOtp,
   type WebLoginStore,
 } from "@encorto/application";
@@ -39,6 +46,14 @@ export type AuthDeps = {
   preview: boolean;
   /** Códigos de canje de Entrar con Google; sin esto, el canje es 501. */
   google?: Pick<WebLoginStore, "takeExchange">;
+  /**
+   * Entrar con correo, solo usuarios de prueba (TEST_LOGIN_USERS, D22). Sin
+   * esto (ningún usuario o sin alta abierta), 404 `password_login_disabled`.
+   */
+  password?: Omit<PasswordLoginDeps, "sessions" | "resolve"> & {
+    /** Una línea sin datos personales por intento fallido (con tope). */
+    failed?: () => void;
+  };
   /** Teléfono → operadora activa o prospecto (alta abierta). */
   identity: IdentityDeps;
   /** Para borrar el push de la sesión que se cierra. */
@@ -220,6 +235,78 @@ const exchangeGoogleLogin = operation<"public">({
   },
 });
 
+// GET /v1/auth/methods
+const authMethods = operation<"public">({
+  operationId: "authMethods",
+  method: "GET",
+  path: "/auth/methods",
+  auth: "public",
+  handler: async (ctx) => {
+    send(ctx, 200, {
+      google: Boolean(ctx.deps.auth?.google),
+      password: Boolean(ctx.deps.auth?.password),
+    });
+  },
+});
+
+/** Cuerpo de /auth/password: correo + contraseña caben de sobra en 2 KiB. */
+const PASSWORD_BODY_LIMIT = 2048;
+
+// POST /v1/auth/password
+const passwordLoginOp = operation<"public">({
+  operationId: "passwordLogin",
+  method: "POST",
+  path: "/auth/password",
+  auth: "public",
+  handler: async (ctx) => {
+    const password = ctx.deps.auth?.password;
+    if (!password) throw new V1Error("password_login_disabled");
+    const body = only(await readJson(ctx, PASSWORD_BODY_LIMIT), [
+      "email",
+      "password",
+      "deviceLabel",
+    ]);
+    const email =
+      typeof body.email === "string" ? normalizeTestEmail(body.email) : null;
+    if (!email || !validTestEmail(email))
+      throw new V1Error("bad_request", "Escribe tu correo.");
+    if (
+      typeof body.password !== "string" ||
+      body.password.length > TEST_PASSWORD_MAX * 2
+    )
+      throw new V1Error("bad_request");
+    const label = body.deviceLabel;
+    if (label !== undefined && (typeof label !== "string" || label.length > 60))
+      throw new V1Error("bad_request");
+    await throttle(ctx, "password.ip", peer(ctx));
+    await throttle(ctx, "password.email", email);
+    // Fuera del largo permitido nunca coincide: misma respuesta que una
+    // contraseña equivocada (sin scrypt de 200+ caracteres).
+    const result = validTestPassword(body.password)
+      ? await passwordLogin(
+          {
+            ...password,
+            sessions: ctx.deps.appSessions,
+            resolve: (id) => ctx.deps.operators.resolve(id),
+          },
+          {
+            email,
+            password: body.password,
+            ...(label ? { label } : {}),
+          },
+          ctx.clock.date(),
+        )
+      : ({ status: "invalid" } as const);
+    if (result.status === "limit")
+      throw new V1Error("rate_limited", undefined, { "retry-after": "3600" });
+    if (result.status !== "ok") {
+      password.failed?.();
+      throw new V1Error("invalid_credentials");
+    }
+    send(ctx, 200, result.pair);
+  },
+});
+
 // POST /v1/auth/refresh
 const refreshSession = operation<"public">({
   operationId: "refreshSession",
@@ -312,6 +399,8 @@ export const authOperations: V1Operation[] = [
   requestOtp,
   verifyOtp,
   exchangeGoogleLogin,
+  authMethods,
+  passwordLoginOp,
   refreshSession,
   logout,
   listSessions,

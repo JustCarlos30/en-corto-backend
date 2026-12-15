@@ -10,6 +10,9 @@ import {
   googleOperatorId,
   type IdentityDeps,
   normalizePhone,
+  passwordAccountId,
+  rateLimitedLog,
+  type TestLoginUser,
   type TestMode,
   validOtpSecret,
   type WebLoginStore,
@@ -34,8 +37,15 @@ type V1AuthInput = {
   onActivated?: (account: Account) => void;
   /** Códigos de canje de Entrar con Google (D19). */
   googleLogin?: Pick<WebLoginStore, "takeExchange">;
-  /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET). */
-  config: { otpSecret: string; rateSecret?: string };
+  /**
+   * `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET y
+   * TEST_LOGIN_USERS).
+   */
+  config: {
+    otpSecret: string;
+    rateSecret?: string;
+    testLoginUsers?: readonly TestLoginUser[];
+  };
   log?: (line: string) => void;
 };
 
@@ -112,6 +122,37 @@ export function phoneCandidates(
   };
 }
 
+/**
+ * Entrar con correo (D22): solo con usuarios de prueba y alta abierta (la
+ * cuenta del usuario de prueba es una cuenta propia, como la de Google). Sin
+ * cuentas no hay a dónde entrar: queda apagado y se dice una vez al arrancar.
+ */
+export function composeTestLogin(
+  input: Pick<V1AuthInput, "config" | "accounts" | "log"> & {
+    business: Pick<V1AuthInput["business"], "businessId">;
+  },
+) {
+  const users = input.config.testLoginUsers ?? [];
+  if (users.length === 0) return undefined;
+  const log = input.log ?? ((line: string) => console.info(line));
+  if (!input.accounts) {
+    log(
+      "api: TEST_LOGIN_USERS sin BUSINESS_SIGNUP=on; entrar con correo apagado",
+    );
+    return undefined;
+  }
+  log(`api: entrar con correo para ${users.length} usuario(s) de prueba`);
+  const failed = rateLimitedLog(log);
+  const businessId = input.business.businessId;
+  return {
+    users,
+    accounts: input.accounts,
+    accountId: (email: string) => passwordAccountId(businessId, email),
+    // Sin correo, IP ni contraseña: solo que hubo intentos fallidos.
+    failed: () => failed("password.failed", "api: password_login_failed"),
+  };
+}
+
 /** Núcleo de /v1 (sesiones, operadoras, topes) y los recursos de esta área. */
 export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
   const { otpSecret } = input.config;
@@ -126,6 +167,7 @@ export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
     input.mongo.openAppLimiter(rateSecret),
   ]);
   const operators = createOperatorResolver(input.business, input.accounts);
+  const password = composeTestLogin(input);
   const identity: IdentityDeps = {
     candidates: phoneCandidates(input.business),
     isOperator: async (id) => (await operators.resolve(id)) !== null,
@@ -141,6 +183,7 @@ export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
       preview: input.mode === "preview",
       identity,
       ...(input.googleLogin ? { google: input.googleLogin } : {}),
+      ...(password ? { password } : {}),
       devices,
       ...(input.log ? { log: input.log } : {}),
     },

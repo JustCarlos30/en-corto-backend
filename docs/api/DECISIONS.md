@@ -679,6 +679,9 @@ determinista (consultorio y modo) y no tiene índices propios: nadie crea
 
 ## D19 · Entrar con Google: el login de la app y del dashboard
 
+> Enmendada por D22: los usuarios de prueba configurados también entran con
+> correo y contraseña. Google sigue siendo la forma principal.
+
 **Por qué.** Meta no aprobó la plantilla de autenticación (`KAPSO_TEMPLATE_OTP`),
 así que en live `POST /v1/auth/otp` respondía 503 y nadie podía entrar. Se
 entra con Google, que ya existía para la web (ADR 0020) pero solo dejaba pasar
@@ -887,6 +890,63 @@ texto del chat de la app seguía pidiendo «Responde Sí o No».
 **Sin cambios de contrato, colecciones ni permisos.** El worker ya leía
 `accounts` (nombre del consultorio); `openapi.yaml` no cambia.
 
+## D22 · Entrar con correo, solo para usuarios de prueba
+
+**Por qué.** El cliente OAuth de Google sigue en modo de prueba: solo entran
+las cuentas dadas de alta como usuarios de prueba en Google Cloud Console.
+Quien evalúa el producto (por ejemplo, el jurado de un hackathon) sin estar en
+esa lista no puede entrar. Enmienda D19: **Google sigue siendo la forma
+principal**; con correo y contraseña entran solo los usuarios de prueba que el
+operador configura. No hay registro con contraseña ni recuperación.
+
+**Configuración.** `TEST_LOGIN_USERS` (solo el api): JSON con a lo más 5
+`{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>" }`. El hash es
+`crypto.scrypt` de Node (sal y hash en base64; N potencia de 2 entre 2^14 y
+2^17, r 8–16, p 1–4, sal 16–64 bytes, hash 32–64 bytes); por omisión
+N=32768, r=8, p=1, sal de 16 y hash de 32 bytes. La contraseña nunca entra al
+repo, al CI ni a la configuración: el operador corre localmente
+`node scripts/test-login-hash.mjs` (la pide sin mostrarla, dos veces, o la lee
+de stdin) y copia solo el hash. Una variable mal formada detiene el arranque con
+`Revisa TEST_LOGIN_USERS`, sin repetir el valor. Con usuarios pero sin
+`BUSINESS_SIGNUP=on` queda apagado (lo dice una línea al arrancar).
+
+**Contrato.**
+
+- `GET /v1/auth/methods` → `200 { "google": <bool>, "password": <bool> }`.
+  `password` es true solo con al menos un usuario de prueba (y alta abierta).
+- `POST /v1/auth/password` `{ email, password, deviceLabel? }` (sin otras
+  llaves; cuerpo de 2 KiB como máximo) → `200` con el mismo `TokenPair` que el
+  canje de Google (`scope: operator|signup`), así que alta, refresh, sesiones y
+  salir no cambian. Errores con el sobre de siempre
+  (`{ "error": { "code", "message" } }`): `401 invalid_credentials` (correo
+  desconocido o contraseña equivocada: misma respuesta y mismo scrypt para los
+  dos; una contraseña fuera de 8–200 caracteres también), `429 rate_limited`
+  (topes `password.ip` 20/min y 100/h, `password.email` 5/min y 30/h, en
+  `app_rate_limits`; y el tope diario del alta, con `Retry-After: 3600`), `404
+  password_login_disabled` sin usuarios de prueba, `400 bad_request`, `413`.
+
+**Identidad.** La cuenta del usuario de prueba es
+`passwordAccountId = sha256(["encorto.password.account.v1", BUSINESS_ID,
+correo])`: otro espacio de nombres que `googleAccountId` y `googleOperatorId`,
+así que nunca coincide con una cuenta de Google ni con la operadora fija de
+`BUSINESS_OPERATOR_EMAILS`, aunque el correo sea el mismo (esa operadora fija
+es un privilegio solo de Google). Primera vez: prospecto (`accounts.touch` con
+teléfono `""`, mismo tope diario) y sesión `signup`; tras
+`POST /v1/signup/confirm`, cuenta activa normal (el worker la reconoce como a
+cualquier otra) y sesión `operator`. No se vincula nada en `web_identities`: el
+id sale del correo configurado. El correo de un usuario de prueba **no** es un
+correo verificado por Google y no cumple ninguna regla que pida uno.
+
+**Log.** Nada con correos, contraseñas ni hashes. Un intento fallido deja a lo
+más una línea por minuto: `api: password_login_failed` (`rateLimitedLog`).
+
+**Permisos de Mongo: ninguno nuevo.** `accounts` (FIND/INSERT/UPDATE que ya
+usa el alta), `app_sessions` y `app_rate_limits`. Sin colecciones ni índices
+nuevos.
+
+**Retiro.** Quitar `TEST_LOGIN_USERS` apaga la ruta (404). Las sesiones ya
+abiertas siguen hasta que venzan o se revoquen.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -990,6 +1050,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `APP_OTP_SECRET` | api | Secreto del HMAC del código de preview (32+ bytes). El worker ya no la lee. |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
 | `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
+| `TEST_LOGIN_USERS` | api | Opcional (D22). JSON con a lo más 5 usuarios de prueba `{ "email", "hash" }` (hash `scrypt$…` de `node scripts/test-login-hash.mjs`) que entran con correo y contraseña. Requiere `BUSINESS_SIGNUP=on`. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |

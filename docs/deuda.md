@@ -28,6 +28,7 @@ publicado en `/app/`.
 | Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
 | Decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`, `Operation` `kind: "media"`) | El webhook decodifica para saber quién escribe; el resultado siempre se vuelve el aviso «la app está en…» (D16). `OperatorChatStore.signOut`, `templateUsage`/`usage` y `createLoginDecoder` ya se borraron | Se reescriba el decodificador para devolver solo el remitente |
 | Imagen en el adaptador LLM (`propose(…, image)`, `plan({ image })`) y origen `media` de los planes | Ningún caller pasa imagen desde que el intérprete solo lee texto. El origen `media` además sostiene la regla de `Mensaje` («rechazado si llegó en medios», D17), así que no se tocó | El chat de la app acepte adjuntos, o se borre junto con la regla, con pruebas |
+| Entrar con correo para usuarios de prueba (`TEST_LOGIN_USERS`, `POST /v1/auth/password`, D22) | El cliente OAuth de Google sigue en modo de prueba y quien evalúa el producto sin estar en su lista no puede entrar. | El cliente OAuth salga a producción en Google: quitar la variable (la ruta responde 404) y, después, el código. |
 
 `/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
 pruebas que lo fijan. Tampoco `/auth/me`, `/auth/logout` (cookie), `/conectar`,

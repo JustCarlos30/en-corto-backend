@@ -1,5 +1,6 @@
 import { readAppEventsConfig, readAppPushConfig } from "./app-events.js";
 import { type Env, integer, required } from "./env.js";
+import { readTestLoginUsers } from "./test-login.js";
 
 // API v1 para la app móvil y el dashboard (docs/api/DECISIONS.md). Todo va
 // detrás de API_V1=on: sin ella (o con `off`) el api y el worker se comportan
@@ -68,12 +69,15 @@ export function readApiV1Config(env: Env) {
     Buffer.byteLength(rateSecret) < 16
   )
     throw new Error("Revisa APP_RATE_SECRET");
+  // Entrar con correo, solo usuarios de prueba (D22). Solo la lee el api.
+  const testLoginUsers = readTestLoginUsers(env);
   return {
     otpSecret: otpSecret(env),
     /** Sin ella, los topes usan KAPSO_WEBHOOK_SECRET (como `reserveExchange`). */
     ...(rateSecret ? { rateSecret } : {}),
     corsOrigins: corsOrigins(env),
     eventsPollMs: readAppEventsConfig(env).pollMs,
+    ...(testLoginUsers.length > 0 ? { testLoginUsers } : {}),
   };
 }
 
