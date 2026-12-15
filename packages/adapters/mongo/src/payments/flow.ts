@@ -34,6 +34,10 @@ export function flowOperations({
   | "claimConfirmation"
   | "receipts"
   | "movingFlows"
+  | "codiNotices"
+  | "claimCodiNotice"
+  | "stopCodiNotices"
+  | "restartCodi"
 > {
   return {
     async offer(id, operatorId, now) {
@@ -168,9 +172,21 @@ export function flowOperations({
             $set: {
               appointmentAt: at,
               attendance: "scheduled",
-              // Pagada: espera el recordatorio; sin pagar: vuelve a la oferta.
+              // Pagada: espera el recordatorio; ofrecida: vuelve a la oferta;
+              // con un cobro CoDi ya creado (D29: «Cambiar la cita» tras
+              // vencer): sigue esperando ese cobro, no se ofrece otro.
               "flow.step": {
-                $cond: [{ $eq: ["$status", "verified"] }, "paid", "offer"],
+                $cond: [
+                  { $eq: ["$status", "verified"] },
+                  "paid",
+                  {
+                    $cond: [
+                      { $eq: ["$status", "offered"] },
+                      "offer",
+                      "waiting",
+                    ],
+                  },
+                ],
               },
               "flow.updatedAt": now.toISOString(),
               "flow.reminded": false,
@@ -255,6 +271,106 @@ export function flowOperations({
             },
           },
           { $unset: ["flow.slots", "flow.confirmed"] },
+        ],
+        after,
+      );
+    },
+    async codiNotices(now) {
+      // D29: solicitudes CoDi del flujo por vencer, vencidas o por recordar;
+      // las de hace más de 2 h ya no (la ventana y el contexto no sirven).
+      return charges
+        .find({
+          ...scope,
+          "flow.step": "waiting",
+          status: { $in: ["pending", "expired"] },
+          expiresAt: {
+            $lte: new Date(now.getTime() + 3 * 60_000).toISOString(),
+            $gt: new Date(now.getTime() - 2 * 3_600_000).toISOString(),
+          },
+          "flow.codi.later": { $ne: true },
+          "flow.codi.nudgedAt": { $exists: false },
+        })
+        .sort({ expiresAt: 1 })
+        .limit(50)
+        .toArray();
+    },
+    async claimCodiNotice(id, kind, expiresAt, now) {
+      // Reclamo antes de mandar: misma solicitud (expiresAt), sin pagar.
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              "flow.step": "waiting",
+              status: { $in: ["pending", "expired"] },
+              expiresAt,
+              [`flow.codi.${kind}`]: { $exists: false },
+              "flow.codi.later": { $ne: true },
+            },
+            { $set: { [`flow.codi.${kind}`]: now.toISOString() } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async stopCodiNotices(id) {
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              flow: { $type: "object" },
+              "flow.codi.later": { $ne: true },
+            },
+            { $set: { "flow.codi.later": true } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async restartCodi(id, expiresAt, now) {
+      // Otra solicitud CoDi en el mismo cobro: solo la vencida y ya avisada,
+      // sin pagar y bajo el tope. El reclamo es este cambio de estado; los
+      // ids de la solicitud anterior se quitan (un pago tardío de ella no
+      // coincide con la nueva y queda en revisión, nunca cuenta solo).
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          "flow.step": "waiting",
+          status: { $in: ["pending", "expired"] },
+          expiresAt,
+          "flow.codi.expiredAt": { $exists: true },
+          "flow.codi.later": { $ne: true },
+          $or: [
+            { "flow.codi.retries": { $exists: false } },
+            { "flow.codi.retries": { $lt: 2 } },
+          ],
+        },
+        [
+          {
+            $set: {
+              status: "sending",
+              expiresAt: new Date(now.getTime() + 600_000).toISOString(),
+              "flow.updatedAt": now.toISOString(),
+              // Expresión (no objeto literal): reemplaza los avisos anteriores
+              // en vez de mezclarlos.
+              "flow.codi": {
+                $mergeObjects: [
+                  {
+                    retries: {
+                      $add: [{ $ifNull: ["$flow.codi.retries", 0] }, 1],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            $unset: ["transactionId", "transactionKey", "codiId", "nextCheck"],
+          },
         ],
         after,
       );

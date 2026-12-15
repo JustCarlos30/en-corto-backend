@@ -1,17 +1,20 @@
 import {
   type Charge,
   type ChatTask,
+  deliverCodiNotices,
   deliverPendingOffers,
   executeAssistantOperation,
   executeOperation,
   freeSlots,
   handlePatientMessage,
+  markInboundRead,
   moveAppointment,
   moveByOperator,
   offerToPatient,
   type PatientFlowDeps,
   type PatientInboxMessage,
   type PatientPurpose,
+  type PatientReadReceipt,
   publishExpiredPlans,
   publishLatestPlanUpdated,
   recordConversation,
@@ -257,6 +260,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
     /** Mensaje de un paciente de este consultorio (flujo de cita). */
     patient: async (message: PatientInboxMessage) =>
       patient ? handlePatientMessage(patient, message) : false,
+    /** Mensaje que solo abrió la ventana: leído, sin «escribiendo…» (D28). */
+    seen: async (receipt: PatientReadReceipt) =>
+      patient ? markInboundRead(patient, receipt) : false,
     maintain: async () => {
       // Planes aprobados desde la app (API v1): mismo runPlanSteps que el
       // «Sí» de WhatsApp. Pocos por ciclo para no frenar el mantenimiento.
@@ -340,6 +346,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
       // Invitaciones que no salieron por la ventana cerrada: en cuanto el
       // cliente escribe (o hay plantilla), salen una sola vez (D24).
       await deliverPendingOffers(patient).catch(() => 0);
+      // Cobro CoDi por vencer, vencido y su único recordatorio (D29).
+      await deliverCodiNotices(patient).catch(() => 0);
       // Comprobante al paciente y recordatorio del día anterior.
       for (const charge of await store.receipts(now()))
         await sendReceipt(patient, charge);

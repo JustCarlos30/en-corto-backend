@@ -4,6 +4,7 @@ export * from "./app/index.js";
 export type {
   Attendance,
   Charge,
+  CodiNotices,
   FlowStep,
   Patient,
   PatientFlow,

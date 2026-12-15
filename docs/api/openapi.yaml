@@ -1855,9 +1855,12 @@ components:
         aviso automático (invitación a apartar, recordatorio, comprobante o
         cambio de cita) no salió porque el paciente no ha escrito en las
         últimas 24 horas y no hay plantilla aprobada para ese aviso; hay que
-        pedirle que escriba al WhatsApp del negocio. Los clientes deben ignorar
-        valores que no conozcan.
-      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed, patient_unreachable]
+        pedirle que escriba al WhatsApp del negocio. `payment_unanswered`: el
+        cobro CoDi venció sin pagarse y el cliente eligió «Pagar después», no
+        contestó al aviso de vencimiento ni a su único recordatorio, o ya pidió
+        el máximo de códigos nuevos; ella decide si recordarle, cancelarlo o
+        dejarlo (D29). Los clientes deben ignorar valores que no conozcan.
+      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed, patient_unreachable, payment_unanswered]
     PushData:
       description: |
         `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).

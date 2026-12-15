@@ -1212,6 +1212,133 @@ veía el total, y ella esperaba que eligiera entre anticipo y total.
 pasos de `assistant_plans` (worker y api ya escriben planes) y
 `profile.depositPercent` en `accounts`.
 
+## D28 · WhatsApp del cliente: leído, «escribiendo…», QR que Meta acepta y entregas fallidas
+
+**Por qué.** El cliente escribía o tocaba un botón y no veía ni palomitas
+azules ni «escribiendo…». Y en producción el QR CoDi nunca le llegó: pey
+devuelve el PNG en escala de grises de 1 bit; Kapso lo aceptaba, pero Meta lo
+rechazaba después (`failed`, 131053 «Media upload error — Image is invalid»),
+el worker no se enteraba y el flujo quedaba en `waiting` sin QR.
+
+**Leído y «escribiendo…».** Una sola llamada de la Cloud API, por el proxy de
+Kapso que ya usamos (`POST https://api.kapso.ai/meta/whatsapp/v24.0/{phoneNumberId}/messages`,
+`X-API-Key`):
+
+```json
+{"messaging_product":"whatsapp","status":"read","message_id":"<wamid>","typing_indicator":{"type":"text"}}
+```
+
+Marca el mensaje (y los anteriores) como leído y muestra «escribiendo…» hasta
+la respuesta o ~25 s ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/typing-indicators/),
+[Kapso](https://docs.kapso.ai/docs/whatsapp/send-messages/mark-read)). Lo manda
+el **worker** (tiene la llave de Kapso; el api no la tiene y no se le da):
+
+- mensaje del flujo de cita (`patient_inbox` en cola): al atenderlo, después
+  de revisar permiso/BAJA y antes de preparar la respuesta, leído +
+  «escribiendo…», una vez;
+- mensaje que solo abre la ventana (D20, sin respuesta): solo leído, sin
+  «escribiendo…», si el cliente sigue con permiso (con BAJA no se marca); el
+  worker lo toma en cada ciclo, hasta 10 min después de recibido;
+- nunca para números desconocidos ni la BAJA (no se guardan), ni para otro
+  número de negocio (el receptor ya ignora otro `phone_number_id` y la llamada
+  usa el nuestro).
+
+Mejor esfuerzo: tiempo máximo 2.5 s, nunca lanza ni frena el flujo; una falla
+deja como mucho una línea por minuto, sin el wamid ni texto:
+`Patient read receipt failed: status=503 typing=true`.
+
+**Dato guardado (aditivo).** `patient_inbox.waMessageId` (el `wamid…` que trae
+el webhook, validado con `WA_MESSAGE_ID`). En los mensajes del flujo lo recibe
+el worker al reclamarlo y se borra al terminar; en los de solo ventana, el
+worker lo quita al tomarlo (`$unset` = reclamo único). Una entrega duplicada de
+Kapso es el mismo documento: un solo acuse. Sin colección, índice ni permiso
+nuevo (el worker ya tiene UPDATE en `patient_inbox`; usa el índice
+`{mode, status, receivedAt}`).
+
+**QR.** Antes de subirlo, el adaptador de Kapso convierte la imagen a lo que
+WhatsApp acepta (`whatsapp-image.ts`, sin dependencias, con `node:zlib`):
+PNG en gris de 1/2/4/8/16 bits, paleta (con `tRNS`), gris + alfa, RGB y RGBA de
+16 bits → PNG RGB de 8 bits sin entrelazar (la transparencia sobre blanco).
+JPEG y PNG RGB/RGBA de 8 bits pasan tal cual; se quita un prefijo
+`data:image/…;base64,`. Un PNG entrelazado, con CRC roto o ilegible lanza
+(`Patient image rejected before upload: Invalid image: <motivo> bytes=<n> magic=<hex>`,
+nunca la imagen). Si la imagen no sale, el cliente recibe «No pude mandarte el
+código QR. *Negocio* te contactará para cobrarte.» y la profesional
+`payment_failed`; no se crea otro cobro (el QR ya existe en pey y vence solo).
+
+**Entregas fallidas.** `whatsapp.message.failed` y `whatsapp.message.not_sent`
+de nuestro número (payload v2, forma de
+[Kapso](https://docs.kapso.ai/docs/platform/webhooks/event-types), leída a la
+defensiva) responden 200 y dejan una línea:
+`WhatsApp delivery failed: code=131053 title="Media upload error" to=***1111`.
+`sent`/`delivered`/`read` siguen respondiendo 200 `ignored`; ninguno se lee
+como mensaje entrante. Ligar un `failed` al cobro y avisar a la profesional
+no se hizo: hoy no guardamos el wamid de lo que mandamos (pendiente si hace
+falta).
+
+## D29 · El cobro CoDi que vence: un aviso antes, uno al vencer y un solo recordatorio
+
+**Por qué.** La solicitud CoDi (push o QR) vence a los 10 min en pey. Al
+vencer nadie le decía nada al cliente; solo si escribía después le llegaba
+«Tu cobro venció…». No hay reintento automático a propósito (una solicitud
+vencida aún puede pagarse tarde y otra arriesga cobrar dos veces), y el número
+de WhatsApp es nuevo: no puede insistir.
+
+**Avisos** (mensaje libre dentro de la ventana de 24 h, abierta porque el
+cliente acaba de tocar botones; sin ventana o con BAJA no sale nada y el aviso
+no se gasta). Solo cobros del flujo en `waiting` con estado `pending` o
+`expired`:
+
+| Cuándo | Texto |
+| --- | --- |
+| 3 min antes de `expiresAt` (hasta 30 s antes) | Push: «Tu cobro CoDi vence en unos minutos. ¿Sigues ahí? Ábrelo en tu banco y toca *Pagar*.» · QR: «Tu código QR vence en unos minutos. ¿Sigues ahí? Ábrelo desde tu app del banco → CoDi → leer QR.» |
+| Primer ciclo desde 1 min después de vencer | «Tu cobro CoDi venció sin pagarse. ¿Qué prefieres?» (QR: «Tu código QR…») con «Mandar otro código» (solo push y bajo el tope), «Pagar después», «Cambiar la cita» |
+| 15 min después del anterior, sin respuesta | «¿Seguimos con tu pago? …» con los mismos botones, y la profesional recibe `payment_unanswered`. Después, nada más |
+
+Cada aviso se **reclama** en el cobro antes de mandarlo
+(`claimCodiNotice`, condicionado a la misma `expiresAt`): una sola vez aunque el
+worker se reinicie o dos ciclos se crucen. Un pago verificado (estado
+`verified`), una cancelación o «Pagar después» lo detienen todo. Pasadas 2 h
+del vencimiento ya no se avisa.
+
+**Botones.**
+
+- «Mandar otro código» (`pac_otro_codigo`): primero se consulta a pey la
+  solicitud anterior (`gateway.get(transactionId)`). PAID → no se crea otra y
+  se le dice «Tu pago ya aparece en el banco. En cuanto se confirme te aviso
+  por aquí.»; el cobro **no** se acredita con esa consulta: cuenta, como
+  siempre, con el webhook firmado + consulta PAID. Sin respuesta o con otro
+  id → no se crea otra: «No pude revisar tu código anterior. Para no cobrarte
+  dos veces, *Negocio* te contactará.» y `payment_unknown`. Sin pagar → otra
+  solicitud por el mismo medio en el **mismo** cobro (`restartCodi`:
+  `pending`/`expired` → `sending`, 10 min nuevos, se quitan los ids de la
+  anterior; un pago tardío de la anterior ya no coincide y queda en revisión,
+  nunca cuenta solo). Máximo 2 por cobro; después el botón ya no aparece y un
+  botón viejo responde «Ya te mandé varios códigos. Para no cobrarte de más,
+  *Negocio* te contactará.» con `payment_unanswered`. Un QR no se puede
+  consultar en pey antes de pagarse, así que tras un QR el botón no se ofrece.
+- «Pagar después» (`pac_pagar_despues`): «Va. Cuando quieras pagar, escríbele
+  a *Negocio*.», `payment_unanswered` (una vez) y ningún aviso más.
+- «Cambiar la cita» (`pac_cambiar`, el de siempre): el camino de reagendar de
+  siempre y sin más avisos. Al aprobarse el cambio, un cobro con solicitud CoDi
+  ya creada sigue en `waiting` (antes volvía a `offer`, donde ya no podía
+  pagar).
+
+Si el cliente escribe otra cosa tras el aviso de vencimiento, se le repite la
+pregunta con sus botones.
+
+**Datos guardados (aditivos, los escribe el worker).** `payment_charges.flow.codi`:
+`warnedAt`, `expiredAt`, `nudgedAt`, `retries`, `later`. Sin colección, índice
+ni permiso nuevo.
+
+**Contrato.** Un valor nuevo, aditivo, en `PatientAlertKind`:
+`payment_unanswered` (push «Cobro sin pagar»: «El cobro CoDi de un cliente
+venció sin pagarse. Decide si recordarle, cancelarlo o dejarlo así.»). La app
+y el dashboard deben actualizar su copia de `openapi.yaml` y darle etiqueta;
+los clientes ya ignoran los valores que no conocen. Su «recuérdale» sigue
+pasando por aprobación.
+||||||| 44f9f45
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

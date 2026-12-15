@@ -595,13 +595,22 @@ export function memoryPayments(
     async advanceFlow(
       id: string,
       from: string,
-      change: { step: NonNullable<Charge["flow"]>["step"] },
+      change: {
+        step: NonNullable<Charge["flow"]>["step"];
+        amountMinor?: number;
+        payMethod?: Charge["payMethod"];
+        payPhone?: string;
+      },
       now: Date,
     ) {
       const c = charges.find((x) => x.id === id && x.flow?.step === from);
       if (!c?.flow) return false;
       const { offerPending: _p, ...flow } = c.flow;
       c.flow = { ...flow, step: change.step, updatedAt: now.toISOString() };
+      // Como Mongo: el monto y el medio que eligió el paciente.
+      if (change.amountMinor !== undefined) c.amountMinor = change.amountMinor;
+      if (change.payMethod) c.payMethod = change.payMethod;
+      if (change.payPhone) c.payPhone = change.payPhone;
       return true;
     },
     async scheduleReminder(id: string, at: string) {
@@ -615,7 +624,7 @@ export function memoryPayments(
     },
     async creationResult(
       id: string,
-      result: { status: string; transactionId?: string },
+      result: { status: string; transactionId?: string; qrId?: string },
     ) {
       const c = charges.find((x) => x.id === id && x.status === "sending");
       if (!c) return;
@@ -623,6 +632,90 @@ export function memoryPayments(
         result.status === "accepted"
           ? "pending"
           : (result.status as Charge["status"]);
+      // Como Mongo: guarda el id de la solicitud (push) o el IDC (QR).
+      if (result.transactionId) c.transactionId = result.transactionId;
+      if (result.qrId) c.codiId = result.qrId;
+    },
+    // Como Mongo: offered en `waiting` → sending con 10 min de vigencia.
+    async startPayment(id: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.status === "offered" &&
+          x.flow?.step === "waiting" &&
+          x.amountMinor > 0,
+      );
+      if (!c) return null;
+      c.status = "sending";
+      c.approvedAt = now.toISOString();
+      c.expiresAt = new Date(now.getTime() + 600_000).toISOString();
+      return structuredClone(c);
+    },
+    // Como Mongo (D29): avisos de la solicitud CoDi en curso.
+    async codiNotices(now: Date) {
+      const t = now.getTime();
+      return charges
+        .filter((c) => {
+          const expires = c.expiresAt ? Date.parse(c.expiresAt) : Number.NaN;
+          return (
+            c.flow?.step === "waiting" &&
+            (c.status === "pending" || c.status === "expired") &&
+            expires <= t + 3 * 60_000 &&
+            expires > t - 2 * 3_600_000 &&
+            c.flow.codi?.later !== true &&
+            !c.flow.codi?.nudgedAt
+          );
+        })
+        .map((c) => structuredClone(c));
+    },
+    async claimCodiNotice(
+      id: string,
+      kind: "warnedAt" | "expiredAt" | "nudgedAt",
+      expiresAt: string,
+      now: Date,
+    ) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.flow?.step === "waiting" &&
+          (x.status === "pending" || x.status === "expired") &&
+          x.expiresAt === expiresAt,
+      );
+      if (!c?.flow || c.flow.codi?.[kind] || c.flow.codi?.later) return false;
+      c.flow = {
+        ...c.flow,
+        codi: { ...c.flow.codi, [kind]: now.toISOString() },
+      };
+      return true;
+    },
+    async stopCodiNotices(id: string) {
+      const c = charges.find((x) => x.id === id);
+      if (!c?.flow || c.flow.codi?.later) return false;
+      c.flow = { ...c.flow, codi: { ...c.flow.codi, later: true } };
+      return true;
+    },
+    async restartCodi(id: string, expiresAt: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.flow?.step === "waiting" &&
+          (x.status === "pending" || x.status === "expired") &&
+          x.expiresAt === expiresAt &&
+          Boolean(x.flow.codi?.expiredAt) &&
+          !x.flow.codi?.later &&
+          (x.flow.codi?.retries ?? 0) < 2,
+      );
+      if (!c?.flow) return null;
+      c.status = "sending";
+      c.expiresAt = new Date(now.getTime() + 600_000).toISOString();
+      c.flow = {
+        ...c.flow,
+        updatedAt: now.toISOString(),
+        codi: { retries: (c.flow.codi?.retries ?? 0) + 1 },
+      };
+      delete c.transactionId;
+      delete c.codiId;
+      return structuredClone(c);
     },
     async optOut(phone: string) {
       for (const [i, p] of patientRows.entries())
@@ -641,9 +734,16 @@ export function memoryPayments(
       c.appointmentAt = at;
       c.attendance = "scheduled";
       c.flow = {
-        step: c.status === "verified" ? "paid" : "offer",
+        step:
+          c.status === "verified"
+            ? "paid"
+            : c.status === "offered"
+              ? "offer"
+              : "waiting",
         updatedAt: now.toISOString(),
         reminded: false,
+        // Como Mongo: los avisos del cobro CoDi (D29) se conservan.
+        ...(c.flow.codi ? { codi: c.flow.codi } : {}),
       };
       return { ...c };
     },

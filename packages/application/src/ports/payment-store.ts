@@ -63,6 +63,35 @@ export interface PaymentStore {
    * paso `offer`, cita más próxima primero (hasta 50).
    */
   pendingOffers(now: Date): Promise<Charge[]>;
+  /**
+   * D29: cobros CoDi del flujo (`waiting`, `pending`/`expired`) con algún
+   * aviso por mandar (por vencer, vencido o su único recordatorio), hasta 50.
+   * Opcional: sin él no hay avisos.
+   */
+  codiNotices?(now: Date): Promise<Charge[]>;
+  /**
+   * D29: reclama un aviso de la solicitud CoDi en curso (misma `expiresAt`)
+   * antes de mandarlo: true solo la primera vez y si sigue sin pagar, en
+   * `waiting` y sin «Pagar después».
+   */
+  claimCodiNotice?(
+    id: string,
+    kind: "warnedAt" | "expiredAt" | "nudgedAt",
+    expiresAt: string,
+    now: Date,
+  ): Promise<boolean>;
+  /** D29: sin más avisos automáticos de ese cobro. */
+  stopCodiNotices?(id: string, now: Date): Promise<boolean>;
+  /**
+   * D29: otra solicitud CoDi en el MISMO cobro (vencida y ya avisada, sin
+   * pagar): `pending`/`expired` → `sending` con 10 min nuevos y
+   * `flow.codi.retries` + 1 (máximo 2). null si ya no aplica (reclamo único).
+   */
+  restartCodi?(
+    id: string,
+    expiresAt: string,
+    now: Date,
+  ): Promise<Charge | null>;
   /** Cita abierta más reciente de ese teléfono (10 dígitos). */
   activeFlow(phone: string): Promise<Charge | null>;
   /** Avanza el flujo solo si sigue en `from` (sin carreras entre mensajes). */

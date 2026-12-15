@@ -99,7 +99,13 @@ export interface ApiDependencies {
       raw: Buffer,
       headers: Headers,
       now: Date,
-    ): { phone: string; messageKey: string; input: PatientInput } | null;
+    ): {
+      phone: string;
+      messageKey: string;
+      input: PatientInput;
+      /** `wamid…` para el acuse de leído que manda el worker (D28). */
+      waMessageId?: string;
+    } | null;
     /** Consultorio con cita abierta para ese teléfono (10 dígitos). */
     owner(phone: string): Promise<string | undefined>;
     enqueue(
@@ -108,6 +114,7 @@ export interface ApiDependencies {
         businessId: string;
         phone: string;
         input: PatientInput;
+        waMessageId?: string;
       },
       now: Date,
     ): Promise<"queued" | "duplicate">;
@@ -120,8 +127,25 @@ export interface ApiDependencies {
      * Solo la hora del mensaje entrante (sin texto): abre la ventana de 24 h
      * de WhatsApp con ese paciente. Nadie le contesta por esto. Opcional.
      */
+    /**
+     * Estado `failed`/`not_sent` de un mensaje que mandó nuestro número
+     * (Meta lo rechazó después de aceptarlo): se deja una línea de log sin
+     * datos personales y se contesta 200. null si no es uno de esos eventos.
+     * Opcional.
+     */
+    deliveryFailure?(
+      raw: Buffer,
+      headers: Headers,
+    ): { key: string; line: string } | null;
+    /** Log de diagnóstico con tope por `key` (por omisión, console.error). */
+    log?(key: string, line: string): void;
     recordInbound?(
-      message: { id: string; businessId: string; phone: string },
+      message: {
+        id: string;
+        businessId: string;
+        phone: string;
+        waMessageId?: string;
+      },
       now: Date,
     ): Promise<"recorded" | "duplicate">;
   };

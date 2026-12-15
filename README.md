@@ -72,7 +72,7 @@ Algunas suites `*.live` y la migración de teléfonos leen `MONGO_TEST_URI` en l
 | Ruta | Qué hay |
 | --- | --- |
 | `apps/api` | Servidor HTTP: `/v1` (app y web), webhooks de Kapso y de pey, login con Google, `/health`. |
-| `apps/worker` | Loop sobre Mongo: cobros, asistente (Claude), chat de la app, push, eventos y flujo de cita del paciente por WhatsApp. |
+| `apps/worker` | Loop sobre Mongo: cobros, asistente (Claude), chat de la app, push, eventos y flujo de cita del paciente por WhatsApp (con palomitas azules y «escribiendo…» al contestar, D28, y avisos del cobro CoDi que vence, D29). |
 | `packages/domain` | Tipos y reglas puras (cobros, dinero, plantillas, coincidencia de pago). |
 | `packages/application` | Casos de uso y puertos; la lógica vive aquí, una sola vez. Incluye [`AGENTS.md`](packages/application/AGENTS.md), la especificación del asistente (una prueba la compara con el código). |
 | `packages/config` | Lectura y validación de variables de entorno. |

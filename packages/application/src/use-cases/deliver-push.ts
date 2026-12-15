@@ -77,6 +77,10 @@ export const PATIENT_ALERT_PUSH: Readonly<
     title: "No le pude escribir a un cliente",
     body: "No te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada. Pídele que te escriba al WhatsApp del negocio.",
   },
+  payment_unanswered: {
+    title: "Cobro sin pagar",
+    body: "El cobro CoDi de un cliente venció sin pagarse. Decide si recordarle, cancelarlo o dejarlo así.",
+  },
 };
 
 type Content = {

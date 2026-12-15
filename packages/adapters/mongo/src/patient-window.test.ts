@@ -69,6 +69,66 @@ describe.skipIf(!uri)("patient window against real Mongo", () => {
     });
   });
 
+  it("D28: el wamid se toma una sola vez (ventana) o se borra al atender (flujo)", async () => {
+    // Base propia: las otras pruebas dejan mensajes en este modo.
+    const own = client.db(`read_${randomUUID().slice(0, 8)}`);
+    try {
+      const inbox = await openPatientInbox(own, "live");
+      const at = new Date(Date.UTC(2026, 11, 14, 16));
+      const later = (ms: number) => new Date(at.getTime() + ms);
+      const wamid = "wamid.TEST0000000000";
+      const hola = {
+        id: "hola-r",
+        businessId: "b4",
+        phone: "5598765433",
+        waMessageId: wamid,
+      };
+      expect(await inbox.recordInbound(hola, at)).toBe("recorded");
+      // Kapso reintenta la entrega: un solo registro, un solo acuse.
+      expect(await inbox.recordInbound(hola, at)).toBe("duplicate");
+      expect(await inbox.claimReadReceipt?.(later(1_000))).toEqual({
+        businessId: "b4",
+        phone: "5598765433",
+        waMessageId: wamid,
+      });
+      expect(await inbox.claimReadReceipt?.(later(2_000))).toBeNull();
+      // Uno viejo (más de 10 min) ya no sirve.
+      await inbox.recordInbound(
+        { ...hola, id: "hola-viejo", waMessageId: "wamid.TEST0000000001" },
+        later(-11 * 60_000),
+      );
+      expect(await inbox.claimReadReceipt?.(later(2_000))).toBeNull();
+      // Del flujo: el worker lo recibe al reclamarlo y al terminar se borra;
+      // nunca lo toma también claimReadReceipt.
+      const input = { kind: "text" as const, text: "hola" };
+      await inbox.enqueue(
+        {
+          id: "flujo-r",
+          businessId: "b4",
+          phone: "5598765433",
+          input,
+          waMessageId: "wamid.TEST0000000002",
+        },
+        later(3_000),
+      );
+      expect(await inbox.claimReadReceipt?.(later(4_000))).toBeNull();
+      const claimed = await inbox.claim(later(4_000));
+      expect(claimed).toMatchObject({
+        id: "flujo-r",
+        waMessageId: "wamid.TEST0000000002",
+      });
+      await inbox.finish("flujo-r", later(5_000));
+      expect(await inbox.claimReadReceipt?.(later(6_000))).toBeNull();
+      const doc = await own
+        .collection("patient_inbox")
+        .findOne({ id: "flujo-r" });
+      expect(doc?.waMessageId).toBeUndefined();
+      expect(doc?.status).toBe("done");
+    } finally {
+      await own.dropDatabase();
+    }
+  });
+
   it("patientBusiness: el consultorio con la ficha más reciente del teléfono, con o sin permiso", async () => {
     const mongo = await connectTemplateStore(uri as string, {
       businessId: "platform",

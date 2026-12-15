@@ -21,6 +21,8 @@ type InboxDoc = Omit<PatientInboxMessage, "receivedAt" | "input"> & {
 };
 
 const INBOX_TTL_S = 7 * 24 * 3600;
+/** Acuse de leído de un mensaje que solo abrió la ventana: hasta 10 min. */
+const READ_RECEIPT_MS = 10 * 60_000;
 
 /**
  * Ventana de WhatsApp con los pacientes de un consultorio: el último mensaje
@@ -81,6 +83,10 @@ export async function openPatientInbox(
             id: message.id,
             businessId: message.businessId,
             phone: message.phone,
+            // Falta marcarlo como leído (D28): lo toma claimReadReceipt.
+            ...(message.waMessageId
+              ? { waMessageId: message.waMessageId }
+              : {}),
             _id: JSON.stringify([mode, message.id]),
             mode,
             status: "done",
@@ -120,12 +126,40 @@ export async function openPatientInbox(
         phone: doc.phone,
         input: doc.input,
         receivedAt: doc.receivedAt.toISOString(),
+        ...(doc.waMessageId ? { waMessageId: doc.waMessageId } : {}),
+      };
+    },
+    async claimReadReceipt(now) {
+      // Solo los recientes (el acuse de hace más de 10 min ya no sirve) y una
+      // sola vez: quitar el id es el reclamo. Usa el índice
+      // { mode, status, receivedAt }.
+      const doc = await inbox.findOneAndUpdate(
+        {
+          mode,
+          status: "done",
+          receivedAt: { $gte: new Date(now.getTime() - READ_RECEIPT_MS) },
+          waMessageId: { $exists: true },
+        },
+        { $unset: { waMessageId: "" } },
+        {
+          ...options,
+          sort: { receivedAt: 1 },
+          returnDocument: "before",
+          includeResultMetadata: false,
+        },
+      );
+      if (!doc?.waMessageId) return null;
+      return {
+        businessId: doc.businessId,
+        phone: doc.phone,
+        waMessageId: doc.waMessageId,
       };
     },
     async finish(id) {
       await inbox.updateOne(
         { _id: JSON.stringify([mode, id]) },
-        { $set: { status: "done" } },
+        // Sin el id: ya se marcó como leído al atenderlo (D28).
+        { $set: { status: "done" }, $unset: { waMessageId: "" } },
         options,
       );
     },

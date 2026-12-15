@@ -1,8 +1,10 @@
 import {
+  createDeliveryFailureDecoder,
   createKapsoReceiver,
   createOperatorDecoder,
   createPatientDecoder,
   createPatientOptOutDecoder,
+  deliveryFailureLine,
   operatorDirectory,
   validKapsoSignature,
 } from "@encorto/adapter-kapso";
@@ -13,6 +15,7 @@ import {
   errorTag,
   googleAccountId,
   googleOperatorId,
+  rateLimitedLog,
 } from "@encorto/application";
 import {
   readApiConfig,
@@ -214,6 +217,23 @@ async function main() {
               known: (phone: string) => mongo.patientBusiness(phone),
               recordInbound: async (message, now) =>
                 (await mongo.openPatientInbox()).recordInbound(message, now),
+              // Meta rechazó algo que mandamos (p. ej. el QR): solo log.
+              deliveryFailure: (() => {
+                const decode = createDeliveryFailureDecoder(business);
+                return (
+                  raw: Buffer,
+                  headers: Record<string, string | string[] | undefined>,
+                ) => {
+                  const failure = decode(raw, headers);
+                  return failure
+                    ? {
+                        key: `delivery ${failure.event} ${failure.code ?? ""}`,
+                        line: deliveryFailureLine(failure),
+                      }
+                    : null;
+                };
+              })(),
+              log: rateLimitedLog((line) => console.error(line)),
             },
           }
         : {}),

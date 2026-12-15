@@ -210,6 +210,7 @@ export type {
   PatientInboxMessage,
   PatientInput,
   PatientMessage,
+  PatientReadReceipt,
   PatientSender,
   PatientTemplate,
 } from "./ports/patient-sender.js";
@@ -547,10 +548,17 @@ export {
 export {
   appointmentDay,
   businessTime,
+  CODI_EXPIRED_GRACE_MS,
+  CODI_NUDGE_AFTER_MS,
+  CODI_WARN_BEFORE_MS,
+  codiExpiredPrompt,
+  codiWarning,
   decide,
+  deliverCodiNotices,
   deliverPendingOffers,
   freeSlots,
   handlePatientMessage,
+  MAX_CODI_RETRIES,
   MOVE_STALE_MS,
   moveAppointment,
   offerToPatient,
@@ -570,6 +578,10 @@ export {
   type PatientMessageDeps,
   sendPatientMessage,
 } from "./use-cases/patient-message.js";
+export {
+  markInboundRead,
+  markReadAndTyping,
+} from "./use-cases/patient-read.js";
 export {
   deliverPaymentNotices,
   type PaymentEvents,
