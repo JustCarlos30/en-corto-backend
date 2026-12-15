@@ -19,6 +19,7 @@ import type {
   PatientWindow,
   PaymentHistory,
   PaymentStore,
+  SoulStore,
   TemplateStore,
   TestMode,
   TestReplyStore,
@@ -69,6 +70,8 @@ export async function connectTemplateStore(
     openBusinessMemory: () => Promise<
       Pick<AssistantStore, "recall" | "forget">
     >;
+    /** Alma del equipo del consultorio de la plataforma (D18). */
+    openBusinessSoul: () => Promise<SoulStore>;
     /** Cuentas por número del bot (ADR 0017). */
     openAccountStore: () => Promise<AccountStore>;
     /** Identidades Google para entrar a la web (ADR 0020), a nivel plataforma. */

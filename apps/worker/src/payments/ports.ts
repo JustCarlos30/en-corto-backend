@@ -13,6 +13,7 @@ import type {
   PaymentGateway,
   PaymentStore,
   PlanStep,
+  SoulReader,
   YaCayoTemplate,
 } from "@encorto/application";
 import type { readWorkerConfig } from "@encorto/config";
@@ -70,6 +71,9 @@ export interface PaymentPorts {
   // (último mensaje entrante en `patient_inbox`). La revisan los pasos
   // `Mensaje` y el aviso al paciente cuando la operadora mueve una cita.
   patientWindow?: PatientWindow;
+  // Alma del equipo (D18): el asistente la lee en cada turno como preferencia
+  // de la operadora. Solo lectura; ningún ejecutor la recibe.
+  soul?: SoulReader;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

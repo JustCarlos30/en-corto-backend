@@ -235,6 +235,16 @@ export type {
   PlannerResult,
   SkillSpec,
 } from "./ports/planner.js";
+// Alma del equipo (D18).
+export type {
+  Soul,
+  SoulInput,
+  SoulReader,
+  SoulStore,
+  SoulTreatment,
+  SoulVoice,
+  StoredSoul,
+} from "./ports/soul-store.js";
 export type { TemplateSender } from "./ports/template-sender.js";
 export type { TemplateStore } from "./ports/template-store.js";
 export type {
@@ -262,6 +272,7 @@ export {
   memoryPayments,
 } from "./testing/memory.js";
 export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";
+export { memorySoulStore } from "./testing/memory-soul.js";
 export {
   confirmSignup,
   newBusinessId,
@@ -530,6 +541,20 @@ export {
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
+export {
+  DEFAULT_SOUL,
+  getSoul,
+  loadSoul,
+  MAX_SOUL_INTRODUCTION,
+  MAX_SOUL_RULES,
+  parseSoulInput,
+  SOUL_GUIDE,
+  SOUL_TREATMENTS,
+  SOUL_VOICES,
+  saveSoul,
+  soulForPrompt,
+  soulWire,
+} from "./use-cases/soul.js";
 export {
   completeGoogleLogin,
   GOOGLE_ISSUERS,

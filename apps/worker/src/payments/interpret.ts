@@ -62,6 +62,13 @@ export function createInterpreter(ports: PaymentPorts) {
               }
             : {}),
           ...(linkGoogle ? { linkGoogle: () => linkGoogle(task) } : {}),
+          // Alma del equipo (D18): tono y trato al proponer; no cambia qué pasos valen.
+          ...(ports.soul ? { soul: ports.soul } : {}),
+          // `Mensaje` del asistente (D17): solo si el worker puede mandarlo
+          // (flujo de cita con remitente) y medir la ventana de 24 h.
+          ...(ports.patients && ports.patientWindow
+            ? { messages: ports.patientWindow }
+            : {}),
           task,
           store,
           assistant: ports.assistant,
