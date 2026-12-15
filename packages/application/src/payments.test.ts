@@ -94,6 +94,45 @@ describe("payment evidence", () => {
       ),
     ).toBe(true);
   });
+  it("QR sin metadata de vuelta: acredita solo con el IDC guardado y la consulta PAID", () => {
+    // QR recién creado: sin transactionId (llega con el pago) y con el IDC
+    // que pey devolvió al crearlo.
+    const { transactionId: _, ...base } = charge;
+    const qr: Charge = { ...base, payMethod: "qr", codiId: "35a13c183a" };
+    // Webhook firmado y consulta sin `externalMetadata.chargeId`.
+    const signed: PaymentEvent = { ...event, codiQrId: "35a13c183a" };
+    const lookup: PaymentTransaction = { ...tx, payableType: "API_CODI_QR" };
+    expect(paymentMatches(qr, signed, lookup)).toBe(true);
+    expect(paymentMatches({ ...qr, status: "expired" }, signed, lookup)).toBe(
+      true,
+    );
+    // Todo lo demás sigue exigiéndose.
+    for (const [c, e, t] of [
+      [qr, { ...signed, codiQrId: "otroqr1234" }, lookup],
+      [qr, { ...signed, codiQrId: undefined }, lookup],
+      [{ ...qr, codiId: undefined }, signed, lookup],
+      [{ ...qr, payMethod: "push" }, signed, lookup],
+      [qr, signed, { ...lookup, payableType: "API_CODI_PN" }],
+      [qr, signed, { ...lookup, status: "PENDING" }],
+      [qr, signed, { ...lookup, amountMinor: 50001 }],
+      [qr, { ...signed, amountMinor: 50001 }, lookup],
+      [qr, signed, { ...lookup, id: "another" }],
+      [qr, signed, { ...lookup, chargeId: "another" }],
+      [qr, { ...signed, chargeId: "another" }, lookup],
+      [qr, signed, { ...lookup, currency: "USD" }],
+      [{ ...qr, approvedAt: undefined }, signed, lookup],
+      [{ ...qr, status: "cancelled" }, signed, lookup],
+    ] as [Charge, PaymentEvent, PaymentTransaction][])
+      expect(paymentMatches(c, e, t)).toBe(false);
+    // Un push sin respuesta de creación sigue necesitando ambas correlaciones.
+    expect(
+      paymentMatches(
+        { ...base, status: "unknown", codiId: "35a13c183a" },
+        signed,
+        tx,
+      ),
+    ).toBe(false);
+  });
   it("does not query or settle without an event", async () => {
     const s = store({ nextEvent: vi.fn(async () => null) });
     const gateway = { create: vi.fn(), get: vi.fn() };

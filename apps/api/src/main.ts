@@ -16,17 +16,23 @@ import {
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
 import { createApiConnections, createPanelConnections } from "./connections.js";
-import { composeV1, type V1Composition } from "./http/v1/compose/index.js";
+import {
+  composeV1OrUnavailable,
+  type V1Composition,
+} from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
+import { createPaymentReceive } from "./payment-webhook.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
 async function main() {
   const cfg = readApiConfig(process.env);
   // API v1 (app y dashboard): sin API_V1=on no se lee ni se monta nada nuevo.
   const v1Config = readApiV1Config(process.env);
-  // Proxies delante del api (1 detrás del ALB); 0 = remoteAddress, como hoy.
+  // Proxies delante del api (2 detrás de CloudFront + ALB); 0 = remoteAddress.
   const trustProxyHops = readTrustProxyHops(process.env);
+  // Un valor equivocado junta a todos en un solo tope por IP: que se vea.
+  console.info(`api: TRUST_PROXY_HOPS=${trustProxyHops}`);
   // Se aborta al apagar: detiene el sondeador de /v1/events.
   const shutdownController = new AbortController();
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
@@ -34,7 +40,14 @@ async function main() {
   const mongo = await connectTemplateStore(cfg.mongoUri, business);
   const payments = cfg.payments && (await mongo.openPaymentStore());
   const decodeOptOut = business && createPatientOptOutDecoder(business);
-  const decodePayment = cfg.payments && createPeyReceiver(cfg.payments);
+  // Con cuentas propias, un pago a la CLABE activa del consultorio dueño del
+  // cobro también se acepta (payment-webhook.ts lo compara con lo guardado).
+  const decodePayment =
+    cfg.payments &&
+    createPeyReceiver({
+      ...cfg.payments,
+      tenantAccounts: Boolean(business?.signup),
+    });
   let connected = true;
   let api: ReturnType<typeof createApi>;
   try {
@@ -67,9 +80,11 @@ async function main() {
     // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
     const panel = business && operators && authStore && payments;
     // /v1 para la app móvil y el dashboard (docs/api/DECISIONS.md).
-    const v1: V1Composition | undefined =
+    // Si sus colecciones no abren, /v1 responde 503 y el api sigue arriba
+    // (webhooks de pey y Kapso incluidos): ver v1StartupFailure en el log.
+    const v1Composed =
       v1Config && business
-        ? await composeV1({
+        ? await composeV1OrUnavailable({
             mongo,
             mode: cfg.mode,
             business,
@@ -84,12 +99,15 @@ async function main() {
             trustProxyHops,
           })
         : undefined;
+    const v1: V1Composition | undefined =
+      v1Composed === "unavailable" ? undefined : v1Composed;
     v1?.start(shutdownController.signal);
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
       ...(trustProxyHops > 0 ? { trustProxyHops } : {}),
       ...(v1 ? { v1: v1.deps } : {}),
+      ...(v1Composed === "unavailable" ? { v1Unavailable: true } : {}),
       ...(payments && decodePayment
         ? {
             payments: {
@@ -105,29 +123,24 @@ async function main() {
                 if (business?.signup) await mongo.optOutEverywhere(phone, now);
                 return true;
               },
-              receive: async (
-                raw: Buffer,
-                headers: Record<string, string | string[] | undefined>,
-                now: Date,
-              ) => {
-                const decoded = decodePayment(raw, headers, now);
-                if (decoded.kind === "invalid")
-                  return { status: decoded.status, result: "rejected" };
-                if (decoded.kind === "ignored")
-                  return { status: 200, result: "ignored" };
-                // Cobro de una cuenta propia: el aviso va a la cola de su consultorio.
-                const owner = business?.signup
-                  ? await mongo.chargeOwner(decoded.event)
-                  : undefined;
-                const store =
-                  owner && owner !== business?.businessId
-                    ? await mongo.forBusiness(owner).openPaymentStore()
-                    : payments;
-                return {
-                  status: 200,
-                  result: await store.receive(decoded.event, now),
-                };
-              },
+              receive: createPaymentReceive({
+                decode: decodePayment,
+                platform: payments,
+                ...(business
+                  ? { platformBusinessId: business.businessId }
+                  : {}),
+                ...(business?.signup
+                  ? {
+                      tenants: {
+                        owner: (event) => mongo.chargeOwner(event),
+                        chargeAccount: (event) => mongo.chargeAccount(event),
+                        storeFor: (owner) =>
+                          mongo.forBusiness(owner).openPaymentStore(),
+                        ...(accountStore ? { accounts: accountStore } : {}),
+                      },
+                    }
+                  : {}),
+              }),
             },
           }
         : {}),

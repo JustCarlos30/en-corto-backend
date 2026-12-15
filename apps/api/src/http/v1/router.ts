@@ -159,3 +159,15 @@ export function v1Route(
     return true;
   };
 }
+
+/**
+ * /v1 cuando API_V1=on pero sus colecciones no abrieron al arrancar: todo
+ * responde 503 `unavailable` (con Retry-After) y el resto del api sigue.
+ */
+export function v1UnavailableRoute(): Route {
+  return async (_req, res, path) => {
+    if (path !== V1_PREFIX && !path.startsWith(`${V1_PREFIX}/`)) return false;
+    fail(res, new V1Error("unavailable", undefined, { "retry-after": "60" }));
+    return true;
+  };
+}

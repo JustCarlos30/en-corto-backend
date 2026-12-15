@@ -89,14 +89,26 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
 el mismo contador por ventana que `reserveExchange`. Las llaves de IP se guardan
 como HMAC (como hoy).
 
-**IP del cliente detrás del ALB.** `remoteAddress` es el balanceador, así que
-todas las apps compartirían un solo tope por IP. `TRUST_PROXY_HOPS` (0 en local,
-1 en AWS) dice cuántos proxies de confianza hay delante; `clientIp` toma de
-`X-Forwarded-For` la entrada más a la derecha que no puso un proxy de confianza
-(la que agregó el ALB), la valida como IP y, si falta o no es válida, usa el
-socket. Las entradas a la izquierda las controla el cliente y nunca se usan. Se
-aplica a todas las llaves por IP: `otp.ip` de `/v1` y `reserveExchange` de
-`/auth/exchange`.
+**IP del cliente detrás de CloudFront + ALB.** `remoteAddress` es el
+balanceador, así que todas las apps compartirían un solo tope por IP.
+`TRUST_PROXY_HOPS` (0 en local, **2 en producción**: CloudFront y el ALB; por
+omisión 0) dice cuántos proxies de confianza hay delante; `clientIp` toma de
+`X-Forwarded-For` + socket la primera entrada, de derecha a izquierda, que no
+puso un proxy de confianza (la IP del cliente que agregó CloudFront), la valida
+como IP y, si falta o no es válida, usa el socket. Las entradas a la izquierda
+las controla el cliente y nunca se usan. Se aplica a todas las llaves por IP:
+`otp.ip` de `/v1`, `reserveExchange` de `/auth/exchange` y Entrar con Google.
+
+Un valor equivocado no falla al arrancar, pero se ve en el log:
+
+- Con 1 detrás de CloudFront + ALB la «IP del cliente» es la del edge de
+  CloudFront: muchos usuarios comparten tope. Con 0, todos comparten la del ALB.
+- Con más saltos de los reales, la cadena no alcanza y se usa el socket (el
+  ALB): de nuevo un solo tope. El api escribe `TRUST_PROXY_HOPS=N, pero la
+  petición trae K entrada(s) en X-Forwarded-For…` (a lo más una vez cada 10 min).
+- Al pasarse `otp.ip` (20/h) escribe `Tope por IP de códigos alcanzado…` con el
+  valor configurado y cuántas entradas trajo la cadena (a lo más una por minuto,
+  nunca la IP). Al arrancar escribe `api: TRUST_PROXY_HOPS=N`.
 
 | Bucket | Llave | Tope |
 | --- | --- | --- |
@@ -355,6 +367,42 @@ anterior en pey, `finishBank` solo aplica el resultado si `profile.clabe` y
 cuenta queda `por-registrar` con la CLABE nueva. El `PATCH` además limpia el
 reclamo en curso (`bank.claim`, intentos y motivo).
 
+## D14 · Webhook de pey y arranque de API_V1
+
+**Qué registrar en pey.** pey tiene un solo webhook por API key (portal →
+Developers → engrane de la llave → «Create Webhook»); no se eligen eventos. La
+URL es `https://<api>/webhooks/pey` y su secreto `whsec_…` va en
+`PEY_WEBHOOK_SECRET` del api. El api acepta los dos eventos de cobro,
+`codi.pn.payment_received` (push) y `codi.qr.payment_received` (QR); cualquier
+otro tipo firmado responde 200 `ignored`. La firma es Standard Webhooks
+(HMAC-SHA256 sobre `webhook-id.webhook-timestamp.cuerpo`, `v1,<base64>`,
+ventana de 5 min).
+
+**Qué cuenta como pago.** Sin cambios: webhook firmado **y** consulta
+`GET /transaction/{id}` con `PAID`, mismo id, mismo monto, `MXN`, `CODI` y el
+tipo del cobro (`API_CODI_PN`/`API_CODI_QR`) (`paymentMatches`).
+
+- **Cuenta que recibe.** Con `PEY_BANK_ACCOUNT_ID`, el `bankAccountId` firmado
+  debe ser esa cuenta **o** la cuenta de pey activa (`bank.status: activa`) de
+  la cuenta dueña del cobro, leída del cobro y de `accounts` guardados (nunca
+  del aviso). Cualquier otra responde 401 (con `BUSINESS_SIGNUP=on` deja
+  además una línea en el log). Así los cobros enrutados con `BANK_ROUTING=on`
+  sí se verifican. `PEY_BANK_ACCOUNT_ID` y `PEY_API_KEY_ID` deben ser iguales
+  en api y worker: pey solo manda `bankAccountId` si el cobro lo llevó.
+- **QR sin metadata de vuelta.** Si pey no devuelve
+  `metadata.externalMetadata.chargeId`, el cobro QR se encuentra por el IDC
+  firmado (`codiQrId`) igual al que pey devolvió al crear el QR (`codiId`
+  guardado), solo mientras el QR no tiene pago; el resto de la regla se exige
+  igual. Un segundo pago al mismo QR no acredita nada (queda en revisión).
+
+**Arranque con `API_V1=on`.** Si un store de `/v1` no abre (p. ej. el usuario
+de Mongo aún no tiene permisos en `app_events`, `app_sessions`…), el api no se
+cae: escribe `API v1 no disponible: no se pudo abrir <store> (colecciones …):
+Unauthorized (13), colección …` y `/v1` responde 503 `unavailable`. El worker
+escribe `API v1 apagada en el worker: …` y no enciende push, «¡Ya cayó!» por la
+app, chat de la app ni códigos. Los webhooks de pey y Kapso, la conciliación y
+los cobros siguen funcionando. Arreglados los permisos, basta reiniciar.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -462,7 +510,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» fuera de la sesión de WhatsApp; opcional. |
-| `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0, 1 detrás del ALB). Define la IP de los topes (D3). |
+| `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
 

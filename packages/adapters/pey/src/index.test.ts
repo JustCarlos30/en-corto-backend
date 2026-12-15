@@ -113,6 +113,64 @@ describe("PEY events without configured IDs", () => {
   });
 });
 
+describe("PEY events paid into a tenant's own account (BANK_ROUTING)", () => {
+  const tenantAccount = "01EEEEEEEEEEEEEEEEEEEEEEEE";
+  const routed = createPeyReceiver({
+    secret: `whsec_${key.toString("base64")}`,
+    apiKeyId,
+    bankAccountId,
+    tenantAccounts: true,
+  });
+  it("hands the signed tenant account to the caller instead of a blind 401", () => {
+    const signed = delivery({ ...payload, bankAccountId: tenantAccount });
+    expect(routed(signed.raw, signed.headers, now)).toMatchObject({
+      kind: "tenant",
+      bankAccountId: tenantAccount,
+      event: { transactionId, amountMinor: 1234, bankAccountId: tenantAccount },
+    });
+    // Sin la opción sigue siendo 401 (comportamiento anterior).
+    expect(receiver(signed.raw, signed.headers, now)).toEqual({
+      kind: "invalid",
+      status: 401,
+    });
+    // La cuenta de la plataforma sigue siendo un evento normal.
+    const platform = delivery();
+    expect(routed(platform.raw, platform.headers, now).kind).toBe("event");
+  });
+  it("still requires signature, API key and a well-formed account", () => {
+    const signed = delivery({ ...payload, bankAccountId: tenantAccount });
+    expect(
+      routed(
+        signed.raw,
+        { ...signed.headers, "webhook-signature": "v1,AAAA" },
+        now,
+      ),
+    ).toEqual({ kind: "invalid", status: 401 });
+    for (const data of [
+      { ...payload, bankAccountId: tenantAccount, apiKeyId: tenantAccount },
+      { ...payload, bankAccountId: "<script>" },
+      { ...payload, bankAccountId: undefined },
+      { ...payload, bankAccountId: 42 },
+    ]) {
+      const event = delivery(data);
+      expect(routed(event.raw, event.headers, now)).toEqual({
+        kind: "invalid",
+        status: 401,
+      });
+    }
+    const qr = delivery({
+      ...payload,
+      type: "codi.qr.payment_received",
+      bankAccountId: tenantAccount,
+      codiQrId: "35a13c183a",
+    });
+    expect(routed(qr.raw, qr.headers, now)).toMatchObject({
+      kind: "tenant",
+      event: { codiQrId: "35a13c183a" },
+    });
+  });
+});
+
 describe("PEY transport", () => {
   const charge: Charge = {
     id: "abcdef0123456789",
