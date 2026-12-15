@@ -10,10 +10,12 @@ import type {
   PatientDirectory,
   PaymentHistory,
   PaymentStore,
+  SoulStore,
   TestReplyStore,
 } from "@encorto/application";
 import type { Db } from "mongodb";
 import { openBusinessMemory } from "./assistant/memory.js";
+import { openBusinessSoul } from "./assistant/soul.js";
 import { openAssistantStore } from "./assistant/store.js";
 import { openBusinessAuthStore } from "./business-access/store.js";
 import { openConnectionStore } from "./connections/store.js";
@@ -73,6 +75,11 @@ export function scopedStores(db: Db, tenant?: Tenant) {
     > => {
       if (!tenant) throw new Error("Business required");
       return openConnectionStore(db, tenant);
+    },
+    /** Alma del equipo (business_soul, D18); no crea índices. */
+    openBusinessSoul: (): Promise<SoulStore> => {
+      if (!tenant) return Promise.reject(new Error("Business required"));
+      return openBusinessSoul(db, tenant);
     },
     openOperatorChatStore: (): Promise<OperatorChatStore> => {
       if (!tenant) return Promise.reject(new Error("Business scope required"));
