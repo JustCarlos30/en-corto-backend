@@ -452,7 +452,7 @@ describe("/v1/plans: Mover y Mensaje desde formularios", () => {
     expect((await propose(off.call)([MSG])).body.error).toEqual({
       code: "unprocessable",
       message:
-        "Paso 1: los mensajes a pacientes no están activados en este consultorio.",
+        "Paso 1: los mensajes a clientes no están activados en tu negocio.",
     });
     const closed = await fixture({ inbound: {} });
     const shut = await propose(closed.call)([MSG]);
@@ -496,6 +496,7 @@ describe("/v1/plans: Mensaje de punta a punta (api propone, worker envía)", () 
       }),
       sendImage: vi.fn(async () => {}),
       sendTemplate: vi.fn(async () => true),
+      hasTemplate: vi.fn(() => true),
     };
     const inbound: PatientWindow = {
       lastInbound: async (phone) => window.get("biz-1")?.get(phone) ?? null,

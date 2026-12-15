@@ -90,6 +90,12 @@ export async function connectTemplateStore(
      * flujo del paciente; undefined si no hay.
      */
     patientOwner: (phone: string) => Promise<string | undefined>;
+    /**
+     * Consultorio donde ese teléfono (10 dígitos) está dado de alta como
+     * paciente, con o sin permiso; si está en varios, el de la ficha más
+     * reciente. Solo para abrir la ventana de 24 h; undefined si no hay.
+     */
+    patientBusiness: (phone: string) => Promise<string | undefined>;
     /** Mensajes de pacientes por atender (de todos los consultorios). */
     openPatientInbox: () => Promise<PatientInbox>;
     /**
@@ -247,6 +253,21 @@ export async function connectTemplateStore(
             },
           );
         return doc?.businessId;
+      },
+      patientBusiness: async (phone) => {
+        if (!configuredTenant || !/^\d{10}$/.test(phone)) return undefined;
+        // Mismo FIND en payment_patients que ya tiene el api (sin permisos
+        // nuevos en Atlas); el índice { mode, phone } lo crea el store de pagos.
+        const doc = await db
+          .collection<{ businessId: string }>("payment_patients")
+          .findOne(
+            { mode: configuredTenant.mode, phone },
+            {
+              sort: { updatedAt: -1 },
+              projection: { _id: 0, businessId: 1 },
+            },
+          );
+        return typeof doc?.businessId === "string" ? doc.businessId : undefined;
       },
       openPatientInbox: () => {
         if (!configuredTenant) throw new Error("Business required");

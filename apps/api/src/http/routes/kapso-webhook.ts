@@ -43,6 +43,11 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         reply(res, 200, { status });
         return true;
       }
+      // Paciente del consultorio sin cita abierta (o una operadora que se
+      // escribe a sí misma): no entra a ninguna conversación, pero su mensaje
+      // abre la ventana de 24 h de WhatsApp. Solo la hora, sin texto; lo
+      // demás sigue igual que antes. Una falla aquí no frena el webhook.
+      await recordWindow(deps.patients, owner, patient, receivedAt);
     }
     // El WhatsApp del consultorio es solo para pacientes: la operadora trabaja
     // en la app y el dashboard (/v1). Lo que escriba una operadora (o un
@@ -87,6 +92,25 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
     reply(res, 200, { status });
     return true;
   };
+}
+
+async function recordWindow(
+  patients: NonNullable<ApiDependencies["patients"]>,
+  owner: string | undefined,
+  patient: { phone: string; messageKey: string },
+  receivedAt: Date,
+): Promise<void> {
+  if (!patients.recordInbound) return;
+  try {
+    const businessId = owner ?? (await patients.known?.(patient.phone));
+    if (!businessId) return;
+    await patients.recordInbound(
+      { id: patient.messageKey, businessId, phone: patient.phone },
+      receivedAt,
+    );
+  } catch {
+    // Sin registro la ventana cuenta como cerrada: nunca se adivina abierta.
+  }
 }
 
 /**

@@ -104,6 +104,7 @@ export async function runPlanSteps(
       now: d.now,
       simulated: d.simulated,
       ...(d.offer ? { offer: d.offer } : {}),
+      ...(d.reminderDelivery ? { reminderDelivery: d.reminderDelivery } : {}),
     });
   const results: PlanStepResult[] = [];
   const messages = steps.filter((s) => s.kind === "message").length;
@@ -152,15 +153,15 @@ export async function runPlanSteps(
           ? await d.moveByOperator(step, d.task.operatorId)
           : d.move
             ? await d.move(step)
-            : "⚠️ No puedo mover citas en este consultorio.";
+            : "⚠️ No puedo mover citas en tu negocio.";
     } else if (step.kind === "message")
       // El tope por plan se vuelve a revisar al ejecutar.
       result =
         messages > MAX_MESSAGE_STEPS
-          ? `⚠️ No le escribí a *${step.alias}*: máximo ${MAX_MESSAGE_STEPS} mensajes a pacientes por plan.`
+          ? `⚠️ No le escribí a *${step.alias}*: máximo ${MAX_MESSAGE_STEPS} mensajes a clientes por plan.`
           : d.message
             ? await d.message(step)
-            : `⚠️ No le escribí a *${step.alias}*: los mensajes a pacientes no están activados en este consultorio.`;
+            : `⚠️ No le escribí a *${step.alias}*: los mensajes a clientes no están activados en tu negocio.`;
     else if (step.kind === "event")
       result = d.calendar
         ? await d.calendar.createEvent(step)

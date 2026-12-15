@@ -1,3 +1,4 @@
+import type { Charge } from "@encorto/domain";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 import {
@@ -14,7 +15,8 @@ export async function runPaymentMaintenance(d: {
   gateway: PaymentGateway;
   now: () => Date;
   hasOperator: (id: string) => boolean;
-  remind: (phone: string) => Promise<boolean>;
+  /** Recordatorio de pago al paciente; false si no salió. */
+  remind: (charge: Charge) => Promise<boolean>;
   simulated: boolean;
   /** Outbox del consultorio: `charge.updated` y `payment.verified` (D4, D7). */
   events?: PaymentEvents;
@@ -43,7 +45,7 @@ export async function runPaymentMaintenance(d: {
         patient?.consent &&
         patient.reminders &&
         current.attendance !== "cancelled" &&
-        (await d.remind(candidate.patient.phone))
+        (await d.remind(current))
       )
         status = "accepted";
     } finally {

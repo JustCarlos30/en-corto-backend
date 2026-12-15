@@ -8,8 +8,11 @@ import type { Db } from "mongodb";
 import { duplicate, options } from "./payments/documents.js";
 
 // Mensajes de pacientes con una cita abierta: la API los encola y el worker
-// los atiende uno a uno. Se borran solos a los 7 días.
-type InboxDoc = Omit<PatientInboxMessage, "receivedAt"> & {
+// los atiende uno a uno. De un paciente del consultorio sin cita abierta solo
+// se guarda la hora (ya atendido y sin texto): abre la ventana de 24 h y nadie
+// le contesta. Se borran solos a los 7 días.
+type InboxDoc = Omit<PatientInboxMessage, "receivedAt" | "input"> & {
+  input?: PatientInboxMessage["input"];
   _id: string;
   mode: TestMode;
   status: "queued" | "claimed" | "done";
@@ -71,6 +74,26 @@ export async function openPatientInbox(
         throw error;
       }
     },
+    async recordInbound(message, now) {
+      try {
+        await inbox.insertOne(
+          {
+            id: message.id,
+            businessId: message.businessId,
+            phone: message.phone,
+            _id: JSON.stringify([mode, message.id]),
+            mode,
+            status: "done",
+            receivedAt: now,
+          },
+          options,
+        );
+        return "recorded";
+      } catch (error) {
+        if (duplicate(error)) return "duplicate";
+        throw error;
+      }
+    },
     async claim(now) {
       // Un mensaje reclamado hace más de 2 min (worker caído) se reintenta.
       const stale = new Date(now.getTime() - 120_000);
@@ -90,7 +113,7 @@ export async function openPatientInbox(
           includeResultMetadata: false,
         },
       );
-      if (!doc) return null;
+      if (!doc?.input) return null;
       return {
         id: doc.id,
         businessId: doc.businessId,

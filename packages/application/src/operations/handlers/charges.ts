@@ -1,6 +1,7 @@
 // Aprobación, cancelación, reconciliación y estado de cobros existentes.
 import { type Charge, formatPesos } from "@encorto/domain";
 import type { CreationResult } from "../../ports/payment-gateway.js";
+import { unreachableText } from "../../use-cases/patient-channel.js";
 import type { OperationContext } from "../context.js";
 import type { OperationOf } from "../operation.js";
 
@@ -65,7 +66,7 @@ async function offerCharge(
   id: string,
   who: string,
   d: OperationContext,
-  offer: (charge: Charge) => Promise<boolean>,
+  offer: (charge: Charge) => Promise<boolean | { reason: string }>,
 ): Promise<string> {
   const charge = await d.store.offer(id, d.task.operatorId, d.now());
   if (!charge)
@@ -73,9 +74,15 @@ async function offerCharge(
   const amount = charge.depositMinor
     ? `anticipo *$${formatPesos(charge.depositMinor)}* o total *$${formatPesos(charge.totalMinor ?? charge.amountMinor)}*`
     : `*$${formatPesos(charge.amountMinor)}*`;
-  return (await offer(charge))
+  const sent = await offer(charge);
+  // Sin plantilla y fuera de la ventana de 24 h: no se intentó y se dice por
+  // qué. La cita queda ofrecida: si el paciente escribe, el flujo le contesta
+  // con la misma invitación.
+  if (typeof sent === "object")
+    return `⚠️ ${unreachableText(charge.patient.alias, sent.reason)}`;
+  return sent
     ? `📨 Le mandé a ${who} su cita para apartarla (${amount}). Elige cómo pagar por CoDi; te aviso cuando caiga.`
-    : `⚠️ No pude mandarle el mensaje a ${who}. Revisa que la plantilla de cita esté aprobada en Kapso o pídele que te escriba primero.`;
+    : `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;
 }
 
 export async function cancelCharges(

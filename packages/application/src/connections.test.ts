@@ -462,7 +462,7 @@ describe("agendar en el calendario conectado", () => {
     const calendar = { createEvent: vi.fn(async () => "📅 Agendé") };
     const { deps, savePlan } = planDeps(calendar);
     const out = await planFromMessage(deps);
-    expect(out).toContain("📅 Agendar *Ana · consulta*");
+    expect(out).toContain("📅 Agendar Ana · consulta");
     expect(calendar.createEvent).not.toHaveBeenCalled();
     expect(savePlan).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -306,7 +306,8 @@ describe("alma: no cambia ninguna garantía (vive en código)", () => {
     expect(plan?.approved).toEqual([]);
     expect(plan?.queued).toEqual([]);
     expect(plan?.results).toEqual([]);
-    expect(reply).toMatch(/Sí/);
+    // La tarjeta de la app lleva los botones: el texto ya no pide «Sí».
+    expect(reply).not.toMatch(/Responde/);
     // El cobro quedó como borrador sin enviar (se manda solo con el Sí).
     expect(withSoul.store.charges.map((c) => c.status)).toEqual(["draft"]);
 

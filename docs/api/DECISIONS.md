@@ -775,6 +775,118 @@ como URI de redirección autorizada `{BUSINESS_PUBLIC_ORIGIN}/login/callback`
 Google: Google siempre vuelve a nuestro origen y es nuestro callback el que
 redirige a la app.
 
+## D20 · Ventana de 24 h o plantilla para todo lo que sale al paciente
+
+**Por qué.** Meta todavía no aprueba las plantillas de cita
+(`KAPSO_TEMPLATE_CITA`, `KAPSO_TEMPLATE_CITA_RECORDATORIO`) ni la de
+recordatorio de pago (`KAPSO_TEMPLATE_RECORDATORIO`). Sin ellas el
+recordatorio del día anterior nunca salía, `Recordar` se bloqueaba con
+«Configura primero una plantilla…» y la invitación a apartar se mandaba como
+texto libre a ciegas (WhatsApp la rechaza fuera de la ventana). WhatsApp sí
+permite mensajes libres durante 24 h después del último mensaje del paciente.
+
+**Decisión.** Una sola regla (`patientChannel`, en
+`packages/application/src/use-cases/patient-channel.ts`) para cada mensaje que
+sale por iniciativa del consultorio:
+
+1. **plantilla aprobada**, si esa clase de mensaje tiene una configurada (se
+   conserva «plantilla primero»: cuando Meta la apruebe, el comportamiento es
+   el de antes);
+2. si no, **mensaje libre** dentro de la ventana de 24 h (el mismo texto y los
+   mismos botones que la plantilla);
+3. si tampoco, **no se manda** y la operadora lo sabe: «No le pude escribir a
+   *Alias*: no te ha escrito en las últimas 24 horas y la plantilla aún no está
+   aprobada. Pídele que te mande un mensaje al WhatsApp del negocio.».
+
+La ventana desconocida (sin registro o sin poder leer `patient_inbox`) cuenta
+como cerrada; a las 24 h exactas ya está cerrada. Consentimiento y BAJA se
+revisan antes, igual que siempre.
+
+| Mensaje | Plantilla | Con la ventana abierta | Sin nada: dónde lo ve la operadora |
+| --- | --- | --- | --- |
+| Invitación a apartar (Aprobar un cobro) | `apartar` | «¿Confirmas tu cita…?» con «Confirmar y apartar» / «Necesito cambiar» (mismos ids) | Resultado del paso o respuesta del chat |
+| Recordatorio del día anterior | `recordatorio` | El mismo recordatorio con «Ahí estaré» / «Necesito cambiar» | `patient.alert` `patient_unreachable` (una vez; no se reintenta) |
+| Recordatorio de pago (`Recordar`) | `KAPSO_TEMPLATE_RECORDATORIO` | Texto con el monto pendiente | Al programarlo, la respuesta dice que solo saldrá si el paciente escribió en las 24 h previas; al no salir, `patient_unreachable`. Sin plantilla ni mensajes a pacientes activados, no se programa |
+| Comprobante, aviso de «Mover cita» y cambio que venció | — (solo libre) | Igual que antes | `patient_unreachable` (comprobante), resultado del paso (mover), ya existía `move_released` |
+| `Mensaje` de la operadora y aviso al mover (D17) | — (nunca plantilla) | Igual que antes | Igual que antes |
+
+Las respuestas a un mensaje del paciente (el flujo de cita, incluido el QR) van
+dentro de la ventana por construcción: él acaba de escribir. Si el recordatorio
+del día anterior no salió y el paciente escribe después, el flujo le contesta
+con el mismo recordatorio y sus dos botones.
+
+**Qué abre la ventana.** Antes solo se guardaba en `patient_inbox` el mensaje
+de un paciente con una cita abierta (`flow.step` distinto de `closed`). Ahora,
+además, el de cualquier paciente dado de alta en un consultorio
+(`payment_patients`, con o sin permiso; si está en varios, el de la ficha más
+reciente) y el de una operadora que se escribe como paciente: se guarda **solo
+la hora** (sin texto, ya atendido) y el worker no lo reclama ni le contesta. Un
+«Hola» al número del negocio basta. La BAJA sigue igual (se atiende antes y no
+abre nada) y a un número que no es paciente de nadie no se le guarda nada.
+
+**Contrato.** Solo un valor nuevo, aditivo, en `PatientAlertKind`:
+`patient_unreachable` (los clientes ya ignoran los que no conocen; el push
+lleva su propio texto). La app y el dashboard deben actualizar su copia de
+`openapi.yaml` para mostrarlo.
+
+**Permisos de Mongo.** Ninguno nuevo: el api ya tenía FIND en
+`payment_patients` e INSERT en `patient_inbox`; el índice
+`{mode, phone, updatedAt: -1}` de `payment_patients` lo crean api o worker con
+el CREATE_INDEX que ya tienen. La ventana la lee el worker (FIND en
+`patient_inbox`, ya aplicado).
+
+**Log.** Cada aviso que no sale deja una línea sin datos personales, una por
+minuto y por clase: `Patient message skipped: reason=window_closed_no_template
+purpose=<offer|confirmation|payment_reminder|receipt|move|move_released>`.
+
+## D21 · Cobrar y agendar por chat sin preguntar de más
+
+**Por qué.** En producción, «Cobra mis citas de hoy» terminó sin cobros: el
+asistente no conocía el precio del alta, le preguntó a la profesional si
+cobraba anticipo o total (eso lo elige el cliente) y volvió a preguntar ante un
+«Sí por favor». Además, las citas que agendaba por chat eran eventos sueltos de
+Google Calendar, invisibles para `agenda`, los cobros y los recordatorios, y el
+texto del chat de la app seguía pidiendo «Responde Sí o No».
+
+**Qué cambia.**
+
+- **Datos del negocio como dato citado.** El worker lee el perfil del alta
+  (`accounts.profile`: `priceMinor`, `depositMinor`, `specialty`) y el asistente
+  lo recibe antes del alma como JSON `datos_del_negocio` (`business-facts.ts`).
+  Importe: el que ella diga → memoria → precio del alta; solo si no hay ninguno
+  pregunta. Las cuentas fijas no tienen perfil: usan memoria o se pregunta.
+- **Anticipo por omisión.** Un `Cobrar` del asistente sin anticipo toma el
+  `depositMinor` del negocio si es > 0 y < importe (`buildPlanSteps`, `facts`).
+  Así el flujo del cliente muestra «Anticipo / Total». Con anticipo 0 (valor por
+  omisión del alta nueva) va directo al total, como antes. Los planes de
+  formulario (`POST /v1/plans`) no cambian: llevan el anticipo que manda el
+  formulario.
+- **Una sola agenda.** Con calendario conectado, `agenda` también lee el
+  calendario del día y lista las citas cuyo título nombra a un cliente
+  registrado sin cobro ese día (`agenda-merge.ts`), con el total de ambas
+  fuentes. Agendar a un cliente se propone como `Cobrar` (más su `Evento` si hay
+  calendario); un `Evento` solo queda para lo que no es cita de un cliente. Todo
+  por reglas del prompt y datos de herramientas: nada se ejecuta en el loop.
+- **El cliente elige.** La invitación libre ahora confirma primero la cita
+  («¿Confirmas tu cita…?», botón «Confirmar y apartar», mismo id `pac_pagar`).
+  La plantilla `apartar` y sus parámetros no cambian.
+- **«Siempre».** Un monto habitual dicho por ella agrega un `Recuerda` al plan.
+- **Texto del chat de la app.** `planFromMessage` ya no agrega «👉 ¿Lo hago?
+  Responde *Sí* o *No* · vence en 10 min» ni «Para elegir solo algunos:
+  «Aprobar 1,3»», y quita las negritas de WhatsApp del texto guardado. Queda
+  `reply`, la lista numerada y los avisos. La app móvil ya ocultaba la lista
+  (líneas con número en tecla, «ℹ️», «👉»); el dashboard la muestra encima de la
+  tarjeta, como antes. Los `summary` de los pasos no cambian.
+- **Teléfono repetido.** Un `Paciente` con un teléfono que ya es de otro
+  cliente dice en su resumen que al aprobar se cambia el nombre de ese cliente
+  (es lo que hace `savePatient`: guarda por teléfono).
+- **Vocabulario.** El asistente dice «cliente» y «tu negocio» salvo en negocios
+  de salud; los textos fijos para ella dicen «cliente»; los del cliente usan el
+  nombre del negocio en lugar de «el consultorio».
+
+**Sin cambios de contrato, colecciones ni permisos.** El worker ya leía
+`accounts` (nombre del consultorio); `openapi.yaml` no cambia.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

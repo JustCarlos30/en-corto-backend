@@ -1,6 +1,7 @@
 import type { createProposalInterpreter } from "@encorto/adapter-llm";
 import type {
   AssistantStore,
+  BusinessFactsReader,
   Charge,
   ChargeRequestWorker,
   Operation,
@@ -25,6 +26,8 @@ export interface PaymentPorts {
   simulated: boolean;
   reminderTemplate: string;
   llm: ReturnType<typeof createProposalInterpreter> | undefined;
+  // Línea de log sin datos personales, una por `key` y por minuto.
+  log?: (key: string, line: string) => void;
   // Envía la plantilla de recordatorio real; false si no es posible.
   sendReminder: (phone: string) => Promise<boolean>;
   hasOperator: (id: string) => boolean;
@@ -47,12 +50,16 @@ export interface PaymentPorts {
   // ejecuta: el api nunca escribe `payment_charges` (API v1). Opcional.
   chargeRequests?: ChargeRequestWorker;
   // Ventana de 24 h de WhatsApp con los pacientes de este consultorio
-  // (último mensaje entrante en `patient_inbox`). La revisan los pasos
-  // `Mensaje` y el aviso al paciente cuando la operadora mueve una cita.
+  // (último mensaje entrante en `patient_inbox`). La revisa todo lo que sale
+  // al paciente sin plantilla aprobada (D20): invitación, recordatorios,
+  // comprobante, avisos de cambio y pasos `Mensaje`.
   patientWindow?: PatientWindow;
   // Alma del equipo (D18): el asistente la lee en cada turno como preferencia
   // de la operadora. Solo lectura; ningún ejecutor la recibe.
   soul?: SoulReader;
+  // Precio, anticipo y tipo del negocio (perfil del alta). Solo cuentas
+  // propias; las fijas no tienen perfil.
+  business?: BusinessFactsReader;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

@@ -64,6 +64,7 @@ function setup() {
     }),
     sendImage: vi.fn(async () => {}),
     sendTemplate: vi.fn(async () => false),
+    hasTemplate: vi.fn(() => false),
   };
   const assistant = memoryAssistantStore();
   const outbox = memoryEventOutbox();
@@ -109,7 +110,7 @@ describe("«Mover cita» que pide un paciente", () => {
     expect(JSON.stringify(s.outbox.events)).not.toContain("5500001111");
     expect(JSON.stringify(s.outbox.events)).not.toContain("Valeria");
     expect(s.sent.at(-1)).toMatchObject({
-      text: expect.stringContaining("Le pedí al consultorio"),
+      text: expect.stringContaining("Le pedí a "),
     });
   });
 });
@@ -138,6 +139,7 @@ describe("planes de la app: Mensaje y Mover de la operadora (flows.ts)", () => {
       }),
       sendImage: vi.fn(async () => {}),
       sendTemplate: vi.fn(async () => true),
+      hasTemplate: vi.fn(() => true),
     };
     const flows = createPaymentFlows({
       store,
@@ -206,7 +208,7 @@ describe("planes de la app: Mensaje y Mover de la operadora (flows.ts)", () => {
     expect(r.sent).toEqual([
       {
         phone: ana.phone,
-        text: expect.stringContaining("El consultorio cambió tu cita"),
+        text: expect.stringContaining("Se cambió tu cita"),
       },
       { phone: ana.phone, text: "Te veo el jueves" },
     ]);
@@ -221,16 +223,86 @@ describe("planes de la app: Mensaje y Mover de la operadora (flows.ts)", () => {
         n: 1,
         state: "done",
         result: expect.stringContaining(
-          "⚠️ No le avisé a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+          "⚠️ No le avisé a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
         ),
       }),
       {
         n: 2,
         state: "failed",
         result:
-          "⚠️ No le escribí a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+          "⚠️ No le escribí a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
       },
     ]);
     expect(r.sent).toEqual([]);
+  });
+});
+
+describe("Recordar sin plantilla aprobada (flows.ts)", () => {
+  const remind = (o: {
+    template?: string;
+    patients?: boolean;
+    window?: boolean;
+  }) => {
+    const scheduleReminder = vi.fn(async () => true);
+    const flows = createPaymentFlows({
+      store: { scheduleReminder } as unknown as PaymentStore,
+      gateway: { create: vi.fn(), get: vi.fn(async () => null) },
+      simulated: false,
+      now: () => now,
+      hasOperator: () => true,
+      reminderTemplate: o.template ?? "",
+      ...(o.patients
+        ? {
+            patients: {
+              send: {
+                send: vi.fn(),
+                sendImage: vi.fn(),
+                sendTemplate: vi.fn(),
+                hasTemplate: vi.fn(() => false),
+              },
+              clinic: async () => "Consultorio",
+            },
+          }
+        : {}),
+      ...(o.window ? { patientWindow: { lastInbound: async () => null } } : {}),
+    } as unknown as PaymentPorts);
+    return {
+      scheduleReminder,
+      reply: flows.operation(
+        {
+          id: "t",
+          operatorId: "op-1",
+          command: "operacion",
+          grantId: null,
+          operation: {
+            kind: "remind",
+            id: charge.id,
+            at: "2026-12-11T10:00:00-06:00",
+          },
+        },
+        async () => true,
+      ),
+    };
+  };
+
+  it("con mensajes a pacientes: se programa y avisa que saldrá solo dentro de la ventana", async () => {
+    const r = remind({ patients: true, window: true });
+    expect(await r.reply).toContain(
+      "La plantilla de recordatorio aún no está aprobada",
+    );
+    expect(r.scheduleReminder).toHaveBeenCalledOnce();
+  });
+
+  it("sin plantilla ni mensajes a pacientes: no se programa y lo dice", async () => {
+    const r = remind({});
+    expect(await r.reply).toMatch(/^⚠️ No programé el recordatorio/);
+    expect(r.scheduleReminder).not.toHaveBeenCalled();
+  });
+
+  it("con plantilla, igual que antes", async () => {
+    const r = remind({ template: "recordatorio_v1" });
+    expect(await r.reply).toBe(
+      "Recordatorio programado. Solo se enviará si el cobro sigue pendiente y hay consentimiento.",
+    );
   });
 });

@@ -113,6 +113,19 @@ export interface ApiDependencies {
       },
       now: Date,
     ): Promise<"queued" | "duplicate">;
+    /**
+     * Consultorio donde ese teléfono está dado de alta como paciente (con o
+     * sin permiso), aunque no tenga una cita abierta. Opcional.
+     */
+    known?(phone: string): Promise<string | undefined>;
+    /**
+     * Solo la hora del mensaje entrante (sin texto): abre la ventana de 24 h
+     * de WhatsApp con ese paciente. Nadie le contesta por esto. Opcional.
+     */
+    recordInbound?(
+      message: { id: string; businessId: string; phone: string },
+      now: Date,
+    ): Promise<"recorded" | "duplicate">;
   };
 }
 

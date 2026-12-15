@@ -47,23 +47,23 @@ export const PATIENT_ALERT_PUSH: Readonly<
 > = {
   payment_sent: {
     title: "Cobro enviado",
-    body: "Un paciente eligió cómo pagar y ya le mandé su cobro CoDi.",
+    body: "Un cliente eligió cómo pagar y ya le mandé su cobro CoDi.",
   },
   payment_failed: {
     title: "Cobro no enviado",
-    body: "No pude mandarle el cobro a un paciente. No se cobró nada.",
+    body: "No pude mandarle el cobro a un cliente. No se cobró nada.",
   },
   payment_unknown: {
     title: "Revisa un cobro",
     body: "No sé si un cobro llegó a pey. No lo repitas; revísalo en la app.",
   },
   patient_message: {
-    title: "Mensaje de un paciente",
-    body: "Un paciente escribió y necesita respuesta del consultorio.",
+    title: "Mensaje de un cliente",
+    body: "Un cliente escribió y necesita tu respuesta.",
   },
   move_requested: {
     title: "Cambio de cita",
-    body: "Un paciente quiere cambiar su cita. Escríbele para acordarlo.",
+    body: "Un cliente quiere cambiar su cita. Escríbele para acordarlo.",
   },
   move_released: {
     title: "Cambio de cita sin confirmar",
@@ -71,7 +71,11 @@ export const PATIENT_ALERT_PUSH: Readonly<
   },
   attendance_confirmed: {
     title: "Asistencia confirmada",
-    body: "Un paciente confirmó que viene a su cita.",
+    body: "Un cliente confirmó que viene a su cita.",
+  },
+  patient_unreachable: {
+    title: "No le pude escribir a un cliente",
+    body: "No te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada. Pídele que te escriba al WhatsApp del negocio.",
   },
 };
 

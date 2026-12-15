@@ -25,7 +25,13 @@ import {
   type AssistantDeps,
   runSkill,
 } from "./assistant-skills.js";
-import { planQuestion, stepNumber } from "./conversation.js";
+import {
+  type BusinessFacts,
+  type BusinessFactsReader,
+  businessForPrompt,
+  defaultDeposit,
+} from "./business-facts.js";
+import { appText, stepNumber } from "./conversation.js";
 import { operatorMoveProblem } from "./operator-move.js";
 import { messageRecipient } from "./patient-message.js";
 import { loadSoul, SOUL_GUIDE, soulForPrompt } from "./soul.js";
@@ -43,7 +49,7 @@ async function whoPays(
   id: string,
 ): Promise<string> {
   const charge = await d.store.get(id).catch(() => null);
-  return charge ? `*${charge.patient.alias}*` : "el paciente";
+  return charge ? `*${charge.patient.alias}*` : "el cliente";
 }
 
 /** Un plan del asistente vence a los 10 minutos sin respuesta. */
@@ -84,9 +90,18 @@ export async function planFromMessage(
      * `Mensaje` que proponga el modelo se rechazan.
      */
     messages?: PatientWindow;
+    /**
+     * Precio, anticipo y tipo del negocio (alta de la cuenta). Van al modelo
+     * como dato citado y el anticipo se aplica a los cobros que no traen uno.
+     * Sin esto (cuentas fijas) el modelo usa la memoria o pregunta.
+     */
+    business?: BusinessFactsReader;
   },
 ): Promise<string> {
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
+  const facts = d.business
+    ? await d.business(d.task.operatorId).catch(() => null)
+    : null;
   const pending = await d.assistant.pendingPlan(d.task.operatorId, d.now());
   // Sin sesión identificable no hay historial: cada mensaje empieza de cero.
   const history = d.task.grantId
@@ -97,6 +112,8 @@ export async function planFromMessage(
   const soul = await loadSoul(d.soul);
   const result = await d.planner({
     text: d.text,
+    // Precio, anticipo y cómo llamar a quien atiende: dato citado, no regla.
+    business: businessForPrompt(facts),
     // El alma va citada en el mensaje; el sistema solo dice cómo usarla.
     ...(soul ? { soul: soulForPrompt(soul) } : {}),
     ...(history.length > 0 ? { history } : {}),
@@ -117,7 +134,7 @@ export async function planFromMessage(
   const reply = clip(result.reply.trim(), 320);
 
   const draft = await buildPlanSteps(
-    { ...d, calendar: Boolean(d.calendar) },
+    { ...d, calendar: Boolean(d.calendar), facts },
     result.steps,
   );
   const { steps, missing, chargeProblem, link } = draft;
@@ -136,9 +153,11 @@ export async function planFromMessage(
   }${chargeProblem ? `\n⚠️ Cobro no preparado: ${chargeProblem}` : ""}${missingText}`;
   const linkText = link ? `\n\n${link}` : "";
   if (steps.length === 0)
-    return link
-      ? `${prefix}${reply ? `${reply}\n\n` : ""}${link}${note}`
-      : `${prefix}${reply || "No hay acciones que proponer."}${note}`;
+    return appText(
+      link
+        ? `${prefix}${reply ? `${reply}\n\n` : ""}${link}${note}`
+        : `${prefix}${reply || "No hay acciones que proponer."}${note}`,
+    );
   if (!(await d.allowed())) return "Sesión vencida; no se guardó el plan.";
   const now = d.now();
   await d.assistant.savePlan({
@@ -153,9 +172,14 @@ export async function planFromMessage(
   const attests = steps.some((s) => s.kind === "patient" && s.consent)
     ? "\nℹ️ Al confirmar, declaras que acepta mensajes y cobros."
     : "";
-  return `${prefix}${reply ? `${reply}\n\n` : ""}${steps
-    .map((s) => `${stepNumber(s.n)} ${s.summary}`)
-    .join("\n")}${note}${attests}\n\n${planQuestion(steps.length)}${linkText}`;
+  // Chat de la app: el plan va como tarjeta con botones (`planId`). Se deja
+  // la lista numerada (contexto del modelo en el siguiente turno; la app
+  // móvil la oculta) y no se piden «Sí»/«No» ni «Aprobar 1,3» por texto.
+  return appText(
+    `${prefix}${reply ? `${reply}\n\n` : ""}${steps
+      .map((s) => `${stepNumber(s.n)} ${s.summary}`)
+      .join("\n")}${note}${attests}${linkText}`,
+  );
 }
 
 /** Plan armado a partir de los `steps` propuestos, antes de guardarlo. */
@@ -181,6 +205,12 @@ export type PlanBuildDeps = Pick<
   origin: "text" | "media";
   /** Hay un calendario conectado que acepta citas (ADR 0018). */
   calendar: boolean;
+  /**
+   * Datos del negocio: un `Cobrar` sin anticipo toma el anticipo del negocio
+   * (si es mayor que 0 y menor que el importe), para que el cliente pueda
+   * elegir anticipo o total en WhatsApp.
+   */
+  facts?: BusinessFacts | null;
   /**
    * No escribir borradores al proponer (API v1): cada cobro queda como paso
    * `chargeNew` y el worker crea y aprueba el borrador al ejecutar el plan
@@ -220,14 +250,14 @@ async function messageProblem(
   others: readonly PlanStep[],
 ): Promise<string | Patient> {
   if (!d.messages)
-    return "los mensajes a pacientes no están activados en este consultorio";
+    return "los mensajes a clientes no están activados en tu negocio";
   if (d.origin !== "text")
-    return "lo que llega en medios no se vuelve mensaje a un paciente";
+    return "lo que llega en medios no se vuelve mensaje a un cliente";
   const queued = others.filter((o) => o.kind === "message");
   if (queued.length >= MAX_MESSAGE_STEPS)
-    return `máximo ${MAX_MESSAGE_STEPS} mensajes a pacientes por plan`;
+    return `máximo ${MAX_MESSAGE_STEPS} mensajes a clientes por plan`;
   if (queued.some((o) => o.phone === op.phone))
-    return "ya hay un mensaje para ese paciente en el plan";
+    return "ya hay un mensaje para ese cliente en el plan";
   const check = await messageRecipient(
     { store: d.store, window: d.messages, now: d.now },
     op.phone,
@@ -256,7 +286,14 @@ export async function buildPlanSteps(
     const op = parseOperation(text);
     if (op?.kind === "connect" && d.connect) {
       if (!link) link = await d.connect(op.provider);
-    } else if (op?.kind === "drafts") entries.push(...op.entries);
+    } else if (op?.kind === "drafts")
+      entries.push(
+        ...op.entries.map((e) => {
+          const deposit =
+            e.depositMinor ?? defaultDeposit(d.facts, e.amountMinor);
+          return deposit === undefined ? e : { ...e, depositMinor: deposit };
+        }),
+      );
     else if (op?.kind === "remind" && Date.parse(op.at) > d.now().getTime())
       others.push({
         n: 0,
@@ -282,7 +319,10 @@ export async function buildPlanSteps(
           alias: op.alias,
           phone: op.phone,
           consent,
-          summary: `👤 Alta de *${op.alias}* · ${formatPhone(op.phone)}${consent ? "" : " · sin mensajes ni cobros"}`,
+          summary: patientSummary(
+            op,
+            (await d.store.patients(op.phone).catch(() => []))[0],
+          ),
         });
     } else if (op?.kind === "move") {
       const problem = others.some(
@@ -416,6 +456,22 @@ export async function buildPlanSteps(
   steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
   return { steps, rejected, overflow, missing, chargeProblem, link };
+}
+
+/**
+ * Resumen de un alta. Si el teléfono ya es de otro cliente, lo dice: aprobar
+ * no crea a otra persona, actualiza a esa (`savePatient` guarda por teléfono).
+ */
+export function patientSummary(
+  op: { alias: string; phone: string; consent: boolean },
+  existing: Pick<Patient, "alias"> | undefined,
+): string {
+  const tail = op.consent ? "" : " · sin mensajes ni cobros";
+  if (!existing)
+    return `👤 Alta de *${op.alias}* · ${formatPhone(op.phone)}${tail}`;
+  if (normalize(existing.alias) === normalize(op.alias))
+    return `👤 Actualizar a *${existing.alias}* · ${formatPhone(op.phone)}${tail}`;
+  return `👤 ⚠️ El ${formatPhone(op.phone)} ya es de *${existing.alias}*: al aprobar se cambia su nombre a *${op.alias}* (no se crea otro cliente)${tail}`;
 }
 
 /** Por qué un paso no entra al plan, en palabras de la operadora. */

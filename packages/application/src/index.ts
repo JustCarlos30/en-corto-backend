@@ -271,6 +271,12 @@ export {
   parseSignup,
   validClabe,
 } from "./use-cases/accounts.js";
+export {
+  calendarDay,
+  describeCalendarDay,
+  parseCalendarEvents,
+  patientsInTitle,
+} from "./use-cases/agenda-merge.js";
 // Entrar, alta y push desde la app (API v1, D1-D3 y D5).
 export {
   type AppIdentity,
@@ -405,6 +411,14 @@ export {
   retryDelay,
 } from "./use-cases/bank-registration.js";
 export {
+  type BusinessFacts,
+  type BusinessFactsReader,
+  businessFactsOf,
+  businessForPrompt,
+  defaultDeposit,
+  isHealthBusiness,
+} from "./use-cases/business-facts.js";
+export {
   accessToken,
   CONNECT_FROM_SETTINGS,
   type ConnectionTenant,
@@ -416,6 +430,7 @@ export {
   isLinkSecret,
 } from "./use-cases/connections.js";
 export {
+  appText,
   isPlanPrompt,
   recordConversation,
   TYPE_ANSWER,
@@ -484,6 +499,17 @@ export {
   requestPanelDisconnect,
 } from "./use-cases/panel-connections.js";
 export {
+  OPEN_WINDOW_HINT,
+  type PatientDelivery,
+  type PatientPurpose,
+  patientChannel,
+  skippedLogLine,
+  unreachableText,
+  WINDOW_CLOSED_FREE_ONLY_REASON,
+  WINDOW_CLOSED_REASON,
+  windowRemaining,
+} from "./use-cases/patient-channel.js";
+export {
   decide,
   freeSlots,
   handlePatientMessage,
@@ -493,9 +519,11 @@ export {
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
+  type PatientUnreachable,
   promptFor,
   releaseStaleMoves,
   sendConfirmation,
+  sendPaymentReminder,
   sendReceipt,
   stepBeforeMove,
 } from "./use-cases/patient-flow.js";
@@ -515,6 +543,7 @@ export {
   PLAN_MS,
   type PlanBuildDeps,
   type PlanDraft,
+  patientSummary,
   planFromMessage,
   planIdFor,
 } from "./use-cases/plan-from-message.js";

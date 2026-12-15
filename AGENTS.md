@@ -22,7 +22,7 @@ El modelo o un formulario **propone** → la profesional **aprueba** → el work
 | Los pasos del asistente documentados en `packages/application/AGENTS.md` son los del código; las herramientas del asistente no escriben. | `packages/application/src/agents-md.test.ts` falla si el texto y `assistant-skills.ts` dejan de coincidir. |
 | Cada operación de `docs/api/openapi.yaml` tiene handler y cada handler está en el contrato. | `apps/api/src/http/v1/contract.test.ts`. |
 | El `businessId` sale del registro de profesionales, nunca de lo que mande el cliente; cada store se abre con `mongo.forBusiness(...)`. | `docs/api/DECISIONS.md` (intro) y `apps/api/src/http/v1/compose/`. |
-| Mensajes al paciente: consentimiento, BAJA y ventana de 24 h se revisan en el servidor y otra vez en el worker. | `patient-message.ts`, `patient-flow.ts`; pruebas `patient-flow.test.ts`, `payments.test.ts`. |
+| Mensajes al paciente: consentimiento, BAJA y ventana de 24 h se revisan en el servidor y otra vez en el worker. Todo lo que sale por iniciativa del consultorio decide plantilla → ventana → no se manda (D20). | `patient-channel.ts`, `patient-message.ts`, `patient-flow.ts`; pruebas `patient-channel.test.ts`, `patient-flow.test.ts`, `payments.test.ts`. |
 | La identidad de la profesional es el `sub` de Google, nunca el correo; no hay contraseña. | D19 en `docs/api/DECISIONS.md`; `packages/application/src/use-cases/web-login.ts`. |
 
 ## Dónde mirar primero
@@ -35,7 +35,7 @@ El modelo o un formulario **propone** → la profesional **aprueba** → el work
 | Algo que ejecuta el worker (cobros, push, mensajes) | `apps/worker/src/` y `apps/worker/src/payments/`. |
 | Persistencia o permisos de colecciones | `packages/adapters/mongo/src/` (índices, `forBusiness`) y, para los roles de Atlas, `aws/atlas/users.tf` en en-corto-infra. |
 | Una variable de entorno | `packages/config/src/` y «Variables de entorno nuevas» en `docs/api/DECISIONS.md`. |
-| Por qué algo es así, o qué sigue vivo y por qué | `docs/api/DECISIONS.md` (D1–D19) y `docs/deuda.md`. |
+| Por qué algo es así, o qué sigue vivo y por qué | `docs/api/DECISIONS.md` (D1–D21) y `docs/deuda.md`. |
 
 ## Comandos
 

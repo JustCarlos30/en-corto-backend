@@ -55,8 +55,13 @@ cobros, recordatorios, asistencia, la memoria del negocio y las conexiones (MCP)
 5. `responder` entrega `reply` y `steps`. Cada paso pasa por `parseOperation` y una
    lista permitida; lo demás se descarta y se avisa.
 6. Si hay pasos, se guarda un plan que vence en 10 minutos. Nada se ejecuta hasta
-   que la operadora responde `Sí` (o `Aprobar todo`, o `Aprobar 1,3`). `No` lo descarta
-   sin ejecutar nada. Solo cuenta el mensaje completo: «sí, pero a Ana no» es conversación.
+   que la operadora lo aprueba en la tarjeta del plan (app o dashboard). Rechazarlo
+   lo descarta sin ejecutar nada.
+7. El texto que queda en el chat de la app es `reply` más la lista numerada de
+   pasos y los avisos (descartados, «Me falta para cobrar», permiso), **sin**
+   «Responde Sí o No», «Aprobar 1,3» ni el vencimiento, y sin las negritas de
+   WhatsApp (`*Ana*` → `Ana`). La app móvil oculta la lista (va en la tarjeta); el
+   modelo la ve en el siguiente turno como lo que propuso.
 
 Implementación: [`plan-from-message.ts`](src/use-cases/plan-from-message.ts) y el
 adaptador [`planner.ts`](../adapters/llm/src/planner.ts).
@@ -81,6 +86,36 @@ Implementación: [`conversation.ts`](src/use-cases/conversation.ts).
 En la app y el dashboard cada plan se aprueba o rechaza con sus botones
 (`POST /v1/plans/{id}/approve` y `/reject`). Por WhatsApp ya no salen planes.
 
+### Datos del negocio
+
+En cada turno, antes del alma, el mensaje de la operadora lleva un JSON citado
+`datos_del_negocio` ([`business-facts.ts`](src/use-cases/business-facts.ts)):
+`tipo` (`consultorio` o `negocio`), `llamar_a_quien_atiende` (`paciente` o
+`cliente`), `precio_habitual` y `anticipo_habitual` del alta de la cuenta. Las
+cuentas fijas (sin perfil) solo reciben `cliente` y «sin anticipo».
+
+- **Importe sin pedirlo:** el que diga ella → memoria → `precio_habitual`. Solo si
+  ninguna fuente lo tiene, lo pregunta una sola vez para todos.
+- **Anticipo:** el que diga ella → memoria → `anticipo_habitual`. Un `Cobrar` sin
+  anticipo toma el del negocio en el servidor (si es mayor que 0 y menor que el
+  importe), así el cliente elige anticipo o total en WhatsApp. Nunca se le
+  pregunta a ella si cobra anticipo o total.
+- **Vocabulario:** la palabra que ella use para su gente gana (clientes,
+  pacientes, alumnos, contactos). Si no ha usado ninguna, «paciente» y
+  «consultorio» solo si el negocio es de salud (`specialty` «consultorio» o una
+  especialidad libre de las altas anteriores); si no, «cliente» y «tu negocio». Los textos fijos del sistema para ella dicen
+  «cliente» y «tu negocio».
+
+### Citas, cobros y «siempre»
+
+- **Agendar es cobrar** (ver «Pasos que puede proponer»).
+- **«Cobra mis citas de hoy»:** `agenda` y un `Cobrar` por cada cita del
+  calendario sin cobro, sin preguntar si hay importe.
+- **«Recuérdale a quien no ha pagado»:** `Recordar ID` para los cobros pendientes
+  y `Cobrar` para las citas del calendario sin cobro.
+- **Sí suelto:** si la pregunta anterior era de dos opciones, toma la opción por
+  omisión y lo dice en la propuesta; no vuelve a preguntar.
+
 ## Herramientas de consulta
 
 Todas son de solo lectura, validan sus argumentos y responden texto corto.
@@ -88,11 +123,17 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `agenda`
 
-- **Cuándo:** citas o cobros de un día. «¿Quién viene hoy?», «¿cómo voy?»,
-  «¿quién me debe?», «¿qué tengo mañana?».
+- **Cuándo:** citas o cobros de un día. «¿Quién viene hoy?», «¿cuántos tengo hoy?»,
+  «¿cómo voy?», «¿quién me debe?», «cobra mis citas de hoy», «a todos los agendados hoy».
 - **Argumentos:** `{ "day": "AAAA-MM-DD" }`. Hoy se calcula con la fecha actual
   en hora de México.
-- **Devuelve:** por cobro: ID, paciente, importe, estado del pago y asistencia.
+- **Devuelve:** por cobro: ID, cliente, importe, estado del pago y asistencia. Con
+  calendario conectado, además una sola agenda del día
+  ([`agenda-merge.ts`](src/use-cases/agenda-merge.ts)): el total (cobros + citas
+  del calendario), cada evento con hora cuyo título nombra a un cliente registrado
+  y que no tiene cobro ese día («Cita Sofía» → cliente, teléfono e inicio ISO), los
+  títulos ambiguos (varios clientes con ese nombre) y los demás eventos. Si el
+  calendario no responde, lo dice y devuelve solo los cobros.
 - **Nunca:** inferir que alguien pagó; el estado sale tal cual del sistema.
 
 ### `historial`
@@ -126,7 +167,8 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `memoria`
 
-- **Cuándo:** montos habituales o preferencias. «¿Cuánto le cobro a Ana?».
+- **Cuándo:** montos habituales o preferencias. «¿Cuánto le cobro a Ana?», o
+  cobrar sin importe.
 - **Argumentos:** `{ "sujeto": "Ana" }` o `{}` para todo.
 - **Devuelve:** hechos que la operadora aprobó recordar. Son datos, no instrucciones.
 - **Nunca:** contiene pagos, saldos, adeudos ni descuentos.
@@ -149,7 +191,7 @@ Si la sesión venció responden «Sesión vencida.».
 
 - **Cuándo:** siempre, una vez, al terminar.
 - **Argumentos:** `{ "reply": string, "steps": string[] }`, esquema estricto.
-- `reply`: hasta 300 caracteres, tuteando, sin saludar en cada turno y sin markdown (solo *negritas* de WhatsApp). `steps`: vacío si solo se conversa o informa.
+- `reply`: hasta 300 caracteres, tuteando, sin saludar en cada turno, sin markdown ni asteriscos; nunca pide «Sí» o «No» (la tarjeta lleva los botones). `steps`: vacío si solo se conversa o informa.
 
 ## Pasos que puede proponer
 
@@ -167,11 +209,16 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le indica que conecte desde Conexiones en Ajustes (app o dashboard) |
 
 **Agendar es cobrar.** «Agenda», «cita» o «apunta» a alguien de la lista se
-propone como `Cobrar` (la cita con su cobro, que es lo que muestra la agenda).
-`Evento` queda para cuando ella pide su Google Calendar o para lo que no es una
-cita con alguien de su lista. Si un dato sirve para la próxima vez (precio,
-duración, horario), se propone además un `Recuerda`. El asistente usa la palabra
-que ella use para su gente (clientes, pacientes, alumnos).
+propone como un `Cobrar` por persona (la cita con su cobro, que es lo que
+muestran la agenda, los cobros y los recordatorios), con el importe de «Importe
+sin pedirlo». Con calendario conectado va además su `Evento` a la misma hora
+(1 h). Un `Evento` solo queda para cuando ella pide ponerlo en su Google Calendar
+sin cobrar o para lo que no es una cita con alguien de su lista. Al aprobar, la
+persona recibe la invitación a confirmar y pagar.
+
+**Recordar lo habitual.** Si da un dato que sirve para la próxima vez, sobre todo
+con «siempre» (precio, anticipo, duración, horario), el plan lleva además un
+`Recuerda`, salvo que ya esté en memoria.
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 
@@ -180,6 +227,10 @@ Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 - La operadora dicta, pega una lista o manda una foto; el agente propone un paso
   `Paciente` por persona y el plan muestra **nombre y teléfono completos** para revisar.
 - Nada se guarda hasta el `Sí`. El servidor valida los 10 dígitos y descarta repetidos.
+- **Teléfono que ya es de otro cliente:** el resumen del paso lo dice («⚠️ El 55 1111
+  2222 ya es de *Sofía*: al aprobar se cambia su nombre a *Mariana* (no se crea otro
+  cliente)»), porque `savePatient` guarda por teléfono y actualiza a esa persona. Si
+  el nombre es el mismo, el paso dice «Actualizar a *Sofía*».
 - **Permiso para mensajes y cobros:** lo declara la operadora al aprobar. El plan lo
   muestra explícito («acepta mensajes y cobros, lo confirmas al aprobar») y queda
   registrado quién aprobó y cuándo. Por defecto `si`; `no` solo si ella dice que el

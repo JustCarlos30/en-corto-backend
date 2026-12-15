@@ -44,7 +44,7 @@ export async function executeOperation(d: OperationContext): Promise<string> {
     case "move":
     case "message":
       // Solo existen como pasos de un plan: nunca se ejecutan sin aprobación.
-      return "Mover una cita o escribirle a un paciente se propone como plan y se ejecuta al aprobarlo: hazlo desde la app.";
+      return "Mover una cita o escribirle a un cliente se propone como plan y se ejecuta al aprobarlo: hazlo desde la app.";
     case "approvePlan":
     case "discardPlan":
     case "remember":

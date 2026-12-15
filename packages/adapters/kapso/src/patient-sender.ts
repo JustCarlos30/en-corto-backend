@@ -83,6 +83,9 @@ export function createKapsoPatientSender(options: {
         image: { id: data.id, caption: caption.slice(0, 1024) },
       });
     },
+    hasTemplate(name) {
+      return Boolean(templates[name]?.trim());
+    },
     async sendTemplate(phone, name, params, buttons) {
       const template = templates[name]?.trim();
       if (!template) return false;

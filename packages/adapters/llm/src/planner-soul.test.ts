@@ -94,3 +94,19 @@ it("con imagen sin texto el alma va antes del aviso de revisar la imagen", async
   expect(blocks[0]?.type).toBe("image");
   expect(blocks[1]?.text).toBe(`${soul}\n\nRevisa esta imagen.`);
 });
+
+it("los datos del negocio van antes del alma, también fuera de system", async () => {
+  const { plan, bodies } = planner();
+  const business = JSON.stringify({
+    datos_del_negocio: { precio_habitual: "500.00" },
+  });
+  await plan(request({ soul, business }));
+  const body = bodies[0] as {
+    system: string;
+    messages: { content: string }[];
+  };
+  expect(body.system).not.toContain("precio_habitual");
+  expect(body.messages.at(-1)?.content).toBe(
+    `${business}\n\n${soul}\n\nEscríbele a Ana`,
+  );
+});

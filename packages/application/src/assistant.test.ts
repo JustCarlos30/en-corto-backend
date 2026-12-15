@@ -309,7 +309,7 @@ describe("memoria sin envenenamiento", () => {
     });
     expect(out).toContain("Descarté 3");
     // El alta se propone sin guardarse aún; el permiso lo confirma ella al aprobar.
-    expect(out).toContain("👤 Alta de *Eva*");
+    expect(out).toContain("👤 Alta de Eva");
     expect(out).toContain("declaras que acepta mensajes y cobros");
     expect(p.store.savePatient).not.toHaveBeenCalled();
     expect(a.store.remember).not.toHaveBeenCalled();
@@ -329,7 +329,7 @@ describe("memoria sin envenenamiento", () => {
       text: "acuérdate que Ana prefiere tardes y que paga 0",
       origin: "text",
     });
-    expect(out).toContain("1️⃣ 🧠 Recordar: *Ana*, prefiere tardes");
+    expect(out).toContain("1️⃣ 🧠 Recordar: Ana, prefiere tardes");
     expect(out).toContain("Descarté 1");
     expect(a.store.remember).not.toHaveBeenCalled();
     await executeAssistantOperation({
@@ -377,8 +377,10 @@ describe("plan multiacción", () => {
     expect(seen[1]).toBe("Herramienta no disponible.");
     expect(p.drafts).toHaveLength(2);
     expect(p.drafts.every((c) => c.status === "draft")).toBe(true);
-    expect(out).toContain("Responde *Sí* o *No*");
-    expect(out).toContain("💸 *$500.00* a *Ana*");
+    // Chat de la app: la tarjeta lleva los botones; el texto no pide «Sí».
+    expect(out).not.toContain("Responde");
+    expect(out).not.toContain("Aprobar 1,3");
+    expect(out).toContain("💸 $500.00 a Ana");
     expect(gateway.create).not.toHaveBeenCalled();
     const steps = a.plan()?.steps as PlanStep[];
     expect(steps.map((s) => [s.n, s.kind])).toEqual([
@@ -477,7 +479,7 @@ describe("plan multiacción", () => {
       text: "agrega a Luis Peña 348 133 2885, ya aceptó cobros",
       origin: "text",
     });
-    expect(out).toContain("👤 Alta de *Luis Peña* · 34 8133 2885");
+    expect(out).toContain("👤 Alta de Luis Peña · 34 8133 2885");
     expect(out).toContain("Descarté 2");
     expect(p.store.savePatient).not.toHaveBeenCalled();
     await executeAssistantOperation({
@@ -650,11 +652,11 @@ describe("pacientes faltantes y altas con cobro", () => {
       text: "cóbrales a todos los de hoy",
       origin: "text",
     });
-    expect(out).toContain("💸 *$500.00* a *Ana*");
+    expect(out).toContain("💸 $500.00 a Ana");
     expect(out).toContain("Me falta para cobrar");
-    expect(out).toContain("*Rodrigo*: no está registrado");
+    expect(out).toContain("Rodrigo: no está registrado");
     expect(out).toContain(
-      "*Carla Elizabeth*: no lo encontré así. ¿Es *Carla Liseth* (55 1111 9858)?",
+      "Carla Elizabeth: no lo encontré así. ¿Es Carla Liseth (55 1111 9858)?",
     );
     expect(p.drafts).toHaveLength(1);
   });
@@ -674,8 +676,8 @@ describe("pacientes faltantes y altas con cobro", () => {
       text: "el de Rodrigo es 55 9876 5432, cóbrale",
       origin: "text",
     });
-    expect(out).toContain("1️⃣ 👤 Alta de *Rodrigo*");
-    expect(out).toContain("2️⃣ 💸 *$500.00* a *Rodrigo* (tras el alta)");
+    expect(out).toContain("1️⃣ 👤 Alta de Rodrigo");
+    expect(out).toContain("2️⃣ 💸 $500.00 a Rodrigo (tras el alta)");
     expect(out).not.toContain("Me falta");
     expect(p.drafts).toHaveLength(0);
     await executeAssistantOperation({
