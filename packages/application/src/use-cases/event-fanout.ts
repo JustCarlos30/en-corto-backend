@@ -34,7 +34,11 @@ export interface EventFanout {
     lastEventId: string | null,
   ): Promise<() => void>;
   /** Sondea cada `pollMs` hasta que se aborte `signal`. */
-  start(signal: AbortSignal, pollMs: number, onError?: () => void): void;
+  start(
+    signal: AbortSignal,
+    pollMs: number,
+    onError?: (error: unknown) => void,
+  ): void;
   /** Conexiones abiertas (métricas y pruebas). */
   size(): number;
 }
@@ -181,7 +185,7 @@ export function createEventFanout(d: {
       const loop = () => {
         if (signal.aborted) return;
         poll()
-          .catch(() => onError?.())
+          .catch((error: unknown) => onError?.(error))
           .finally(() => {
             if (!signal.aborted) timer = setTimeout(loop, pollMs);
           });

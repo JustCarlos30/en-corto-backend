@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
+    "mongodb": "7.10.0",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

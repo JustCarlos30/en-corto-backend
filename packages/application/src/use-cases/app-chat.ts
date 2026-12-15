@@ -8,7 +8,14 @@ import type { AppChatQueue, AppChatTask } from "../ports/app-chat-queue.js";
 import type { ChatHistoryStore } from "../ports/chat-history-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { ChatTask } from "../ports/operator-chat-store.js";
+import { errorTag } from "./log-line.js";
 import { planIdFor } from "./plan-from-message.js";
+
+/**
+ * Por qué no se atiende un mensaje al procesarlo: la operadora ya no está
+ * activa, cambió de consultorio o su sesión de la app terminó.
+ */
+export type AppChatDenial = "operator" | "business" | "session";
 
 /** Respuesta asíncrona del asistente a una tarea del chat (como en WhatsApp). */
 export type ChatOperation = (
@@ -90,25 +97,46 @@ export async function processNextAppChatMessage(d: {
   /**
    * Revalida al procesar (no basta con que la sesión valiera al encolar):
    * operadora activa del mismo consultorio y, si vino con sesión de la app,
-   * esa sesión sigue vigente.
+   * esa sesión sigue vigente. `true` = se atiende; si no, el motivo
+   * (`false` = sin motivo conocido).
    */
-  authorized: (task: AppChatTask, now: Date) => Promise<boolean>;
+  authorized: (
+    task: AppChatTask,
+    now: Date,
+  ) => Promise<boolean | AppChatDenial>;
   operation: ChatOperation;
   planInfo?: ChatPlanInfo;
   now: () => Date;
+  /**
+   * Una línea por mensaje que queda `failed`, con un motivo estable y la
+   * clase del error; nunca el texto, teléfonos ni tokens. Por omisión,
+   * `console.error`.
+   */
+  log?: (line: string) => void;
 }): Promise<boolean> {
   const task = await d.queue.claim(d.now());
   if (!task) return false;
-  const allowed = () => d.authorized(task, d.now());
+  const log = d.log ?? ((line: string) => console.error(line));
+  let denial: AppChatDenial | "unknown" = "unknown";
+  const allowed = async () => {
+    const result = await d.authorized(task, d.now());
+    if (result === true) return true;
+    denial = result === false ? "unknown" : result;
+    return false;
+  };
   const fail = async (status: "denied" | "unknown") => {
     await d.history
       .setStatus(task.businessId, task.historyId, "failed", d.now())
       .catch(() => undefined);
     await d.queue.finish(task.id, status, d.now());
   };
+  const denied = async () => {
+    log(`App chat message failed: reason=denied_${denial}`);
+    await fail("denied");
+  };
   try {
     if (!(await allowed())) {
-      await fail("denied");
+      await denied();
       return true;
     }
     const chatTask: ChatTask = {
@@ -126,7 +154,7 @@ export async function processNextAppChatMessage(d: {
     const reply = await d.operation(chatTask, allowed);
     // La sesión pudo cerrarse mientras pensaba: no se revela nada.
     if (!(await allowed())) {
-      await fail("denied");
+      await denied();
       return true;
     }
     const planId = planIdFor(task.id);
@@ -153,7 +181,8 @@ export async function processNextAppChatMessage(d: {
     if (plan) await publishPlan(d.events, task, planId, plan, now);
     await d.queue.finish(task.id, "done", d.now());
     return true;
-  } catch {
+  } catch (error) {
+    log(`App chat message failed: reason=error ${errorTag(error)}`);
     // Una herramienta pudo haber escrito ya: nunca se vuelve a reclamar.
     await fail("unknown").catch(() => undefined);
     throw new Error("No se pudo completar el mensaje de la app");

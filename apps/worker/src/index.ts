@@ -22,8 +22,18 @@ export interface WorkerDependencies {
   pollMs: number;
   signal: AbortSignal;
   now?: () => string;
-  onError?: () => void;
+  /** Una tarea del ciclo falló: su nombre estable y el error (sin datos). */
+  onError?: (task: WorkerTask, error: unknown) => void;
 }
+
+/** Nombre estable de cada tarea del ciclo, para el log. */
+export type WorkerTask =
+  | "chat"
+  | "appChat"
+  | "payments"
+  | "push"
+  | "banks"
+  | "templates";
 
 // Bucle del worker: lanza las tareas activas en paralelo y espera pollMs.
 export async function runWorker(deps: WorkerDependencies): Promise<void> {
@@ -31,15 +41,18 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
     throw new Error("Invalid worker polling configuration");
   }
   while (!deps.signal.aborted) {
-    const work = [];
-    if (deps.processChat) work.push(deps.processChat());
-    if (deps.processAppChat) work.push(deps.processAppChat());
-    if (deps.processPayments) work.push(deps.processPayments());
-    if (deps.processPush) work.push(deps.processPush());
-    if (deps.processBanks) work.push(deps.processBanks());
-    if (deps.templatesEnabled !== false) work.push(processTemplates(deps));
-    for (const task of await Promise.allSettled(work)) {
-      if (task.status === "rejected") deps.onError?.();
+    const work: [WorkerTask, Promise<unknown>][] = [];
+    if (deps.processChat) work.push(["chat", deps.processChat()]);
+    if (deps.processAppChat) work.push(["appChat", deps.processAppChat()]);
+    if (deps.processPayments) work.push(["payments", deps.processPayments()]);
+    if (deps.processPush) work.push(["push", deps.processPush()]);
+    if (deps.processBanks) work.push(["banks", deps.processBanks()]);
+    if (deps.templatesEnabled !== false)
+      work.push(["templates", processTemplates(deps)]);
+    const settled = await Promise.allSettled(work.map(([, p]) => p));
+    for (const [i, task] of settled.entries()) {
+      const name = work[i]?.[0];
+      if (task.status === "rejected" && name) deps.onError?.(name, task.reason);
     }
     // Siempre espera, también tras fallos. Los trabajos ambiguos reclamados nunca se reencolan aquí.
     try {

@@ -186,6 +186,55 @@ describe("processNextAppChatMessage", () => {
     expect(d.history.messages[0]?.status).toBe("failed");
   });
 
+  it("cada mensaje fallido deja una línea con su motivo y nunca el texto", async () => {
+    for (const [result, reason] of [
+      ["operator", "denied_operator"],
+      ["business", "denied_business"],
+      ["session", "denied_session"],
+      [false, "denied_unknown"],
+    ] as const) {
+      const d = setup();
+      await enqueue(d);
+      const lines: string[] = [];
+      await processNextAppChatMessage({
+        ...d,
+        authorized: async () => result,
+        operation: async () => "x",
+        now: () => NOW,
+        log: (line) => lines.push(line),
+      });
+      expect(lines).toEqual([`App chat message failed: reason=${reason}`]);
+      expect(d.history.messages[0]?.status).toBe("failed");
+    }
+  });
+
+  it("un error deja una línea con su clase y el permiso de Mongo que falta, sin datos", async () => {
+    const d = setup();
+    await enqueue(d);
+    const lines: string[] = [];
+    const denied = Object.assign(
+      new Error(
+        'not authorized on yacayo to execute command { find: "business_soul", filter: { phone: "5512345678" } }',
+      ),
+      { name: "MongoServerError", code: 13, codeName: "Unauthorized" },
+    );
+    await expect(
+      processNextAppChatMessage({
+        ...d,
+        authorized: async () => true,
+        operation: async () => {
+          throw denied;
+        },
+        now: () => NOW,
+        log: (line) => lines.push(line),
+      }),
+    ).rejects.toThrow();
+    expect(lines).toEqual([
+      "App chat message failed: reason=error error=MongoServerError code=13 codeName=Unauthorized action=find collection=business_soul",
+    ]);
+    expect(lines.join()).not.toMatch(/5512345678|Ana|op-1|biz-1/);
+  });
+
   it("sin sesión de la app (cookie del panel) no hay contexto del modelo", async () => {
     const d = setup();
     await sendAppChatMessage({
