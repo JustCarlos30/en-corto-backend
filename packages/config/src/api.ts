@@ -1,5 +1,5 @@
 import { readBaseConfig } from "./base.js";
-import { readBusinessConfig } from "./business-access.js";
+import { readBusinessConfig, readPlatformClabe } from "./business-access.js";
 import { readConnectionsConfig } from "./connections.js";
 import { type Env, integer, required } from "./env.js";
 import { readApiPayments } from "./payments.js";
@@ -10,6 +10,8 @@ import { readTestChat } from "./templates.js";
 export function readApiConfig(env: Env) {
   const base = readBaseConfig(env);
   const business = readBusinessConfig(env, base.mode);
+  // CLABE reservada de la plataforma (D22): solo el api la usa.
+  const platformClabe = business ? readPlatformClabe(env) : undefined;
   const port = integer(env, "API_PORT", 3000, 1, 65535);
   const secret =
     business || env.KAPSO_WEBHOOK_SECRET
@@ -41,7 +43,12 @@ export function readApiConfig(env: Env) {
     connections: readConnectionsConfig(env, "api"),
     business:
       business && secret && exchangeLimits
-        ? { ...business, secret, exchangeLimits }
+        ? {
+            ...business,
+            secret,
+            exchangeLimits,
+            ...(platformClabe ? { platformClabe } : {}),
+          }
         : undefined,
     ...(webhook ? { webhook } : {}),
     ...(!business && webhook

@@ -14,7 +14,7 @@ import {
   verifyTestPassword,
 } from "./index.js";
 
-// Entrar con correo, solo usuarios de prueba (D22): formato del hash,
+// Entrar con correo, solo usuarios de prueba (D23): formato del hash,
 // identidad y alcance de la sesión.
 
 const NOW = new Date("2026-12-15T18:00:00.000Z");

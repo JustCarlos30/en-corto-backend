@@ -21,7 +21,7 @@ info:
     - Se entra con Google (D19): la identidad es la cuenta de Google (`sub`).
       El código por WhatsApp solo existe en preview (pruebas E2E).
       Los usuarios de prueba configurados (TEST_LOGIN_USERS) también pueden
-      entrar con correo y contraseña (`POST /auth/password`, D22).
+      entrar con correo y contraseña (`POST /auth/password`, D23).
 
     Convenciones:
     - Solo JSON (`content-type: application/json`), salvo `/events` (SSE).
@@ -190,7 +190,7 @@ paths:
       tags: [auth]
       summary: Formas de entrar que ofrece este servidor.
       description: |
-        Para decidir qué botones mostrar (D22). `google` es true cuando
+        Para decidir qué botones mostrar (D23). `google` es true cuando
         Entrar con Google está configurado (la forma principal, D19).
         `password` es true solo si hay usuarios de prueba configurados
         (TEST_LOGIN_USERS) y alta abierta; si es false, no mostrar el
@@ -215,7 +215,7 @@ paths:
       summary: Entra con correo y contraseña (solo usuarios de prueba).
       description: |
         Solo para los usuarios de prueba configurados por el operador
-        (TEST_LOGIN_USERS, D22); Entrar con Google sigue siendo la forma
+        (TEST_LOGIN_USERS, D23); Entrar con Google sigue siendo la forma
         principal. Misma respuesta que `POST /auth/google/exchange`: cuenta
         activa → sesión `operator`; primera vez → sesión `signup` (ir a
         /signup, como una cuenta de Google nueva). El correo se compara sin
@@ -388,7 +388,11 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409":
-          description: Sin borrador o la cuenta ya está activa.
+          description: |
+            Sin borrador o la cuenta ya está activa (`conflict`), o la CLABE
+            del borrador ya está en otra cuenta activa (`clabe_taken`, D22;
+            la cuenta sigue en alta y puede corregirla con PUT
+            /signup/draft).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -439,6 +443,13 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/SignupRequired" }
+        "409":
+          description: |
+            Sin perfil editable o cambio concurrente (`conflict`), o la CLABE
+            nueva ya está en otra cuenta activa (`clabe_taken`, D22).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/Unprocessable" }
   /me/bank/retry:
     post:
@@ -1419,6 +1430,7 @@ components:
                 - not_found
                 - method_not_allowed
                 - conflict
+                - clabe_taken
                 - otp_disabled
                 - payload_too_large
                 - unsupported_media_type

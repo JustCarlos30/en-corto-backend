@@ -679,7 +679,7 @@ determinista (consultorio y modo) y no tiene índices propios: nadie crea
 
 ## D19 · Entrar con Google: el login de la app y del dashboard
 
-> Enmendada por D22: los usuarios de prueba configurados también entran con
+> Enmendada por D23: los usuarios de prueba configurados también entran con
 > correo y contraseña. Google sigue siendo la forma principal.
 
 **Por qué.** Meta no aprobó la plantilla de autenticación (`KAPSO_TEMPLATE_OTP`),
@@ -890,7 +890,58 @@ texto del chat de la app seguía pidiendo «Responde Sí o No».
 **Sin cambios de contrato, colecciones ni permisos.** El worker ya leía
 `accounts` (nombre del consultorio); `openapi.yaml` no cambia.
 
-## D22 · Entrar con correo, solo para usuarios de prueba
+## D22 · Una CLABE, una cuenta, y la CLABE reservada de la plataforma
+
+**Por qué.** Con `BANK_REGISTRATION=pey` y `BANK_ROUTING=on` cada CLABE se
+registra en pey y los cobros de la cuenta van ahí. Nada impedía que dos
+cuentas usaran la misma CLABE, ni que alguien escribiera la CLABE de la
+plataforma (la cuenta de pey por omisión, la del dueño, registrada a mano).
+
+**Regla A: una CLABE, una cuenta activa.** `POST /v1/signup/confirm` y
+`PATCH /v1/me` (solo si la CLABE cambia) rechazan una CLABE que ya tiene otra
+cuenta **activa** con 409 `clabe_taken`: «Esa CLABE ya está registrada en
+otra cuenta. Si es tuya, escríbenos.». Los borradores (`PUT /v1/signup/draft`)
+no apartan nada: gana quien activa primero; la otra sigue en alta y corrige su
+borrador. Sin carreras: además de la revisión previa (`clabeInUse`), Mongo
+tiene un índice único parcial `active_clabe_unique` sobre
+`{ mode, profile.clabe }` de las cuentas `status: "activa"`; si dos «Sí» (o un
+`PATCH`) chocan, la escritura que pierde recibe E11000 y responde lo mismo. El
+índice se crea al abrir `accounts` (api y worker ya tienen CREATE_INDEX ahí).
+Si ya hubiera CLABEs repetidas en cuentas activas el índice no se crea: el
+arranque sigue, queda una línea en el log (sin datos) y la unicidad queda solo
+con la revisión previa hasta limpiar los duplicados y reiniciar.
+
+**Regla B: CLABE reservada.** Con `PLATFORM_CLABE_SHA256` (SHA-256 en hex de
+la CLABE de la plataforma; la CLABE en claro nunca va en la configuración),
+esa CLABE solo la acepta una cuenta cuyo correo **verificado** de Google está
+en `PLATFORM_CLABE_OWNER_EMAILS`. A cualquier otra cuenta se le responde
+exactamente igual que a una CLABE ocupada (`clabe_taken`): no se revela que es
+la de la plataforma. Sin `PLATFORM_CLABE_SHA256` no hay CLABE reservada.
+
+- **De dónde sale el correo.** Solo de `completeGoogleLogin` (id_token con
+  `email_verified: true`). En cada login de la cuenta propia de ese `sub`
+  (`googleAccountId`) se guarda en `accounts` **solo** el indicador
+  `platformClabeOwner: true` si el correo está en la lista, y se borra si no.
+  El correo no se guarda (ni su hash). Quitar un correo de la variable retira
+  el permiso en el siguiente login de esa cuenta. Una cuenta creada sin
+  Google (preview) nunca lo tiene.
+- **Cómo queda la cuenta del dueño.** `bank: { status: "activa", updatedAt }`
+  sin `peyId` en la misma escritura del alta (o del `PATCH`, que reemplaza
+  `bank` completo y quita un `peyId` anterior). No se llama a pey: el worker
+  solo reclama `por-registrar`, `registrando` y `pendiente`.
+  `receivingBankAccount` da `undefined` sin `peyId`, así que sus cobros van a
+  `PEY_BANK_ACCOUNT_ID`, que es esa misma CLABE, y el webhook los acepta por
+  esa cuenta. `GET /v1/me` muestra `bank.status: activa` («Tu CLABE está
+  activa…», `canRetry: false`) y el reintento responde 409 como cualquier
+  activa. Cambiar solo el titular de la reservada la deja igual (no se
+  registra otra vez).
+- **Log y eventos.** Ni la CLABE, ni su hash, ni correos.
+
+**Mongo: sin colecciones ni permisos nuevos.** Un índice nuevo en `accounts`
+(CREATE_INDEX ya está en api y worker) y un campo `platformClabeOwner` que
+escribe el api (UPDATE ya está).
+
+## D23 · Entrar con correo, solo para usuarios de prueba
 
 **Por qué.** El cliente OAuth de Google sigue en modo de prueba: solo entran
 las cuentas dadas de alta como usuarios de prueba en Google Cloud Console.
@@ -935,7 +986,10 @@ teléfono `""`, mismo tope diario) y sesión `signup`; tras
 `POST /v1/signup/confirm`, cuenta activa normal (el worker la reconoce como a
 cualquier otra) y sesión `operator`. No se vincula nada en `web_identities`: el
 id sale del correo configurado. El correo de un usuario de prueba **no** es un
-correo verificado por Google y no cumple ninguna regla que pida uno.
+correo verificado por Google y no cumple ninguna regla que pida uno: en
+particular, entrar con contraseña nunca escribe `platformClabeOwner` (D22),
+así que un usuario de prueba cuyo correo esté en `PLATFORM_CLABE_OWNER_EMAILS`
+recibe `clabe_taken` con la CLABE reservada.
 
 **Log.** Nada con correos, contraseñas ni hashes. Un intento fallido deja a lo
 más una línea por minuto: `api: password_login_failed` (`rateLimitedLog`).
@@ -1050,7 +1104,9 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `APP_OTP_SECRET` | api | Secreto del HMAC del código de preview (32+ bytes). El worker ya no la lee. |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
 | `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
-| `TEST_LOGIN_USERS` | api | Opcional (D22). JSON con a lo más 5 usuarios de prueba `{ "email", "hash" }` (hash `scrypt$…` de `node scripts/test-login-hash.mjs`) que entran con correo y contraseña. Requiere `BUSINESS_SIGNUP=on`. |
+| `PLATFORM_CLABE_SHA256` | api | Opcional (D22). SHA-256 en hex minúsculas (64) de la CLABE de la plataforma; esa CLABE solo la aceptan sus dueños. Nunca la CLABE en claro. |
+| `PLATFORM_CLABE_OWNER_EMAILS` | api | Opcional (D22). Correos de Google verificados que pueden usar la CLABE reservada, separados por coma (máx. 4, minúsculas). Sin `PLATFORM_CLABE_SHA256` no hace nada; con el hash y sin correos, nadie puede usarla. |
+| `TEST_LOGIN_USERS` | api | Opcional (D23). JSON con a lo más 5 usuarios de prueba `{ "email", "hash" }` (hash `scrypt$…` de `node scripts/test-login-hash.mjs`) que entran con correo y contraseña. Requiere `BUSINESS_SIGNUP=on`. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
@@ -1060,7 +1116,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`). **Ojo:** desde D16 la
+variables (salvo `TRUST_PROXY_HOPS`, `BANK_*` y `PLATFORM_CLABE_*`). **Ojo:** desde D16 la
 operadora ya no trabaja por WhatsApp, así que con `API_V1` apagada no tiene
 ninguna vía: ni `/v1`, ni avisos por push/SSE (sin outbox), ni panel. Solo le
 llegaría «¡Ya cayó!» por plantilla, si está configurada. `API_V1=on` es

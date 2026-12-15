@@ -5,6 +5,7 @@ import {
   type BankRegistrationStore,
   type Charge,
   memoryEventOutbox,
+  platformBank,
 } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import { composeBankRegistration } from "./bank.js";
@@ -160,6 +161,29 @@ describe("composición del registro de CLABE", () => {
     );
     expect(
       await bank.bankAccountFor?.({ operatorId: "otro" } as Charge),
+    ).toBeUndefined();
+  });
+
+  it("la CLABE reservada de su dueña (activa sin peyId, D22) no va a pey y cobra con la cuenta de la plataforma", async () => {
+    const owner = {
+      ...account(platformBank(new Date("2026-12-15T12:00:00Z"))),
+      platformClabeOwner: true as const,
+    };
+    // La cola solo entrega por-registrar, registrando y pendiente: esta no.
+    const claimBank = vi.fn(async () => null);
+    const transport = vi.fn();
+    const bank = composeBankRegistration({
+      config: { registrar: "pey", apiKey: "sk", routing: true },
+      store: { claimBank, finishBank: async () => false },
+      accounts: { get: async () => owner },
+      transport: transport as unknown as typeof fetch,
+      log: () => {},
+    });
+    expect(await bank.processBanks()).toBe(false);
+    expect(transport).not.toHaveBeenCalled();
+    // Sin `bankAccountId` propio: el gateway usa PEY_BANK_ACCOUNT_ID.
+    expect(
+      await bank.bankAccountFor?.({ operatorId: "op1" } as Charge),
     ).toBeUndefined();
   });
 });

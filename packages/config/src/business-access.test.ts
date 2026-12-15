@@ -75,6 +75,51 @@ describe("alta de operadoras", () => {
         readApiConfig({ ...live, BUSINESS_OPERATOR_EMAILS: bad }),
       ).toThrow("BUSINESS_OPERATOR_EMAILS");
   });
+  it("CLABE reservada (D22): hash hex de 64 en minúsculas y hasta 4 correos; solo el api la lee", () => {
+    const sha = "a".repeat(64);
+    expect(readApiConfig(live).business).not.toHaveProperty("platformClabe");
+    expect(
+      readApiConfig({
+        ...live,
+        PLATFORM_CLABE_SHA256: sha,
+        PLATFORM_CLABE_OWNER_EMAILS: " Duena@Example.com ,otra@example.com",
+      }).business?.platformClabe,
+    ).toEqual({
+      sha256: sha,
+      ownerEmails: ["duena@example.com", "otra@example.com"],
+    });
+    // Hash sin correos: nadie puede usarla. Correos sin hash: no hay reserva.
+    expect(
+      readApiConfig({ ...live, PLATFORM_CLABE_SHA256: sha }).business
+        ?.platformClabe,
+    ).toEqual({ sha256: sha, ownerEmails: [] });
+    expect(
+      readApiConfig({
+        ...live,
+        PLATFORM_CLABE_OWNER_EMAILS: "duena@example.com",
+      }).business,
+    ).not.toHaveProperty("platformClabe");
+    for (const bad of ["A".repeat(64), "a".repeat(63), "012180000000000000"])
+      expect(() =>
+        readApiConfig({ ...live, PLATFORM_CLABE_SHA256: bad }),
+      ).toThrow("PLATFORM_CLABE_SHA256");
+    for (const bad of [
+      "no-es-correo",
+      "a@example.com,a@example.com",
+      "a@example.com,b@example.com,c@example.com,d@example.com,e@example.com",
+    ])
+      expect(() =>
+        readApiConfig({
+          ...live,
+          PLATFORM_CLABE_SHA256: sha,
+          PLATFORM_CLABE_OWNER_EMAILS: bad,
+        }),
+      ).toThrow("PLATFORM_CLABE_OWNER_EMAILS");
+    // El worker no la lee (ni la valida).
+    expect(
+      readWorkerConfig({ ...live, PLATFORM_CLABE_SHA256: "x" }).business,
+    ).not.toHaveProperty("platformClabe");
+  });
   it("no activa acceso público si el alta fue mal configurada", () => {
     expect(() =>
       readApiConfig({ ...live, BUSINESS_OPERATOR_PHONES: "" }),

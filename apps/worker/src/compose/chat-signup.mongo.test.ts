@@ -22,7 +22,7 @@ import { composeAppChat, registryAccess } from "./chat.js";
 // operadora → sesión `signup` → borrador → confirmar → POST del chat → el
 // worker lo atiende. El registro del worker ya se había refrescado antes del
 // alta, como en producción (refresca cada 5 s). Lo mismo con un usuario de
-// prueba que entra con correo y contraseña (D22). Se salta sin
+// prueba que entra con correo y contraseña (D23). Se salta sin
 // MONGO_AUTH_TEST_URI; cada corrida usa una base nueva.
 const uri = process.env.MONGO_AUTH_TEST_URI;
 // En el futuro a propósito: los índices TTL no purgan nada a media prueba.
@@ -130,7 +130,7 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
     });
     expect(draft.status).toBe("saved");
     const me = await confirmAppSignup({ accounts, sessions }, operatorId, NOW);
-    const businessId = me?.businessId;
+    const businessId = me !== "clabe_taken" ? me?.businessId : undefined;
     expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
     const [session] = await sessions.list(operatorId, NOW);
     expect(session?.scope).toBe("operator");
@@ -181,7 +181,7 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
     expect(page.messages.find((m) => m.id === sent.id)?.status).toBe("done");
   });
 
-  it("usuario de prueba con correo (D22): signup → confirmar → el worker contesta su primer mensaje", async () => {
+  it("usuario de prueba con correo (D23): signup → confirmar → el worker contesta su primer mensaje", async () => {
     const workerAccounts = await worker.openAccountStore();
     const registry = createOperatorRegistry(
       new Map([["fija", "5215550000001"]]),
@@ -230,7 +230,7 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
     });
     expect(draft.status).toBe("saved");
     const me = await confirmAppSignup({ accounts, sessions }, operatorId, NOW);
-    const businessId = me?.businessId;
+    const businessId = me !== "clabe_taken" ? me?.businessId : undefined;
     expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
     const [session] = await sessions.list(operatorId, NOW);
     expect(session?.scope).toBe("operator");

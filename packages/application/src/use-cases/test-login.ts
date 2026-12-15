@@ -1,5 +1,5 @@
 // Entrar con correo y contraseña, solo para usuarios de prueba configurados
-// (TEST_LOGIN_USERS, docs/api/DECISIONS.md D22). Entrar con Google sigue
+// (TEST_LOGIN_USERS, docs/api/DECISIONS.md D23). Entrar con Google sigue
 // siendo la forma principal (D19). Aquí viven el formato del hash y la
 // identidad; la sesión la abre `passwordLogin` (app-auth.ts).
 //

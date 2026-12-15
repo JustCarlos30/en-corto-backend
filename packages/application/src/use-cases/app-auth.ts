@@ -292,7 +292,7 @@ export async function exchangeGoogleCode(
   return { status: "ok", pair: view(tokens, scope) };
 }
 
-// ── Entrar con correo (solo usuarios de prueba, D22) ────────────────────────
+// ── Entrar con correo (solo usuarios de prueba, D23) ────────────────────────
 
 export type TestLoginUser = { email: string; hash: string };
 

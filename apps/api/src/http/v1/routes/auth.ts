@@ -1,5 +1,5 @@
 // /v1 · Entrar: Google (canje del código del callback, D19), correo y
-// contraseña solo para usuarios de prueba (D22) o, solo en preview, código por
+// contraseña solo para usuarios de prueba (D23) o, solo en preview, código por
 // WhatsApp; tokens opacos y sesiones (DECISIONS.md D1-D3).
 // Contrato: docs/api/openapi.yaml. Las reglas viven en los casos de uso de
 // @encorto/application (app-auth.ts); aquí solo se valida la forma y se responde.
@@ -47,7 +47,7 @@ export type AuthDeps = {
   /** Códigos de canje de Entrar con Google; sin esto, el canje es 501. */
   google?: Pick<WebLoginStore, "takeExchange">;
   /**
-   * Entrar con correo, solo usuarios de prueba (TEST_LOGIN_USERS, D22). Sin
+   * Entrar con correo, solo usuarios de prueba (TEST_LOGIN_USERS, D23). Sin
    * esto (ningún usuario o sin alta abierta), 404 `password_login_disabled`.
    */
   password?: Omit<PasswordLoginDeps, "sessions" | "resolve"> & {

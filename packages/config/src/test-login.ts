@@ -1,6 +1,6 @@
 import type { Env } from "./env.js";
 
-// TEST_LOGIN_USERS (docs/api/DECISIONS.md D22): usuarios de prueba que entran
+// TEST_LOGIN_USERS (docs/api/DECISIONS.md D23): usuarios de prueba que entran
 // con correo y contraseña, además de Entrar con Google. JSON con a lo más 5
 // `{ "email": "<minúsculas>", "hash": "scrypt$N$r$p$<sal>$<hash>" }`; nunca
 // contraseñas en claro (scripts/test-login-hash.mjs genera el hash). El error

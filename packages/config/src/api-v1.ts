@@ -69,7 +69,7 @@ export function readApiV1Config(env: Env) {
     Buffer.byteLength(rateSecret) < 16
   )
     throw new Error("Revisa APP_RATE_SECRET");
-  // Entrar con correo, solo usuarios de prueba (D22). Solo la lee el api.
+  // Entrar con correo, solo usuarios de prueba (D23). Solo la lee el api.
   const testLoginUsers = readTestLoginUsers(env);
   return {
     otpSecret: otpSecret(env),

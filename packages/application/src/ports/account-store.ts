@@ -71,6 +71,12 @@ export type Account = {
   channel?: PatientChannel;
   /** Cuenta de pey para recibir; ver `BankStatus` y bank-registration.ts. */
   bank?: AccountBank;
+  /**
+   * El último login con Google de esta cuenta trajo un correo verificado de
+   * PLATFORM_CLABE_OWNER_EMAILS: puede usar la CLABE reservada de la
+   * plataforma (D22). Solo el indicador; el correo no se guarda.
+   */
+  platformClabeOwner?: true;
   createdAt: string;
 };
 
@@ -93,14 +99,24 @@ export interface AccountStore {
   saveDraft(operatorId: string, draft: AccountProfile | null): Promise<void>;
   /**
    * Alta atómica: activa al prospecto con su perfil y `businessId` y borra el
-   * borrador; null si ya no es prospecto.
+   * borrador; null si ya no es prospecto. `bank` por omisión es
+   * `{ status: "por-registrar" }`. `clabe_taken` si otra cuenta activa ganó
+   * esa CLABE entre la revisión y la escritura (índice único, D22).
    */
   completeSignup(
     operatorId: string,
     profile: AccountProfile,
     businessId: string,
     now: Date,
-  ): Promise<Account | null>;
+    bank?: AccountBank,
+  ): Promise<Account | null | "clabe_taken">;
+  /** ¿Otra cuenta activa (no `operatorId`) ya tiene esta CLABE? (D22) */
+  clabeInUse(clabe: string, operatorId: string): Promise<boolean>;
+  /**
+   * Marca (o desmarca) la cuenta como dueña de la CLABE reservada de la
+   * plataforma; lo decide el login con el correo verificado de Google (D22).
+   */
+  setPlatformClabeOwner(operatorId: string, owner: boolean): Promise<void>;
   setChannel(operatorId: string, channel: PatientChannel): Promise<void>;
   setBank(
     operatorId: string,

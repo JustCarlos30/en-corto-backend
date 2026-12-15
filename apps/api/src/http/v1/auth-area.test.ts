@@ -4,6 +4,7 @@ import {
   type Account,
   type AccountStore,
   type AppProfileStore,
+  clabeSha256,
   clientChallengeOf,
   exchangeCodeDigest,
   googleAccountId,
@@ -94,6 +95,14 @@ function accountsDouble() {
       rows.set(id, next);
       return structuredClone(next);
     },
+    async clabeInUse() {
+      return false;
+    },
+    async setPlatformClabeOwner(id, owner) {
+      const row = rows.get(id);
+      if (row && owner) row.platformClabeOwner = true;
+      else if (row) delete row.platformClabeOwner;
+    },
     async setChannel() {},
     async setBank() {},
     async pendingBanks() {
@@ -158,7 +167,7 @@ function googleCodes(now: () => Date) {
   return { store, issue };
 }
 
-// Usuarios de prueba (D22): el hash se calcula una vez (scrypt real, N mínimo).
+// Usuarios de prueba (D23): el hash se calcula una vez (scrypt real, N mínimo).
 const TEST_PASSWORD = "clave-de-jurado-1";
 const testUsersHash = hashTestPassword(TEST_PASSWORD, {
   N: 2 ** 14,
@@ -172,6 +181,8 @@ async function fixture(
     hops?: number;
     /** Correos de TEST_LOGIN_USERS (todos con TEST_PASSWORD). */
     testUsers?: string[];
+    /** PLATFORM_CLABE_SHA256 (CLABE reservada, D22). */
+    platformClabe?: { sha256: string };
   } = {},
 ) {
   const { accounts, rows } = accountsDouble();
@@ -217,7 +228,10 @@ async function fixture(
       devices,
       log,
     },
-    signup: { accounts },
+    signup: {
+      accounts,
+      ...(over.platformClabe ? { platformClabe: over.platformClabe } : {}),
+    },
     // GET /v1/me solo lee la cuenta.
     me: { accounts: accounts as unknown as AppProfileStore },
     devices: { store: devices },
@@ -778,7 +792,7 @@ describe("composición", () => {
   });
 });
 
-describe("v1 entrar con correo: usuarios de prueba (D22)", () => {
+describe("v1 entrar con correo: usuarios de prueba (D23)", () => {
   const JUDGE = "jurado@example.com";
   const judgeId = passwordAccountId("platform", JUDGE);
   const errorCode = (body: Record<string, unknown> | undefined) =>
@@ -930,6 +944,47 @@ describe("v1 entrar con correo: usuarios de prueba (D22)", () => {
     expect(ownId).not.toBe(googleOperatorId("platform", fixedEmail));
     expect(f.appSessions.rows[0]?.operatorId).toBe(ownId);
     expect(f.rows.has(googleOperatorId("platform", fixedEmail))).toBe(false);
+  });
+
+  it("un correo de PLATFORM_CLABE_OWNER_EMAILS que entra con contraseña no puede usar la CLABE reservada (clabe_taken)", async () => {
+    // El dueño de la CLABE reservada (D22) solo lo marca el login con Google
+    // (correo verificado); entrar con contraseña nunca escribe esa marca.
+    const ownerEmail = "duena@example.com";
+    const f = await fixture({
+      preview: false,
+      testUsers: [ownerEmail],
+      platformClabe: { sha256: clabeSha256(CLABE) },
+    });
+    const res = await f.call("/auth/password", {
+      method: "POST",
+      body: { email: ownerEmail, password: TEST_PASSWORD },
+    });
+    expect(res.body?.scope).toBe("signup");
+    const token = res.body?.accessToken as string;
+    expect(
+      (
+        await f.call("/signup/draft", {
+          method: "PUT",
+          token,
+          body: {
+            name: "Dueña Demo",
+            clinic: "Consultorio Demo",
+            priceMinor: 50_000,
+            clabe: CLABE,
+            holder: "Dueña Demo",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    const confirmed = await f.call("/signup/confirm", {
+      method: "POST",
+      token,
+    });
+    expect(confirmed.status).toBe(409);
+    expect(errorCode(confirmed.body)).toBe("clabe_taken");
+    const row = f.rows.get(passwordAccountId("platform", ownerEmail));
+    expect(row?.status).toBe("prospecto");
+    expect(row).not.toHaveProperty("platformClabeOwner");
   });
 
   it("topes: 429 rate_limited por IP o por correo, sin probar la contraseña", async () => {

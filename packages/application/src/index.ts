@@ -266,6 +266,7 @@ export {
 export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";
 export { memorySoulStore } from "./testing/memory-soul.js";
 export {
+  clabeCheckDigit,
   confirmSignup,
   newBusinessId,
   parseSignup,
@@ -422,6 +423,13 @@ export {
   isHealthBusiness,
 } from "./use-cases/business-facts.js";
 export {
+  CLABE_TAKEN_MESSAGE,
+  clabeSha256,
+  clabeVerdict,
+  type PlatformClabe,
+  platformBank,
+} from "./use-cases/clabe-owner.js";
+export {
   accessToken,
   CONNECT_FROM_SETTINGS,
   type ConnectionTenant,
@@ -569,7 +577,7 @@ export {
   soulForPrompt,
   soulWire,
 } from "./use-cases/soul.js";
-// Entrar con correo: solo usuarios de prueba (TEST_LOGIN_USERS, D22).
+// Entrar con correo: solo usuarios de prueba (TEST_LOGIN_USERS, D23).
 export {
   hashTestPassword,
   normalizeTestEmail,

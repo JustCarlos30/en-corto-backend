@@ -10,6 +10,7 @@ import {
   googleOperatorId,
   type IdentityDeps,
   normalizePhone,
+  type PlatformClabe,
   passwordAccountId,
   rateLimitedLog,
   type TestLoginUser,
@@ -35,6 +36,8 @@ type V1AuthInput = {
   accounts?: AccountStore;
   /** `registry.add` del proceso para que una cuenta recién activada opere ya. */
   onActivated?: (account: Account) => void;
+  /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
+  platformClabe?: PlatformClabe;
   /** Códigos de canje de Entrar con Google (D19). */
   googleLogin?: Pick<WebLoginStore, "takeExchange">;
   /**
@@ -123,7 +126,7 @@ export function phoneCandidates(
 }
 
 /**
- * Entrar con correo (D22): solo con usuarios de prueba y alta abierta (la
+ * Entrar con correo (D23): solo con usuarios de prueba y alta abierta (la
  * cuenta del usuario de prueba es una cuenta propia, como la de Google). Sin
  * cuentas no hay a dónde entrar: queda apagado y se dice una vez al arrancar.
  */
@@ -192,6 +195,9 @@ export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
           signup: {
             accounts: input.accounts,
             ...(input.onActivated ? { onActivated: input.onActivated } : {}),
+            ...(input.platformClabe
+              ? { platformClabe: input.platformClabe }
+              : {}),
           },
         }
       : {}),

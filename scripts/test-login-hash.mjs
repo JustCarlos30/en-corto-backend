@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Hash scrypt para un usuario de prueba de TEST_LOGIN_USERS (docs/api/DECISIONS.md D22).
+// Hash scrypt para un usuario de prueba de TEST_LOGIN_USERS (docs/api/DECISIONS.md D23).
 //
 //   node scripts/test-login-hash.mjs              # la pide dos veces sin mostrarla
 //   printf '%s' "$CONTRASENA" | node scripts/test-login-hash.mjs   # o desde stdin

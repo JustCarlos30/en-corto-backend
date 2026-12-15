@@ -60,3 +60,30 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
     signup: env.BUSINESS_SIGNUP === "on",
   };
 }
+
+/**
+ * CLABE reservada de la plataforma (D22). Opcional; solo la lee el api.
+ * - PLATFORM_CLABE_SHA256: SHA-256 en hex minúsculas de la CLABE de 18
+ *   dígitos (la CLABE en claro nunca va en la configuración).
+ * - PLATFORM_CLABE_OWNER_EMAILS: correos de Google (verificados) que pueden
+ *   usarla, separados por coma, máx. 4; sin ellos nadie puede usarla.
+ * Sin hash no hay CLABE reservada (los correos solos no hacen nada).
+ */
+export function readPlatformClabe(env: Env) {
+  const sha256 = (env.PLATFORM_CLABE_SHA256 ?? "").trim();
+  if (sha256 && !/^[0-9a-f]{64}$/.test(sha256))
+    throw new Error("Revisa PLATFORM_CLABE_SHA256");
+  const ownerEmails = (env.PLATFORM_CLABE_OWNER_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (
+    ownerEmails.length > 4 ||
+    new Set(ownerEmails).size !== ownerEmails.length ||
+    ownerEmails.some(
+      (e) => e.length > 254 || !/^[^\s@,]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e),
+    )
+  )
+    throw new Error("Revisa PLATFORM_CLABE_OWNER_EMAILS");
+  return sha256 ? { sha256, ownerEmails } : undefined;
+}

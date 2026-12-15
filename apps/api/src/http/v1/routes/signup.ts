@@ -4,7 +4,9 @@
 import {
   type Account,
   type AccountStore,
+  CLABE_TAKEN_MESSAGE,
   confirmAppSignup,
+  type PlatformClabe,
   saveSignupDraft,
   signupDraft,
 } from "@encorto/application";
@@ -17,6 +19,8 @@ export type SignupDeps = {
   accounts: AccountStore;
   /** Registro en memoria del proceso: la cuenta opera sin esperar al refresco. */
   onActivated?: (account: Account) => void;
+  /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
+  platformClabe?: PlatformClabe;
 };
 
 const ACTIVE = "Tu cuenta ya está activa.";
@@ -73,10 +77,15 @@ const confirmSignup = operation<"phone">({
         accounts: signup.accounts,
         sessions: ctx.deps.appSessions,
         ...(signup.onActivated ? { onActivated: signup.onActivated } : {}),
+        ...(signup.platformClabe
+          ? { platformClabe: signup.platformClabe }
+          : {}),
       },
       ctx.caller.operatorId,
       ctx.clock.date(),
     );
+    if (me === "clabe_taken")
+      throw new V1Error("clabe_taken", CLABE_TAKEN_MESSAGE);
     if (!me)
       throw new V1Error(
         "conflict",

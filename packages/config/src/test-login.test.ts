@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readApiV1Config } from "./index.js";
 import { readTestLoginUsers } from "./test-login.js";
 
-// TEST_LOGIN_USERS (D22). Hashes sintéticos con la forma válida; ninguno es
+// TEST_LOGIN_USERS (D23). Hashes sintéticos con la forma válida; ninguno es
 // de una contraseña real.
 const SALT = Buffer.alloc(16, 1).toString("base64");
 const KEY = Buffer.alloc(32, 2).toString("base64");

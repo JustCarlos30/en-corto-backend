@@ -21,7 +21,7 @@ export const APP_RATE_RULES: Readonly<Record<string, readonly RateRule[]>> = {
   "otp.verify": [{ windowMs: HOUR, max: 10 }],
   refresh: [{ windowMs: MINUTE, max: 30 }],
   "google.exchange": [{ windowMs: MINUTE, max: 30 }],
-  // Entrar con correo, solo usuarios de prueba (D22): por IP y por correo.
+  // Entrar con correo, solo usuarios de prueba (D23): por IP y por correo.
   "password.ip": [
     { windowMs: MINUTE, max: 20 },
     { windowMs: HOUR, max: 100 },

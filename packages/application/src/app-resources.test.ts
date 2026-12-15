@@ -318,6 +318,7 @@ describe("perfil v1", () => {
     );
     const store: AppProfileStore = {
       get: async () => account,
+      clabeInUse: async () => false,
       updateProfile,
     };
     await updateAppProfile(store, "op-1", { priceMinor: 70_000 }, now);
@@ -344,7 +345,7 @@ describe("perfil v1", () => {
     const updateProfile = vi.fn(async () => null);
     expect(
       await updateAppProfile(
-        { get: async () => null, updateProfile },
+        { get: async () => null, clabeInUse: async () => false, updateProfile },
         "op-1",
         { name: "Ana" },
         now,
@@ -353,7 +354,11 @@ describe("perfil v1", () => {
     expect(updateProfile).not.toHaveBeenCalled();
     expect(
       await updateAppProfile(
-        { get: async () => account, updateProfile },
+        {
+          get: async () => account,
+          clabeInUse: async () => false,
+          updateProfile,
+        },
         "op-1",
         { name: "Ana B" },
         now,

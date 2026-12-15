@@ -63,6 +63,15 @@ function accountsDouble(seed: Account[] = []) {
       Reflect.deleteProperty(row, "draft");
       return { ...row };
     }),
+    clabeInUse: vi.fn(async (clabe: string, id: string) =>
+      [...rows.values()].some(
+        (r) =>
+          r.operatorId !== id &&
+          r.status === "activa" &&
+          r.profile?.clabe === clabe,
+      ),
+    ),
+    setPlatformClabeOwner: vi.fn(async () => {}),
     setChannel: vi.fn(async () => {}),
     setBank: vi.fn(async () => {}),
     pendingBanks: vi.fn(async () => []),
@@ -528,7 +537,7 @@ describe("alta desde la app", () => {
       channel: "en-corto",
       profile: { clabeMasked: "•••• 7771" },
     });
-    expect(me?.businessId).toMatch(/^c[0-9a-f]{20}$/);
+    expect(me !== "clabe_taken" && me?.businessId).toMatch(/^c[0-9a-f]{20}$/);
     expect(onActivated).toHaveBeenCalledOnce();
     expect((await sessions.access("a", now))?.scope).toBe("operator");
     // Ya activa: ni otro borrador ni otra confirmación.

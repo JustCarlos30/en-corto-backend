@@ -85,8 +85,8 @@ export function maskEmail(email: string): string | null {
  * Google por TLS y autenticado con el client secret. Por eso, como permite
  * OIDC Core 3.1.3.7, la firma no se verifica; sí iss, aud, exp, nonce y
  * email_verified. Identifica por `sub`, nunca por el correo. `verifiedEmail`
- * (minúsculas) solo se compara contra BUSINESS_OPERATOR_EMAILS: no se guarda
- * ni se escribe en el log.
+ * (minúsculas) solo se compara contra BUSINESS_OPERATOR_EMAILS y
+ * PLATFORM_CLABE_OWNER_EMAILS: no se guarda ni se escribe en el log.
  */
 export function googleIdentity(
   claims: Record<string, unknown>,
@@ -195,6 +195,12 @@ export type CompleteGoogleLoginDeps = {
     accounts: AccountStore;
     /** `googleAccountId(BUSINESS_ID, sub)`. */
     accountId: (sub: string) => string;
+    /**
+     * Correo verificado (minúsculas) en PLATFORM_CLABE_OWNER_EMAILS (D22).
+     * En cada login de su cuenta propia se guarda solo el indicador
+     * `platformClabeOwner`, nunca el correo.
+     */
+    platformClabeOwner?: (email: string) => boolean;
   };
   now: Date;
 };
@@ -279,6 +285,13 @@ export async function completeGoogleLogin(
   if (!identity) return { kind: "failed", client };
   const who = await resolveGoogleAccount(d, identity);
   if (who.kind !== "ok") return { kind: who.kind, client };
+  // Dueña de la CLABE reservada (D22): se recalcula en cada login de su
+  // cuenta propia, así quitar el correo de la variable la retira.
+  if (d.signup && who.operatorId === d.signup.accountId(identity.sub))
+    await d.signup.accounts.setPlatformClabeOwner(
+      who.operatorId,
+      d.signup.platformClabeOwner?.(identity.verifiedEmail) === true,
+    );
   const code = b64url(randomBytes(32));
   await d.store.issueExchange(
     {
