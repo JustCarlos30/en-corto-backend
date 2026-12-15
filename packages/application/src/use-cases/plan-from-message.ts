@@ -25,6 +25,7 @@ import {
   runSkill,
 } from "./assistant-skills.js";
 import { planQuestion, stepNumber } from "./conversation.js";
+import { operatorMoveProblem } from "./operator-move.js";
 import { messageRecipient } from "./patient-message.js";
 
 const ATTENDANCE: Record<Attendance, string> = {
@@ -182,25 +183,16 @@ export type PlanBuildDeps = Pick<
 const INVALID = "formato inválido o paso no permitido";
 
 /**
- * Por qué no se puede mover esa cita, o null. Pide lo mismo que el cambio que
- * propone el paciente y que exige `store.reschedule` al ejecutar: la cita es
- * de esta operadora, no está cancelada y el paciente pidió cambiarla (paso
- * `moving` del flujo de cita). La fecha nueva debe ser futura.
+ * Por qué la operadora no puede mover esa cita, o null. Es su propia decisión:
+ * no hace falta que el paciente haya pedido el cambio (D17). La misma regla se
+ * revisa otra vez al ejecutar (`moveByOperator`).
  */
 async function moveProblem(
   d: PlanBuildDeps,
   op: { id: string; at: string },
 ): Promise<string | null> {
-  if (Date.parse(op.at) <= d.now().getTime())
-    return "la nueva fecha de la cita ya pasó";
   const charge = await d.store.get(op.id).catch(() => null);
-  if (!charge || charge.operatorId !== d.task.operatorId)
-    return "esa cita no existe o no es tuya";
-  if (charge.attendance === "cancelled" || charge.status === "cancelled")
-    return "esa cita está cancelada";
-  if (charge.flow?.step !== "moving")
-    return "esa cita no tiene un cambio de horario pedido por el paciente; solo se puede mover cuando el paciente pidió cambiarla";
-  return null;
+  return operatorMoveProblem(charge, op.at, d.task.operatorId, d.now());
 }
 
 /**
@@ -295,6 +287,7 @@ export async function buildPlanSteps(
           kind: "move",
           chargeId: op.id,
           at: op.at,
+          by: "operator",
           summary: `📅 Mover la cita de ${await whoPays(d, op.id)} al ${formatWhen(op.at)}`,
         });
     } else if (op?.kind === "message") {

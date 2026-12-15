@@ -6,6 +6,7 @@ import {
   freeSlots,
   handlePatientMessage,
   moveAppointment,
+  moveByOperator,
   offerToPatient,
   type PatientFlowDeps,
   type PatientInboxMessage,
@@ -17,6 +18,7 @@ import {
   runPaymentMaintenance,
   runQueuedPlan,
   sendConfirmation,
+  sendPatientMessage,
   sendReceipt,
 } from "@encorto/application";
 import { createInterpreter } from "./interpret.js";
@@ -145,6 +147,46 @@ export function createPaymentFlows(ports: PaymentPorts) {
             : undefined,
         )
     : undefined;
+  // Evento de la cita en el calendario conectado (fecha nueva, 1 h).
+  const agenda = connections?.calendar
+    ? (charge: Charge, at: string) =>
+        connections.calendar
+          ? connections.calendar.createEvent({
+              title: `${charge.patient.alias} · ${charge.concept}`,
+              start: at,
+              end: new Date(Date.parse(at) + 60 * 60_000).toISOString(),
+            })
+          : Promise.resolve("")
+    : undefined;
+  // La operadora mueve una cita por su cuenta (D17). El aviso al paciente
+  // sale solo con el flujo de cita activo y dentro de la ventana de 24 h.
+  const moveByOperatorStep = (
+    step: { chargeId: string; at: string },
+    operatorId: string,
+  ) =>
+    moveByOperator(
+      {
+        store,
+        now,
+        simulated,
+        ...(ports.patients ? { send: ports.patients.send } : {}),
+        ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
+        ...(agenda ? { calendar: (c: Charge) => agenda(c, step.at) } : {}),
+      },
+      step,
+      operatorId,
+    );
+  // Paso `message` aprobado: se revisa todo otra vez y sale como texto libre.
+  const sender = ports.patients?.send;
+  const inbound = ports.patientWindow;
+  const message =
+    sender && inbound
+      ? (step: { phone: string; alias: string; text: string }) =>
+          sendPatientMessage(
+            { store, window: inbound, now, send: sender, simulated },
+            step,
+          )
+      : undefined;
   const operation = async (
     task: ChatTask,
     allowed: () => Promise<boolean>,
@@ -198,6 +240,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
                   : {}),
                 ...(offer ? { offer } : {}),
                 ...(move ? { move } : {}),
+                moveByOperator: moveByOperatorStep,
+                ...(message ? { message } : {}),
                 converse: (text) =>
                   interpret({ kind: "proposal", text }, task, allowed),
               }),
@@ -230,6 +274,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ...(connections?.calendar ? { calendar: connections.calendar } : {}),
           ...(offer ? { offer } : {}),
           ...(move ? { move } : {}),
+          moveByOperator: moveByOperatorStep,
+          ...(message ? { message } : {}),
           ...(ports.chargeUpdated ? { after: ports.chargeUpdated } : {}),
           ...(ports.events
             ? {

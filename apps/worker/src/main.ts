@@ -71,6 +71,7 @@ function paymentFlows(
     | "chargeUpdated"
     | "chargeRequests"
     | "pointer"
+    | "patientWindow"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -314,6 +315,9 @@ async function main() {
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(business.businessId, mongo, platformStore)),
               ...(pointer ? { pointer } : {}),
+              // Ventana de 24 h con los pacientes (pasos `Mensaje`, aviso al
+              // mover una cita): mismo `patient_inbox` que llena el api.
+              patientWindow: mongo.patientWindow(business.businessId),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -365,6 +369,7 @@ async function main() {
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(businessId, stores, store)),
               ...(pointer ? { pointer } : {}),
+              patientWindow: mongo.patientWindow(businessId),
             },
             clinicOf,
             Boolean(patientInbox),

@@ -447,6 +447,13 @@ export {
   strangerPointer,
 } from "./use-cases/operator-chat-replies.js";
 export {
+  moveByOperator,
+  OPERATOR_MOVE_STATUSES,
+  type OperatorMoveDeps,
+  operatorMoveProblem,
+  stepAfterOperatorMove,
+} from "./use-cases/operator-move.js";
+export {
   createOperatorRegistry,
   type OperatorEntry,
   type OperatorRegistry,

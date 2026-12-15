@@ -43,6 +43,10 @@ import type {
   ChargeListOptions,
   PaymentStore,
 } from "../ports/payment-store.js";
+import {
+  OPERATOR_MOVE_STATUSES,
+  stepAfterOperatorMove,
+} from "../use-cases/operator-move.js";
 
 type Row = AppSession & {
   accessHash: string;
@@ -557,6 +561,51 @@ export function memoryPayments(
         reminded: false,
       };
       return { ...c };
+    },
+    // Como Mongo: misma condición y mismo paso de llegada (D17).
+    async moveByOperator(
+      id: string,
+      operatorId: string,
+      at: string,
+      now: Date,
+    ) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.operatorId === operatorId &&
+          x.attendance === "scheduled" &&
+          OPERATOR_MOVE_STATUSES.includes(x.status),
+      );
+      if (!c) return null;
+      const step = stepAfterOperatorMove(c);
+      c.appointmentAt = at;
+      if (c.flow && step) {
+        const { slots: _s, confirmed: _c, ...flow } = c.flow;
+        c.flow = {
+          ...flow,
+          step,
+          updatedAt: now.toISOString(),
+          reminded: false,
+        };
+      }
+      return structuredClone(c);
+    },
+    // Como Mongo: pagadas, con flujo y sin recordatorio, de las próximas 24 h.
+    async confirmations(now: Date) {
+      return charges
+        .filter((c) => {
+          const ms = Date.parse(c.appointmentAt) - now.getTime();
+          return (
+            c.status === "verified" &&
+            c.attendance === "scheduled" &&
+            c.flow !== undefined &&
+            c.flow.reminded !== true &&
+            ms > 0 &&
+            ms <= 24 * 3_600_000
+          );
+        })
+        .slice(0, 10)
+        .map((c) => ({ ...c }));
     },
     async attendance(id: string, value: Charge["attendance"]) {
       const c = charges.find((x) => x.id === id);

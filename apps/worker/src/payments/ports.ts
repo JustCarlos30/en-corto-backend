@@ -8,6 +8,7 @@ import type {
   ChatTask,
   Operation,
   PatientSender,
+  PatientWindow,
   PaymentEvents,
   PaymentGateway,
   PaymentStore,
@@ -65,6 +66,10 @@ export interface PaymentPorts {
   // WhatsApp; los avisos van a la app (outbox) y «¡Ya cayó!» por push y, si
   // hay, por plantilla. Sin esto, como siempre.
   pointer?: boolean;
+  // Ventana de 24 h de WhatsApp con los pacientes de este consultorio
+  // (último mensaje entrante en `patient_inbox`). La revisan los pasos
+  // `Mensaje` y el aviso al paciente cuando la operadora mueve una cita.
+  patientWindow?: PatientWindow;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

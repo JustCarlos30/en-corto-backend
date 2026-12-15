@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { executeOperation } from "../operations/execute.js";
 import { prepareDrafts } from "../operations/handlers/drafts.js";
 import { memoryProblem } from "../operations/memory.js";
-import type { AssistantOperation, Operation } from "../operations/operation.js";
+import {
+  type AssistantOperation,
+  MAX_MESSAGE_STEPS,
+  type Operation,
+} from "../operations/operation.js";
 import type { PlanStep, PlanStepResult } from "../ports/assistant-store.js";
 import type { AssistantDeps } from "./assistant-skills.js";
 import { stepNumber } from "./conversation.js";
@@ -102,6 +106,7 @@ export async function runPlanSteps(
       ...(d.offer ? { offer: d.offer } : {}),
     });
   const results: PlanStepResult[] = [];
+  const messages = steps.filter((s) => s.kind === "message").length;
   for (const step of steps) {
     if (!(await d.allowed())) break;
     let result: string;
@@ -140,14 +145,22 @@ export async function runPlanSteps(
         phone: step.phone,
         consent: step.consent,
       });
-    else if (step.kind === "move")
-      result = d.move
-        ? await d.move(step)
-        : "⚠️ No puedo mover citas en este consultorio.";
-    else if (step.kind === "message")
-      result = d.message
-        ? await d.message(step)
-        : `⚠️ No le escribí a *${step.alias}*: los mensajes a pacientes no están activados en este consultorio.`;
+    else if (step.kind === "move") {
+      // La operadora por su cuenta (D17) o el cambio que pidió el paciente.
+      result =
+        step.by === "operator" && d.moveByOperator
+          ? await d.moveByOperator(step, d.task.operatorId)
+          : d.move
+            ? await d.move(step)
+            : "⚠️ No puedo mover citas en este consultorio.";
+    } else if (step.kind === "message")
+      // El tope por plan se vuelve a revisar al ejecutar.
+      result =
+        messages > MAX_MESSAGE_STEPS
+          ? `⚠️ No le escribí a *${step.alias}*: máximo ${MAX_MESSAGE_STEPS} mensajes a pacientes por plan.`
+          : d.message
+            ? await d.message(step)
+            : `⚠️ No le escribí a *${step.alias}*: los mensajes a pacientes no están activados en este consultorio.`;
     else if (step.kind === "event")
       result = d.calendar
         ? await d.calendar.createEvent(step)

@@ -11,6 +11,7 @@ import type {
   ChargeRequestQueue,
   EventOutbox,
   PatientDirectory,
+  PatientWindow,
   PaymentStore,
 } from "@encorto/application";
 import type { AgendaDeps } from "../routes/agenda.js";
@@ -35,6 +36,12 @@ export type PlansChargesOptions = {
   calendar?: PlansDeps["calendar"];
   /** Espera de approve y cancel a que el worker ejecute (ms). */
   approvalWaitMs?: number;
+  /**
+   * Ventana de 24 h de WhatsApp con los pacientes de un consultorio
+   * (`mongo.patientWindow`, solo lectura de `patient_inbox`). Sin esto, los
+   * pasos `Mensaje` se rechazan: no están activados.
+   */
+  patientWindow?: (businessId: string) => PatientWindow;
 };
 
 /** Memoriza una apertura por llave; si falla, el siguiente intento reabre. */
@@ -84,6 +91,7 @@ export function composePlansCharges(o: PlansChargesOptions): {
   charges: ChargesDeps;
   agenda: AgendaDeps;
 } {
+  const { patientWindow } = o;
   const scope = (businessId: string) =>
     businessId === o.platformBusinessId
       ? o.mongo
@@ -109,6 +117,9 @@ export function composePlansCharges(o: PlansChargesOptions): {
       },
       ...(o.events ? { events: o.events } : {}),
       ...(o.calendar ? { calendar: o.calendar } : {}),
+      ...(patientWindow
+        ? { messages: async (businessId: string) => patientWindow(businessId) }
+        : {}),
       ...(o.approvalWaitMs !== undefined
         ? { approvalWaitMs: o.approvalWaitMs }
         : {}),

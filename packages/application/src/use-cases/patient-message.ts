@@ -2,7 +2,10 @@
 // Solo texto libre dentro de la ventana de 24 h de WhatsApp, a un paciente del
 // consultorio con consentimiento y sin BAJA; nunca como plantilla de marketing.
 import type { Patient } from "@encorto/domain";
-import { WHATSAPP_WINDOW_MS } from "../operations/operation.js";
+import {
+  MAX_MESSAGE_CHARS,
+  WHATSAPP_WINDOW_MS,
+} from "../operations/operation.js";
 import type { PatientSender } from "../ports/patient-sender.js";
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentStore } from "../ports/payment-store.js";
@@ -48,6 +51,13 @@ export async function sendPatientMessage(
   d: PatientMessageDeps & { send: PatientSender; simulated: boolean },
   step: { phone: string; alias: string; text: string },
 ): Promise<string> {
+  // El paso guardado se revisa otra vez: 10 dígitos y 1 a 250 caracteres.
+  if (
+    !/^\d{10}$/.test(step.phone) ||
+    step.text.trim().length === 0 ||
+    step.text.length > MAX_MESSAGE_CHARS
+  )
+    return `⚠️ No le escribí a *${step.alias}*: formato inválido o paso no permitido.`;
   const check = await messageRecipient(d, step.phone);
   if ("reason" in check)
     return `⚠️ No le escribí a *${step.alias}*: ${check.reason}.`;

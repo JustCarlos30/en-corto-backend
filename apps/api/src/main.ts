@@ -99,6 +99,9 @@ async function main() {
             ...(connectionsConfig && requests
               ? { connections: { config: connectionsConfig, requests } }
               : {}),
+            // Los mensajes de pacientes entran por el webhook de Kapso solo
+            // con cobros configurados: sin eso, la ventana nunca se abre.
+            ...(payments && operators ? { patientMessages: true } : {}),
             trustProxyHops,
           })
         : undefined;

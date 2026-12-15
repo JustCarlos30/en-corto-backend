@@ -97,6 +97,11 @@ export async function composeV1(input: {
   };
   /** TRUST_PROXY_HOPS (IP del cliente para los topes). */
   trustProxyHops: number;
+  /**
+   * Con el flujo de cita recibiendo mensajes de pacientes (cobros
+   * configurados): ventana de 24 h para los pasos `Mensaje`.
+   */
+  patientMessages?: boolean;
 }): Promise<V1Composition> {
   const { mongo, business, config } = input;
   const outbox = await opening(
@@ -145,6 +150,9 @@ export async function composeV1(input: {
     mongo,
     platformBusinessId: business.businessId,
     events: outbox,
+    ...(input.patientMessages
+      ? { patientWindow: (id: string) => mongo.patientWindow(id) }
+      : {}),
   });
   return {
     deps: {

@@ -27,10 +27,18 @@ export type PlanStep =
       summary: string;
     }
   /**
-   * Cambio de horario: lo pide el paciente (flujo de cita) o la operadora con
-   * `Mover <id> | <fecha>` sobre una cita con cambio pedido.
+   * Cambio de horario: lo pide el paciente (flujo de cita, sin `by`) o la
+   * operadora por su cuenta con `Mover <id> | <fecha>` (`by: "operator"`,
+   * DECISIONS.md D17). No se expone en el contrato.
    */
-  | { n: number; kind: "move"; chargeId: string; at: string; summary: string }
+  | {
+      n: number;
+      kind: "move";
+      chargeId: string;
+      at: string;
+      summary: string;
+      by?: "operator";
+    }
   /**
    * Texto libre de la operadora a un paciente con consentimiento, solo con la
    * ventana de 24 h de WhatsApp abierta (`Mensaje <teléfono> | <texto>`).
