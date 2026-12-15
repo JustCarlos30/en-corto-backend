@@ -569,6 +569,16 @@ formato y el tope antes de mandar. Ni `Mover` ni `Mensaje` caen en el carril del
 paciente: son planes `app` (o `assistant`) y solo reemplazan a otros de la
 operadora (D16).
 
+**Permisos de Mongo (se aplican a mano).**
+
+- `patient_inbox`: el api ahora también **lee** (FIND) para medir la ventana y
+  crea el índice `{mode, businessId, phone, receivedAt: -1}` (el api y el
+  worker ya tienen CREATE_INDEX ahí). Sin FIND en el api, la ventana cuenta
+  como cerrada y todo `Mensaje` se rechaza al proponer.
+- `operator_chat_pointers` (D16, TTL en `purgeAt`): solo el worker, con INSERT,
+  UPDATE, CREATE_INDEX y CREATE_COLLECTION. El índice se crea en la primera
+  respuesta con `OPERATOR_WHATSAPP=pointer`; el api no toca esta colección.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
