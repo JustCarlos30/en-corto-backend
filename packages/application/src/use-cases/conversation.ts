@@ -5,9 +5,11 @@ import type { Operation } from "../operations/operation.js";
 import type { AssistantStore, ChatTurn } from "../ports/assistant-store.js";
 import type { ChatTask } from "../ports/operator-chat-store.js";
 
-/** Pregunta final de cada plan; el adaptador de WhatsApp la convierte en botones. */
-export const planQuestion = (steps: number) =>
-  `👉 ¿Lo hago? Responde *Sí* o *No* · vence en 10 min${steps > 1 ? "\nPara elegir solo algunos: «Aprobar 1,3»" : ""}`;
+/**
+ * Texto para el chat de la app: sin las negritas de WhatsApp (`*Ana*` → `Ana`),
+ * que la app mostraría con asteriscos.
+ */
+export const appText = (text: string) => text.replace(/\*([^*\n]+)\*/g, "$1");
 
 /** Texto que sobra cuando el plan va con botones. */
 export const TYPE_ANSWER = " Responde *Sí* o *No*";

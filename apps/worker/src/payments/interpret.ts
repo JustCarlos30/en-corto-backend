@@ -51,6 +51,8 @@ export function createInterpreter(ports: PaymentPorts) {
             : {}),
           // Alma del equipo (D18): tono y trato al proponer; no cambia qué pasos valen.
           ...(ports.soul ? { soul: ports.soul } : {}),
+          // Precio y anticipo del alta: cobrar sin preguntar el importe.
+          ...(ports.business ? { business: ports.business } : {}),
           // `Mensaje` del asistente (D17): solo si el worker puede mandarlo
           // (flujo de cita con remitente) y medir la ventana de 24 h.
           ...(ports.patients && ports.patientWindow

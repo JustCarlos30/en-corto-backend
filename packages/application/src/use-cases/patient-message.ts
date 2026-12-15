@@ -26,7 +26,7 @@ export async function messageRecipient(
   const found = await d.store.patients(phone);
   const patient = found.length === 1 ? found[0] : undefined;
   if (!patient || patient.phone !== phone)
-    return { reason: "ese teléfono no es de un paciente de tu consultorio" };
+    return { reason: "ese teléfono no es de un cliente de tu negocio" };
   // La BAJA del paciente retira el consentimiento en todos los consultorios.
   if (!patient.consent)
     return {

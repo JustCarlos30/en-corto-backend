@@ -11,6 +11,7 @@ import {
 } from "@encorto/adapter-pey";
 import type { ChatTask } from "@encorto/application";
 import {
+  businessFactsOf,
   createOperatorRegistry,
   errorTag,
   googleOperatorId,
@@ -77,6 +78,7 @@ function paymentFlows(
     | "chargeRequests"
     | "patientWindow"
     | "soul"
+    | "business"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -195,6 +197,12 @@ async function main() {
     const clinicOf = async (operatorId: string) =>
       (await accounts?.get(operatorId).catch(() => null))?.profile?.clinic ||
       undefined;
+    // Precio, anticipo y tipo del negocio para el asistente (solo cuentas propias).
+    const businessOf = async (operatorId: string) => {
+      const profile = (await accounts?.get(operatorId).catch(() => null))
+        ?.profile;
+      return profile ? businessFactsOf(profile) : null;
+    };
     const reply =
       business &&
       createOperatorReply({
@@ -303,6 +311,7 @@ async function main() {
               patientWindow: mongo.patientWindow(business.businessId),
               // Alma del equipo (D18): el worker solo lee business_soul.
               soul: soulReader(await mongo.openBusinessSoul()),
+              business: businessOf,
             },
             clinicOf,
             Boolean(patientInbox),
@@ -353,6 +362,7 @@ async function main() {
               ...(await v1Ports(businessId, stores, store)),
               patientWindow: mongo.patientWindow(businessId),
               soul: soulReader(await stores.openBusinessSoul()),
+              business: businessOf,
             },
             clinicOf,
             Boolean(patientInbox),

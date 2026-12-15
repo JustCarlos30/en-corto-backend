@@ -655,7 +655,7 @@ describe("releaseStaleMoves: a move that was not approved does not stay in `movi
     );
     expect(r.get().flow?.step).toBe("offer");
     expect(r.sent.at(-1)).toMatchObject({
-      text: expect.stringContaining("no alcanzó a confirmarlo"),
+      text: expect.stringContaining("no se alcanzó a confirmar"),
       buttons: [{ id: B.pagar }, { id: B.cambiar }],
     });
   });

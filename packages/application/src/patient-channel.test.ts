@@ -198,9 +198,11 @@ describe("invitación a apartar (offerToPatient)", () => {
     expect(s.sent).toEqual([
       {
         phone: "5512345678",
-        text: expect.stringContaining("Para apartarla"),
+        text: expect.stringMatching(
+          /^Hola .*¿Confirmas tu cita en .*Para apartarla/s,
+        ),
         buttons: [
-          { id: B.pagar, title: "Pagar ahora" },
+          { id: B.pagar, title: "Confirmar y apartar" },
           { id: B.cambiar, title: "Necesito cambiar" },
         ],
       },
@@ -533,7 +535,7 @@ describe("Recordar (programar el recordatorio de pago)", () => {
   it("sin plantilla pero con mensajes libres: se programa y dice cuándo saldrá", async () => {
     const r = run("window");
     expect(await r.reply).toContain(
-      "saldrá como mensaje normal solo si el paciente te escribió en las 24 horas antes del envío",
+      "saldrá como mensaje normal solo si el cliente te escribió en las 24 horas antes del envío",
     );
     expect(r.scheduleReminder).toHaveBeenCalledOnce();
   });

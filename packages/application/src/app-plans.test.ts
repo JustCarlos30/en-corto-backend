@@ -351,7 +351,8 @@ describe("WhatsApp sigue igual con planes con identidad", () => {
       text: "recuerda esto",
       origin: "text",
     });
-    expect(out).toContain("¿Lo hago?");
+    expect(out).toContain("1️⃣ 🧠 Recordar: Ana, tardes");
+    expect(out).not.toContain("¿Lo hago?");
     const [saved] = assistant.plans;
     expect(saved?.source).toBe("assistant");
     const reply = await executeAssistantOperation({
