@@ -119,7 +119,7 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `lista_pacientes`
 
-- **Cuándo:** «¿Qué pacientes tengo?», «pásame mi lista».
+- **Cuándo:** «¿Qué pacientes tengo?», «pásame mi lista», «todos mis contactos». No se le piden datos que ya están en su lista.
 - **Argumentos:** ninguno.
 - **Devuelve:** hasta 30 pacientes ordenados por nombre, con últimos 4 dígitos y
   consentimiento. Nunca el teléfono completo.
@@ -165,6 +165,13 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
 | Mensaje a un paciente | `Mensaje teléfono de 10 dígitos \| texto` (solo si la operadora pide escribirle; uno por paciente, máx. 3 por plan y 250 caracteres; [D17](../../docs/api/DECISIONS.md)). El servidor lo rechaza sin consentimiento, con BAJA, con la ventana de 24 h cerrada o si llegó en medios; el worker lo revisa otra vez antes de mandarlo |
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le indica que conecte desde Conexiones en Ajustes (app o dashboard) |
+
+**Agendar es cobrar.** «Agenda», «cita» o «apunta» a alguien de la lista se
+propone como `Cobrar` (la cita con su cobro, que es lo que muestra la agenda).
+`Evento` queda para cuando ella pide su Google Calendar o para lo que no es una
+cita con alguien de su lista. Si un dato sirve para la próxima vez (precio,
+duración, horario), se propone además un `Recuerda`. El asistente usa la palabra
+que ella use para su gente (clientes, pacientes, alumnos).
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 
