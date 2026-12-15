@@ -49,6 +49,9 @@ export const PATIENT_BUTTONS = {
   telSi: "pac_tel_si",
   telOtro: "pac_tel_otro",
   vengo: "pac_vengo",
+  // D29: el cobro CoDi venció sin pagarse.
+  otroCodigo: "pac_otro_codigo",
+  despues: "pac_pagar_despues",
 } as const;
 const B = PATIENT_BUTTONS;
 const SLOT_BUTTON = /^pac_slot_([0-2])$/;
@@ -63,6 +66,60 @@ const firstName = (c: Charge) => c.patient.alias.split(/\s+/)[0] ?? "";
 /** 5512345678 → 55 •••• 5678 */
 const maskPhone = (phone: string) =>
   phone.replace(/^(\d{2})\d{4}(\d{4})$/, "$1 •••• $2");
+
+/**
+ * D29: avisos de la solicitud CoDi en curso (vence a los 10 min en pey). El
+ * de «por vencer» sale ≈3 min antes; el de «venció», al primer ciclo después
+ * de vencer (1 min de gracia, como `expiring`); el único recordatorio, 15 min
+ * después del de «venció». Luego, nada más.
+ */
+export const CODI_WARN_BEFORE_MS = 3 * 60_000;
+export const CODI_EXPIRED_GRACE_MS = 60_000;
+export const CODI_NUDGE_AFTER_MS = 15 * 60_000;
+/** Solicitudes CoDi nuevas que puede pedir el cliente en un mismo cobro. */
+export const MAX_CODI_RETRIES = 2;
+/** Después de esto ya no se avisa (la ventana y el contexto ya no sirven). */
+const CODI_NOTICE_HORIZON_MS = 2 * 3_600_000;
+
+/** ¿El cobro venció, ya se le avisó y sigue esperando su respuesta? */
+const awaitingCodiChoice = (c: Charge) =>
+  c.flow?.step === "waiting" &&
+  Boolean(c.flow.codi?.expiredAt) &&
+  !c.flow.codi?.later &&
+  (c.status === "pending" || c.status === "expired");
+
+/**
+ * Otro código solo si pey puede decir si el anterior se pagó (push: hay
+ * `transactionId`; un QR no se puede consultar antes de pagarse) y sin pasar
+ * del tope.
+ */
+const canRetryCodi = (c: Charge) =>
+  Boolean(c.transactionId) && (c.flow?.codi?.retries ?? 0) < MAX_CODI_RETRIES;
+
+/** «Tu código vence en unos minutos. ¿Sigues ahí?» (una vez por solicitud). */
+export function codiWarning(c: Charge): PatientMessage {
+  return {
+    text:
+      c.payMethod === "qr"
+        ? "Tu código QR vence en unos minutos. ¿Sigues ahí? Ábrelo desde tu app del banco → CoDi → leer QR."
+        : "Tu cobro CoDi vence en unos minutos. ¿Sigues ahí? Ábrelo en tu banco y toca *Pagar*.",
+  };
+}
+
+/** «Tu código venció sin pagarse. ¿Qué prefieres?» con sus botones (D29). */
+export function codiExpiredPrompt(c: Charge, nudge = false): PatientMessage {
+  const what = c.payMethod === "qr" ? "Tu código QR" : "Tu cobro CoDi";
+  return {
+    text: `${nudge ? "¿Seguimos con tu pago? " : ""}${what} venció sin pagarse. ¿Qué prefieres?`,
+    buttons: [
+      ...(canRetryCodi(c)
+        ? [{ id: B.otroCodigo, title: "Mandar otro código" }]
+        : []),
+      { id: B.despues, title: "Pagar después" },
+      { id: B.cambiar, title: "Cambiar la cita" },
+    ],
+  };
+}
 
 /** Cómo se lee el pago en el primer mensaje. */
 const amountText = (c: Charge) =>
@@ -192,6 +249,8 @@ export function promptFor(
         text: "Escríbeme los 10 dígitos del celular que registraste en CoDi.",
       };
     case "waiting":
+      // D29: venció y ya se le avisó: se repite la pregunta con sus botones.
+      if (awaitingCodiChoice(c)) return codiExpiredPrompt(c);
       // Sin reintento automático: un cobro vencido aún puede pagarse tarde y
       // uno con resultado desconocido pudo llegar a pey. No se cobra dos veces.
       if (c.status === "expired")
@@ -245,7 +304,11 @@ export function promptFor(
 type FlowAction =
   | { kind: "none" }
   | { kind: "pay" }
-  | { kind: "slots" }
+  /** `stopCodi`: viene del aviso de vencimiento (D29): sin más avisos. */
+  | { kind: "slots"; stopCodi?: boolean }
+  /** D29: «Mandar otro código» / «Pagar después». */
+  | { kind: "regenerate" }
+  | { kind: "later" }
   | { kind: "move"; at: string }
   | { kind: "handoff"; text: string }
   | { kind: "confirmed" };
@@ -336,6 +399,17 @@ export function decide(c: Charge, input: PatientInput): FlowDecision {
           }
         : keep;
     }
+    case "waiting":
+      // D29: solo con el aviso de vencimiento ya enviado y sin pagar.
+      if (!awaitingCodiChoice(c)) return keep;
+      if (button === B.otroCodigo) return { action: { kind: "regenerate" } };
+      if (button === B.despues) return { action: { kind: "later" } };
+      if (button === B.cambiar)
+        return {
+          change: { step: "reschedule" },
+          action: { kind: "slots", stopCodi: true },
+        };
+      return keep;
     case "remind":
       return button === B.vengo
         ? {
@@ -494,7 +568,11 @@ export async function handlePatientMessage(
       await reply(promptFor(change.step, next, clinic));
     return true;
   }
-  if (decision.action.kind === "handoff") {
+  if (
+    decision.action.kind === "handoff" ||
+    decision.action.kind === "regenerate" ||
+    decision.action.kind === "later"
+  ) {
     await act(d, charge, decision.action, clinic, reply);
     return true;
   }
@@ -505,6 +583,70 @@ export async function handlePatientMessage(
       .markOfferPending(charge.id, false, d.now())
       .catch(() => false);
   return true;
+}
+
+/**
+ * Worker (D29): avisos de la solicitud CoDi en curso, por mensaje libre dentro
+ * de la ventana de 24 h (sin ventana o con BAJA no sale nada). Cada aviso se
+ * reclama en el cobro antes de mandarlo: una sola vez por solicitud, aunque el
+ * worker se reinicie o dos ciclos se crucen. Un pago, una cancelación o
+ * «Pagar después» lo detienen todo. Devuelve cuántos salieron.
+ */
+export async function deliverCodiNotices(d: PatientFlowDeps): Promise<number> {
+  if (d.simulated || !d.store.codiNotices || !d.store.claimCodiNotice) return 0;
+  const now = d.now();
+  const t = now.getTime();
+  let sent = 0;
+  for (const c of await d.store.codiNotices(now)) {
+    const codi = c.flow?.codi ?? {};
+    const expires = c.expiresAt ? Date.parse(c.expiresAt) : Number.NaN;
+    if (
+      c.flow?.step !== "waiting" ||
+      codi.later ||
+      !c.expiresAt ||
+      !Number.isFinite(expires) ||
+      (c.status !== "pending" && c.status !== "expired") ||
+      c.attendance === "cancelled" ||
+      t - expires > CODI_NOTICE_HORIZON_MS
+    )
+      continue;
+    let kind: "warnedAt" | "expiredAt" | "nudgedAt";
+    let message: PatientMessage;
+    if (!codi.expiredAt && t >= expires + CODI_EXPIRED_GRACE_MS) {
+      kind = "expiredAt";
+      message = codiExpiredPrompt(c);
+    } else if (
+      codi.expiredAt &&
+      !codi.nudgedAt &&
+      t >= Date.parse(codi.expiredAt) + CODI_NUDGE_AFTER_MS
+    ) {
+      kind = "nudgedAt";
+      message = codiExpiredPrompt(c, true);
+    } else if (
+      !codi.warnedAt &&
+      !codi.expiredAt &&
+      t >= expires - CODI_WARN_BEFORE_MS &&
+      t < expires - 30_000
+    ) {
+      kind = "warnedAt";
+      message = codiWarning(c);
+    } else continue;
+    if (!(await hasConsent(d.store, c))) continue;
+    const channel = await patientChannel(d, c.patient.phone, false);
+    if (channel.kind === "none") continue;
+    if (!(await d.store.claimCodiNotice(c.id, kind, c.expiresAt, now)))
+      continue;
+    try {
+      await d.send.send(c.patient.phone, message);
+      sent++;
+    } catch {
+      // Reclamado: no se reintenta (una sola vez, aunque no haya salido).
+    }
+    // Sin respuesta al aviso de vencimiento: ella decide (recordar, cancelar
+    // o dejarlo). Después de esto no sale nada más.
+    if (kind === "nudgedAt") await tell(d, c, "payment_unanswered");
+  }
+  return sent;
 }
 
 /** «La misma invitación»: cliente, instante de la cita y montos. */
@@ -608,7 +750,18 @@ async function act(
     case "pay":
       return pay(d, c, clinic, reply);
     case "slots":
+      if (action.stopCodi)
+        await d.store.stopCodiNotices?.(c.id, d.now()).catch(() => false);
       return reply(promptFor("reschedule", c, clinic));
+    case "regenerate":
+      return regenerateCodi(d, c, clinic, reply);
+    case "later":
+      // Una sola alerta: solo quien marca «Pagar después» la manda.
+      if (await d.store.stopCodiNotices?.(c.id, d.now()).catch(() => false))
+        await tell(d, c, "payment_unanswered");
+      return reply({
+        text: `Va. Cuando quieras pagar, escríbele a ${clinic}.`,
+      });
     case "move": {
       const proposed = (await d.proposeMove?.(c, action.at)) ?? false;
       if (proposed) {
@@ -651,9 +804,78 @@ async function pay(
   clinic: string,
   reply: (m: PatientMessage) => Promise<void>,
 ): Promise<void> {
-  const amount = money(c.amountMinor);
   const charge = await d.store.startPayment(c.id, d.now());
   if (!charge) return;
+  await sendCodi(d, charge, clinic, reply);
+}
+
+/**
+ * D29: «Mandar otro código». Primero se le pregunta a pey por la solicitud
+ * anterior: pagada → no se crea otra (cuenta solo con el webhook firmado, como
+ * siempre); sin respuesta clara → no se crea otra, el consultorio lo
+ * contacta; sin pagar → otra solicitud en el MISMO cobro (máximo 2).
+ */
+async function regenerateCodi(
+  d: PatientFlowDeps,
+  c: Charge,
+  clinic: string,
+  reply: (m: PatientMessage) => Promise<void>,
+): Promise<void> {
+  const stop = () =>
+    d.store.stopCodiNotices?.(c.id, d.now()).catch(() => false) ??
+    Promise.resolve(false);
+  if (!canRetryCodi(c) || !c.expiresAt || !d.store.restartCodi) {
+    if (await stop()) await tell(d, c, "payment_unanswered");
+    return reply({
+      text:
+        c.payMethod === "qr" && (c.flow?.codi?.retries ?? 0) < MAX_CODI_RETRIES
+          ? `No puedo revisar tu código QR anterior. Para no cobrarte dos veces, ${clinic} te contactará.`
+          : `Ya te mandé varios códigos. Para no cobrarte de más, ${clinic} te contactará.`,
+    });
+  }
+  const previous = await previousCodi(d.gateway, c);
+  if (previous === "paid") {
+    await stop();
+    return reply({
+      text: "Tu pago ya aparece en el banco. En cuanto se confirme te aviso por aquí.",
+    });
+  }
+  if (previous === "unknown") {
+    await stop();
+    await tell(d, c, "payment_unknown");
+    return reply({
+      text: `No pude revisar tu código anterior. Para no cobrarte dos veces, ${clinic} te contactará.`,
+    });
+  }
+  const restarted = await d.store.restartCodi(c.id, c.expiresAt, d.now());
+  // Otro mensaje ya lo pidió (o cambió el cobro): no se crea doble.
+  if (!restarted) return;
+  await sendCodi(d, restarted, clinic, reply);
+}
+
+/** Lo que dice pey de la solicitud anterior (push: por su transactionId). */
+async function previousCodi(
+  gateway: PaymentGateway,
+  c: Charge,
+): Promise<"paid" | "unpaid" | "unknown"> {
+  if (!c.transactionId) return "unknown";
+  try {
+    const tx = await gateway.get(c.transactionId);
+    if (!tx || tx.id !== c.transactionId) return "unknown";
+    return tx.status === "PAID" ? "paid" : "unpaid";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Manda la solicitud CoDi (QR o push) de un cobro ya en `sending`. */
+async function sendCodi(
+  d: PatientFlowDeps,
+  charge: Charge,
+  clinic: string,
+  reply: (m: PatientMessage) => Promise<void>,
+): Promise<void> {
+  const amount = money(charge.amountMinor);
   if (charge.payMethod === "qr" && d.gateway.createQr) {
     let result: Awaited<ReturnType<NonNullable<PaymentGateway["createQr"]>>> = {
       status: "unknown",

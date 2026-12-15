@@ -36,7 +36,11 @@ export const APP_EVENT_TYPES: readonly AppEventType[] = [
  * - `attendance_confirmed`: confirmó que viene;
  * - `patient_unreachable`: un aviso automático (invitación, recordatorio,
  *   comprobante, cambio de cita) no salió porque el paciente no ha escrito en
- *   las últimas 24 h y no hay plantilla aprobada para ese aviso.
+ *   las últimas 24 h y no hay plantilla aprobada para ese aviso;
+ * - `payment_unanswered`: el cobro CoDi venció sin pagarse y el cliente eligió
+ *   «Pagar después», no contestó al aviso de vencimiento ni a su único
+ *   recordatorio, o ya pidió el máximo de códigos nuevos (D29): ella decide
+ *   si recordarle, cancelarlo o dejarlo.
  */
 export type PatientAlertKind =
   | "payment_sent"
@@ -46,7 +50,8 @@ export type PatientAlertKind =
   | "move_requested"
   | "move_released"
   | "attendance_confirmed"
-  | "patient_unreachable";
+  | "patient_unreachable"
+  | "payment_unanswered";
 
 export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "payment_sent",
@@ -57,6 +62,7 @@ export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "move_released",
   "attendance_confirmed",
   "patient_unreachable",
+  "payment_unanswered",
 ];
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */

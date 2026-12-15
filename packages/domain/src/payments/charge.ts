@@ -82,4 +82,24 @@ export type PatientFlow = {
    * aprobada): el worker la manda en cuanto se pueda, una sola vez (D24).
    */
   offerPending?: boolean;
+  /**
+   * Avisos del cobro CoDi en curso (D29): el worker los reclama antes de
+   * mandarlos (una sola vez cada uno por solicitud CoDi). Al mandar otro
+   * código se reinicia con `retries` + 1.
+   */
+  codi?: CodiNotices;
+};
+
+/** Avisos al cliente sobre la solicitud CoDi en curso (D29). */
+export type CodiNotices = {
+  /** «Tu código vence en unos minutos» (≈3 min antes de vencer). */
+  warnedAt?: string;
+  /** «Tu código venció sin pagarse. ¿Qué prefieres?». */
+  expiredAt?: string;
+  /** El único recordatorio, 15 min después del aviso de vencimiento. */
+  nudgedAt?: string;
+  /** Solicitudes CoDi nuevas que pidió el cliente (máximo 2). */
+  retries?: number;
+  /** Sin más avisos automáticos («Pagar después», tope o revisión). */
+  later?: boolean;
 };

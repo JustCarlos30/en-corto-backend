@@ -312,4 +312,125 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     expect(await s.settle(before, event, now)).toBe(true);
     expect((await s.get(paid))?.status).toBe("verified");
   });
+
+  it("D29: avisos del cobro CoDi una vez por solicitud y otra solicitud en el mismo cobro (máx 2)", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const id = `d${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    const phone = "5500000029";
+    await s.draft(draft(id, phone));
+    await s.offer(id, "op", now);
+    await s.advanceFlow(
+      id,
+      "offer",
+      {
+        step: "waiting",
+        amountMinor: 55000,
+        payMethod: "push",
+        payPhone: phone,
+      },
+      now,
+    );
+    const sending = await s.startPayment(id, now);
+    await s.creationResult(
+      id,
+      {
+        status: "accepted",
+        transactionId: "01TX00000000000000000029A",
+        codiId: "00000000000000000000",
+      },
+      now,
+    );
+    const expiresAt = sending?.expiresAt as string;
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    // Fuera de la ventana de avisos todavía no aparece; a los 7 min sí.
+    expect((await s.codiNotices?.(at(6)))?.map((c) => c.id)).not.toContain(id);
+    expect((await s.codiNotices?.(at(7)))?.map((c) => c.id)).toContain(id);
+    // Reclamo único por aviso y por solicitud (misma expiresAt).
+    expect(await s.claimCodiNotice?.(id, "warnedAt", expiresAt, at(7))).toBe(
+      true,
+    );
+    expect(await s.claimCodiNotice?.(id, "warnedAt", expiresAt, at(7))).toBe(
+      false,
+    );
+    expect(
+      await s.claimCodiNotice?.(
+        id,
+        "expiredAt",
+        "2026-01-01T00:00:00.000Z",
+        at(11),
+      ),
+    ).toBe(false);
+    // Sin el aviso de vencimiento no se puede pedir otro código.
+    expect(await s.restartCodi?.(id, expiresAt, at(11))).toBeNull();
+    expect(await s.claimCodiNotice?.(id, "expiredAt", expiresAt, at(11))).toBe(
+      true,
+    );
+    const restarted = await s.restartCodi?.(id, expiresAt, at(12));
+    expect(restarted).toMatchObject({
+      status: "sending",
+      expiresAt: at(22).toISOString(),
+      flow: { step: "waiting" },
+    });
+    // Los avisos de la solicitud anterior se reinician (no se mezclan).
+    expect(restarted?.flow?.codi).toEqual({ retries: 1 });
+    expect(restarted?.transactionId).toBeUndefined();
+    // Reclamo único: la misma solicitud vieja ya no se reinicia.
+    expect(await s.restartCodi?.(id, expiresAt, at(12))).toBeNull();
+    await s.creationResult(
+      id,
+      {
+        status: "accepted",
+        transactionId: "01TX00000000000000000029B",
+        codiId: "00000000000000000000",
+      },
+      at(12),
+    );
+    // Segunda vuelta y tope.
+    const second = at(22).toISOString();
+    await s.claimCodiNotice?.(id, "expiredAt", second, at(23));
+    expect((await s.restartCodi?.(id, second, at(24)))?.flow?.codi).toEqual({
+      retries: 2,
+    });
+    await s.creationResult(
+      id,
+      {
+        status: "accepted",
+        transactionId: "01TX00000000000000000029C",
+        codiId: "00000000000000000000",
+      },
+      at(24),
+    );
+    const third = at(34).toISOString();
+    await s.claimCodiNotice?.(id, "expiredAt", third, at(35));
+    expect(await s.restartCodi?.(id, third, at(36))).toBeNull();
+    // «Pagar después»: solo la primera vez; después ya no hay avisos.
+    expect(await s.stopCodiNotices?.(id, at(36))).toBe(true);
+    expect(await s.stopCodiNotices?.(id, at(36))).toBe(false);
+    expect(await s.claimCodiNotice?.(id, "nudgedAt", third, at(50))).toBe(
+      false,
+    );
+    expect((await s.codiNotices?.(at(50)))?.map((c) => c.id)).not.toContain(id);
+    // Un cobro pagado nunca entra.
+    expect((await s.get(id))?.status).toBe("pending");
+  });
+
+  it("D29: reagendar un cobro CoDi ya creado sigue esperando ese cobro (no vuelve a la oferta)", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const id = `e${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    const phone = "5500000030";
+    await s.draft(draft(id, phone));
+    await s.offer(id, "op", now);
+    await s.advanceFlow(id, "offer", { step: "waiting", payMethod: "qr" }, now);
+    await s.startPayment(id, now);
+    await s.creationResult(id, { status: "accepted", qrId: "qr30abcdef" }, now);
+    await s.advanceFlow(id, "waiting", { step: "reschedule" }, now);
+    await s.advanceFlow(id, "reschedule", { step: "moving" }, now);
+    const moved = await s.reschedule(id, "2026-12-12T10:00-06:00", now);
+    expect(moved).toMatchObject({
+      status: "pending",
+      flow: { step: "waiting" },
+    });
+  });
 });

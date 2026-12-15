@@ -1,6 +1,7 @@
 import {
   type Charge,
   type ChatTask,
+  deliverCodiNotices,
   deliverPendingOffers,
   executeAssistantOperation,
   executeOperation,
@@ -343,6 +344,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
       // Invitaciones que no salieron por la ventana cerrada: en cuanto el
       // cliente escribe (o hay plantilla), salen una sola vez (D24).
       await deliverPendingOffers(patient).catch(() => 0);
+      // Cobro CoDi por vencer, vencido y su único recordatorio (D29).
+      await deliverCodiNotices(patient).catch(() => 0);
       // Comprobante al paciente y recordatorio del día anterior.
       for (const charge of await store.receipts(now()))
         await sendReceipt(patient, charge);
