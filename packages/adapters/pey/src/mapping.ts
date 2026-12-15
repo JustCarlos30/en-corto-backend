@@ -8,7 +8,7 @@ import { idPattern, obj } from "./shared.js";
 // Traducción de payloads de PEY a los tipos del puerto de pagos.
 
 /** chargeId propio enviado como metadata; se ignora si no tiene el formato. */
-export const correlation = (metadata: unknown) => {
+const correlation = (metadata: unknown) => {
   const value = obj(obj(metadata).externalMetadata).chargeId;
   return typeof value === "string" && /^[a-f0-9]{16}$/.test(value)
     ? value

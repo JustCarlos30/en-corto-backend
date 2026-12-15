@@ -62,6 +62,12 @@ interface ChatDependencies {
   };
 }
 
+/**
+ * Cola de la operadora por WhatsApp (`operator_chat_commands`).
+ * @deprecated Con `full`, comandos y asistente por WhatsApp; con `pointer`,
+ * solo la respuesta «la app está en…». El camino `full` se retira al encender
+ * `pointer` en producción (ver docs/deuda.md).
+ */
 export async function processNextOperatorCommand(
   d: ChatDependencies,
 ): Promise<boolean> {

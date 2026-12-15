@@ -22,7 +22,7 @@ export type SignupDeps = {
 const ACTIVE = "Tu cuenta ya está activa.";
 
 // GET /v1/signup/draft
-export const getSignupDraft = operation<"phone">({
+const getSignupDraft = operation<"phone">({
   operationId: "getSignupDraft",
   method: "GET",
   path: "/signup/draft",
@@ -39,7 +39,7 @@ export const getSignupDraft = operation<"phone">({
 });
 
 // PUT /v1/signup/draft
-export const putSignupDraft = operation<"phone">({
+const putSignupDraft = operation<"phone">({
   operationId: "putSignupDraft",
   method: "PUT",
   path: "/signup/draft",
@@ -60,7 +60,7 @@ export const putSignupDraft = operation<"phone">({
 });
 
 // POST /v1/signup/confirm
-export const confirmSignup = operation<"phone">({
+const confirmSignup = operation<"phone">({
   operationId: "confirmSignup",
   method: "POST",
   path: "/signup/confirm",

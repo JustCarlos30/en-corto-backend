@@ -18,10 +18,7 @@ type MemoryDoc = Scope & {
   forgottenBy?: string;
   forgottenAt?: Date;
 };
-export type MemoryStore = Pick<
-  AssistantStore,
-  "remember" | "recall" | "forget"
->;
+type MemoryStore = Pick<AssistantStore, "remember" | "recall" | "forget">;
 
 /** Hechos activos por empresa y modo; evita que la memoria crezca sin control. */
 export const MEMORY_LIMIT = 500;

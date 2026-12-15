@@ -7,7 +7,7 @@ import { validKapsoSignature } from "./signature.js";
 // interactivo o respuesta rápida de plantilla. Solo firmados y recientes.
 // Si el paciente tiene una cita abierta lo decide la API, no este decodificador.
 
-export type PatientDecoded = {
+type PatientDecoded = {
   /** 10 dígitos, sin lada de país. */
   phone: string;
   messageKey: string;

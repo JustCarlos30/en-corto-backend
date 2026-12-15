@@ -17,7 +17,7 @@ export type MemoryDeps = {
 };
 
 // GET /v1/memory
-export const listMemory = operation<"operator">({
+const listMemory = operation<"operator">({
   operationId: "listMemory",
   method: "GET",
   path: "/memory",
@@ -34,7 +34,7 @@ export const listMemory = operation<"operator">({
 });
 
 // DELETE /v1/memory/{id}
-export const forgetMemory = operation<"operator">({
+const forgetMemory = operation<"operator">({
   operationId: "forgetMemory",
   method: "DELETE",
   path: "/memory/{id}",

@@ -17,7 +17,7 @@ type InboxDoc = Omit<PatientInboxMessage, "receivedAt"> & {
   claimedAt?: Date;
 };
 
-export const INBOX_TTL_S = 7 * 24 * 3600;
+const INBOX_TTL_S = 7 * 24 * 3600;
 
 /**
  * Ventana de WhatsApp con los pacientes de un consultorio: el último mensaje

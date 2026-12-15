@@ -103,6 +103,10 @@ export function signupSummary(p: AccountProfile): string {
 const strArg = (v: unknown) =>
   typeof v === "string" ? v : typeof v === "number" ? String(v) : undefined;
 
+/**
+ * @deprecated Alta conversando por WhatsApp (solo `OPERATOR_WHATSAPP=full`).
+ * La reemplaza el alta de /v1/signup; se retira con `pointer` (docs/deuda.md).
+ */
 export async function answerProspect(d: {
   task: ChatTask;
   accounts: AccountStore;

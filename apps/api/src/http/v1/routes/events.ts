@@ -8,8 +8,8 @@ import { V1Error } from "../errors.js";
 import { need } from "../http.js";
 import { operation, type V1Operation } from "../types.js";
 
-export const EVENTS_PING_MS = 25_000;
-export const EVENTS_MAX_MS = 10 * 60_000;
+const EVENTS_PING_MS = 25_000;
+const EVENTS_MAX_MS = 10 * 60_000;
 
 /** Deps de este recurso (`deps.v1.events`). */
 export type EventsDeps = {
@@ -37,7 +37,7 @@ function lastEventId(raw: string | string[] | undefined): string | null {
 }
 
 // GET /v1/events
-export const streamEvents = operation<"operator">({
+const streamEvents = operation<"operator">({
   operationId: "streamEvents",
   method: "GET",
   path: "/events",

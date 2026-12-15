@@ -18,7 +18,7 @@ export type AgendaDeps = {
 };
 
 // GET /v1/agenda
-export const getAgenda = operation<"operator">({
+const getAgenda = operation<"operator">({
   operationId: "getAgenda",
   method: "GET",
   path: "/agenda",

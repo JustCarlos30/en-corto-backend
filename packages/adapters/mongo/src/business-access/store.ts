@@ -6,8 +6,6 @@ import { loginOperations } from "./login.js";
 import type { LoginRequest } from "./records.js";
 import { sessionOperations } from "./session.js";
 
-export type { LoginRequest } from "./records.js";
-
 // Compone el puerto BusinessAuthStore para un negocio y modo.
 export async function openBusinessAuthStore(
   db: Db,

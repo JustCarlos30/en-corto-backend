@@ -12,9 +12,9 @@ import type { Db } from "mongodb";
 // sondeador del api lee por `{ seq: { $gt } }`. TTL de 7 días.
 // El evento lleva solo IDs y estados; nada de teléfonos ni CLABE.
 
-export const APP_EVENTS_TTL_SECONDS = 7 * 24 * 3600;
+const APP_EVENTS_TTL_SECONDS = 7 * 24 * 3600;
 /** Un push de hace más de esto ya no sirve: no se reclama. */
-export const PUSH_MAX_AGE_MS = 15 * 60_000;
+const PUSH_MAX_AGE_MS = 15 * 60_000;
 
 type EventDoc = {
   mode: TestMode;

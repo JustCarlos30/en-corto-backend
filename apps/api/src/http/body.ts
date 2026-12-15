@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { HttpError } from "./respond.js";
 
-export const BODY_LIMIT = 2048;
+const BODY_LIMIT = 2048;
 export const WEBHOOK_BODY_LIMIT = 64 * 1024;
 
 // Lee el cuerpo crudo exigiendo JSON y cortando al superar el límite.

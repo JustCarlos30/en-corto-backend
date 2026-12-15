@@ -14,7 +14,12 @@ import type { Env } from "./env.js";
 
 export type OperatorWhatsApp = "full" | "pointer";
 
-/** OPERATOR_WHATSAPP: `full` (omisión) o `pointer`. */
+/**
+ * OPERATOR_WHATSAPP: `full` (omisión) o `pointer`.
+ * @deprecated El modo `full` (operadora por WhatsApp) se retira cuando
+ * producción corra `pointer` con `API_V1=on`; entonces sobra la bandera.
+ * Ver docs/deuda.md.
+ */
 export function readOperatorWhatsApp(env: Env): OperatorWhatsApp {
   const value = env.OPERATOR_WHATSAPP?.trim() || "full";
   if (value !== "full" && value !== "pointer")

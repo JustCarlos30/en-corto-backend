@@ -14,7 +14,7 @@ import {
 } from "@encorto/application";
 import type { V1Dependencies } from "../types.js";
 
-export type V1AuthInput = {
+type V1AuthInput = {
   mongo: AppStores;
   mode: TestMode;
   /** `cfg.business` del api (operadoras fijas, Kapso y secreto del webhook). */
@@ -33,7 +33,7 @@ export type V1AuthInput = {
   log?: (line: string) => void;
 };
 
-export type V1AuthDeps = Pick<
+type V1AuthDeps = Pick<
   V1Dependencies,
   | "appSessions"
   | "operators"

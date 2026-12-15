@@ -16,7 +16,7 @@ export type PaymentsDeps = {
 };
 
 // GET /v1/payments
-export const listPayments = operation<"operator">({
+const listPayments = operation<"operator">({
   operationId: "listPayments",
   method: "GET",
   path: "/payments",

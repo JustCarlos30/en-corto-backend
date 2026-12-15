@@ -34,7 +34,7 @@ type ConnectionsConfig = NonNullable<
 >;
 
 /** Lo que abre un consultorio (`mongo` o `mongo.forBusiness(id)`). */
-export type ScopedOpeners = {
+type ScopedOpeners = {
   openPaymentStore(): Promise<PaymentStore>;
   openPatientDirectory(): Promise<PatientDirectory>;
   openPaymentHistory(): Promise<PaymentHistory>;
@@ -52,7 +52,7 @@ type TenantStores = {
   connections?: NonNullable<PanelTenant["connections"]>;
 };
 
-export type V1ResourceDeps = {
+type V1ResourceDeps = {
   patients: PatientsDeps;
   payments: PaymentsDeps;
   me: MeDeps;

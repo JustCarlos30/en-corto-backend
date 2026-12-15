@@ -38,27 +38,27 @@ export const PATIENT_BUTTONS = {
   vengo: "pac_vengo",
 } as const;
 const B = PATIENT_BUTTONS;
-export const SLOT_BUTTON = /^pac_slot_([0-2])$/;
+const SLOT_BUTTON = /^pac_slot_([0-2])$/;
 export const PATIENT_BUTTON_ID = /^pac_[a-z0-9_]{1,24}$/;
 
 /** Cuántos minutos dura una cita al buscar horarios libres. */
-export const SLOT_MINUTES = 60;
+const SLOT_MINUTES = 60;
 
 const money = (minor: number) => `$${formatPesos(minor)}`;
 const total = (c: Charge) => c.totalMinor ?? c.amountMinor;
 const firstName = (c: Charge) => c.patient.alias.split(/\s+/)[0] ?? "";
 /** 5512345678 → 55 •••• 5678 */
-export const maskPhone = (phone: string) =>
+const maskPhone = (phone: string) =>
   phone.replace(/^(\d{2})\d{4}(\d{4})$/, "$1 •••• $2");
 
 /** Cómo se lee el pago en el primer mensaje. */
-export const amountText = (c: Charge) =>
+const amountText = (c: Charge) =>
   c.depositMinor
     ? `un anticipo de ${money(c.depositMinor)} o el total de ${money(total(c))}`
     : money(total(c));
 
 /** Variables de la plantilla «apartar»: nombre, consultorio, fecha y pago. */
-export const offerParams = (c: Charge, clinic: string) => [
+const offerParams = (c: Charge, clinic: string) => [
   firstName(c),
   clinic,
   formatWhen(c.appointmentAt),
@@ -164,7 +164,7 @@ export function promptFor(
 }
 
 /** Lo que hay que hacer después de guardar el paso. */
-export type FlowAction =
+type FlowAction =
   | { kind: "none" }
   | { kind: "pay" }
   | { kind: "slots" }
@@ -172,7 +172,7 @@ export type FlowAction =
   | { kind: "handoff"; text: string }
   | { kind: "confirmed" };
 
-export type FlowDecision = { change?: FlowChange; action: FlowAction };
+type FlowDecision = { change?: FlowChange; action: FlowAction };
 
 const tenDigits = (text: string) => {
   const digits = text.replace(/\D/g, "").replace(/^(?:52)?(\d{10})$/, "$1");
