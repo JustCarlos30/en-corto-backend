@@ -456,15 +456,27 @@ paths:
         `Evento`):
         - `Recordar <chargeId> | <fecha ISO con zona>` y
           `Asistencia <chargeId> | asistio|falto|cancelada`.
-        - `Mover <chargeId> | <fecha ISO con zona>` (paso `move`): reagenda la
-          cita. Solo una cita de la operadora, no cancelada, cuyo paciente pidió
-          cambiarla (flujo de cita) y con fecha futura; si no, 422 con
-          «Paso N: la nueva fecha de la cita ya pasó.», «Paso N: esa cita no
-          existe o no es tuya.», «Paso N: esa cita está cancelada.», «Paso N:
-          esa cita no tiene un cambio de horario pedido por el paciente; solo se
-          puede mover cuando el paciente pidió cambiarla.» o «Paso N: esa cita
-          ya se mueve en este plan.». Al aprobar, se mueve y se avisa al
-          paciente.
+        - `Mover <chargeId> | <fecha ISO con zona>` (paso `move`): la operadora
+          reagenda la cita por su cuenta (no hace falta que el paciente lo pida).
+          Solo una cita suya, con fecha nueva futura, sin asistencia registrada
+          y con el cobro en `offered`, `pending`, `expired`, `rejected` o
+          `verified` (DECISIONS.md D17). Si no, 422 con uno de: «Paso N: la
+          nueva fecha de la cita ya pasó.», «Paso N: esa cita no existe o no es
+          tuya.», «Paso N: esa cita está cancelada.», «Paso N: esa cita ya se
+          cerró (se registró si asistió o faltó); no se puede mover.», «Paso N:
+          esa cita todavía es un borrador sin aprobar; no se puede mover.»,
+          «Paso N: el cobro CoDi de esa cita se está enviando a pey en este
+          momento; espera unos minutos para moverla.», «Paso N: no se sabe si el
+          cobro CoDi de esa cita llegó a pey; revísalo antes de moverla para no
+          cobrar dos veces.», «Paso N: esa cita ya está en esa fecha y hora.» o
+          «Paso N: esa cita ya se mueve en este plan.». Al aprobar se revisa
+          todo de nuevo (si ya no se cumple, el paso queda `failed` con «⚠️ No
+          moví la cita: …»); se cambia solo la fecha (el cobro CoDi no se crea,
+          cancela ni repite; una cita pagada sigue pagada y su recordatorio usa
+          la fecha nueva), se agenda en el calendario conectado y se le avisa al
+          paciente solo si está dentro de la ventana de 24 h de WhatsApp. Si no
+          se le pudo avisar, el paso queda `done` y su `result` lo dice con una
+          línea «⚠️ No le avisé a *Alias*: …».
         - `Mensaje <teléfono de 10 dígitos> | <texto>` (paso `message`): texto
           libre a un paciente del consultorio, de 1 a 250 caracteres, hasta 3
           por plan y uno por paciente. Solo con consentimiento, sin BAJA y con
@@ -1345,6 +1357,8 @@ components:
           description: |
             `message`: texto de la operadora a un paciente; `summary` lleva el
             nombre del paciente y el texto exacto que se enviará.
+            `move`: cambio de horario, pedido por el paciente (planes `patient`)
+            o decidido por la operadora (planes `app`/`assistant`).
         summary:
           type: string
           description: Texto que la operadora aprueba; mismo que en WhatsApp.
@@ -1494,15 +1508,6 @@ components:
         at: { type: string, format: date-time }
         data:
           oneOf:
-            # bank.updated: registro de la CLABE (worker). Sin CLABE ni motivo:
-            # la app recarga GET /me para `message` y `canRetry`.
-            - title: bank.updated
-              type: object
-              required: [status]
-              properties:
-                status:
-                  type: string
-                  enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
             - title: charge.updated
               type: object
               required: [chargeId, status]
@@ -1538,6 +1543,15 @@ components:
               properties:
                 messageId: { type: string }
                 role: { type: string, enum: [operadora, asistente] }
+            # bank.updated: registro de la CLABE (worker). Sin CLABE ni motivo:
+            # la app recarga GET /me para `message` y `canRetry`.
+            - title: bank.updated
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
             - title: patient.alert
               description: |
                 Aviso del flujo de cita del paciente. Solo ids y el tipo: nombre,

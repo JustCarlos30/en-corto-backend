@@ -505,6 +505,70 @@ guarda el id del evento original.
 comparación del receptor) tratan `52…` y `521…` del mismo celular como el mismo
 remitente, con o sin `API_V1` (D12 sigue decidiendo el `operatorId`).
 
+## D17 · Pasos `Mover` y `Mensaje` de la operadora desde la app
+
+Los dos se proponen con `POST /v1/plans` (o el asistente), la operadora los
+aprueba y el worker los ejecuta. Toda condición se revisa al proponer **y otra
+vez al ejecutar** con datos recién leídos; si ya no se cumple, el paso queda
+`failed` con el motivo y no se hace nada. El api sigue sin escribir
+`payment_charges` (D11).
+
+**`Mover <chargeId> | <ISO con zona>`: la operadora mueve una cita por su
+cuenta**, sin que el paciente lo haya pedido (antes solo con el paciente en el
+paso `moving`). Regla (`operatorMoveProblem`):
+
+- la cita es de esa operadora (consultorio y `operatorId`) y la fecha nueva es
+  futura y distinta de la actual;
+- asistencia `scheduled` (ni cancelada, ni `attended`/`missed`: una cita ya
+  cerrada no se mueve);
+- estado del cobro en `offered`, `pending`, `expired`, `rejected` o `verified`.
+  Se rechazan `draft` (aún no aprobada), `sending` (el cobro va saliendo a pey),
+  `unknown` (no se sabe si llegó a pey: moverla invitaría a cobrar otra vez) y
+  `cancelled`. Cualquier paso del flujo de cita sirve.
+
+Al ejecutar, una sola escritura atómica (`store.moveByOperator`, con la misma
+condición) cambia `appointmentAt`, pone `flow.reminded: false` y quita
+`flow.slots` y `flow.confirmed`. **El cobro no se toca**: ni estado, ni monto,
+ni ids de pey; nunca se crea, cancela o repite un cobro. El paso del flujo queda
+según el pago (`stepAfterOperatorMove`):
+
+| Cobro | Paso antes | Paso después |
+| --- | --- | --- |
+| `verified` | `waiting` (comprobante por mandar) | `waiting` (el comprobante sale con la fecha nueva) |
+| `verified` | `closed` sin asistencia confirmada (BAJA) | `closed` |
+| `verified` | cualquier otro | `paid` (espera el recordatorio del día anterior de la fecha nueva) |
+| `offered` | `reschedule`, `moving`, `handoff` | `offer` (la oferta sigue igual) |
+| `pending`, `expired`, `rejected` | `reschedule`, `moving`, `handoff` | `waiting` |
+| cualquiera | otro paso | el mismo paso |
+| sin flujo de cita | — | sin flujo (solo cambia la fecha) |
+
+Con calendario conectado se crea el evento de la fecha nueva (como el «Mover
+cita» del paciente, el anterior no se puede borrar y el resultado lo pide). Al
+paciente se le avisa **solo si es entregable**: con consentimiento, sin BAJA y
+con la ventana de 24 h abierta, como mensaje libre (con los botones del paso en
+que quedó). No hay plantilla aprobada que diga exactamente «tu cita cambió», así
+que fuera de la ventana no se manda nada y el resultado del paso (que sí queda
+`done`) dice «⚠️ No le avisé a *Alias*: … Avísale tú del nuevo horario.».
+
+El paso guarda `by: "operator"` (no está en el contrato) y el worker lo ejecuta
+con `moveByOperator`. El «Mover cita» que pide el paciente (sin `by`) sigue con
+`moveAppointment` + `store.reschedule`, sus carriles y `releaseStaleMoves` (D16)
+sin cambios. Si la operadora mueve la cita mientras el plan del paciente sigue
+pendiente, aprobar después el del paciente responde «⚠️ Esa cita ya no se puede
+mover.» y no cambia nada.
+
+**`Mensaje <10 dígitos> | <texto>`**: texto libre de la operadora a un paciente
+de su consultorio con consentimiento, sin BAJA y con la ventana de 24 h abierta.
+La ventana es el último mensaje entrante del paciente que guardó el api en
+`patient_inbox` para ese consultorio (`patientWindow`); sin registro, o si no se
+puede leer, está cerrada. Máximo 3 por plan, uno por paciente, 1 a 250
+caracteres; nunca plantilla. El api lo acepta solo con cobros configurados (es
+cuando el webhook de Kapso guarda mensajes de pacientes; sin eso responde «no
+están activados»). El worker vuelve a revisar paciente, consentimiento, ventana,
+formato y el tope antes de mandar. Ni `Mover` ni `Mensaje` caen en el carril del
+paciente: son planes `app` (o `assistant`) y solo reemplazan a otros de la
+operadora (D16).
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
