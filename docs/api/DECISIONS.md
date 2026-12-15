@@ -221,45 +221,78 @@ la ventana de 24 h de WhatsApp. Con la app:
 
 ## D8 · Conectar desde la app sin cookie de vínculo
 
-**Hoy.** `POST /v1/connections/{provider}/connect` funciona con la cookie del
-panel (mismo flujo que `/panel/api/conexiones/conectar`: `state` + PKCE + cookie
-de vínculo `__Host-encorto-oauth`). Con bearer responde **501** con el mensaje
-«Conecta tu calendario desde el panel web por ahora.» Listar y desconectar
-funcionan con ambos.
+**Cookie (sin cambios).** `POST /v1/connections/{provider}/connect` con la
+cookie del panel sigue el flujo de `/panel/api/conexiones/conectar`: `state` +
+PKCE + cookie de vínculo `__Host-encorto-oauth`, y `/oauth/callback` canjea en
+el navegador.
 
 **Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
 comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
 Eso abre el ataque de «conecta tu calendario en mi cuenta»: cualquiera con una
 cuenta (el alta es abierta) pide un enlace y se lo manda a otra persona; si la
 víctima autoriza, el calendario de la víctima queda conectado al consultorio
-del atacante, que lo lee con el asistente. La cookie de vínculo lo impide hoy:
-el regreso solo vale en el navegador que empezó.
+del atacante, que lo lee con el asistente. La cookie de vínculo lo impide en el
+panel: el regreso solo vale en el navegador que empezó.
 
-**Diseño (pendiente).** El vínculo pasa de la cookie a la sesión de la app que
-empezó, y el código nunca se completa en el navegador:
+**Bearer (implementado).** El vínculo pasa de la cookie a la sesión de la app
+que empezó, y el código nunca se canjea en el navegador:
 
-1. `connect` con bearer emite la solicitud de un uso (10 min) ligada a la
-   operadora **y** a su `sessionId`, y devuelve `url` + `binding` (32 bytes,
-   solo su digest en Mongo). La app guarda `binding` en memoria.
-2. `/oauth/callback` sin cookie y con un `state` de solicitud «app» no canjea
-   el código: lo guarda cifrado junto a la solicitud y redirige a un enlace
-   universal (`https://<origen>/app/oauth?state=…`, App Links / Universal Links;
-   no un esquema propio, que otra app podría registrar).
+1. `connect` con bearer y cuerpo `{ "return": "web" | "app" | "app-link" }`
+   emite la solicitud de un uso (10 min) en `oauth_requests`, ligada a la
+   operadora **y** a su `sessionId`, con la llave de vuelta (`returnTo`).
+   Devuelve `url`, `binding` (32 bytes; solo su digest en Mongo) y
+   `expiresAt`. No pone cookie.
+2. Google vuelve al mismo `/oauth/callback` de siempre (no hay redirect URI
+   nueva). Si el `state` es de una solicitud con `returnTo`, el api **no
+   canjea**: genera un `ticket` (32 bytes), sella el código con AES-256-GCM
+   con una llave derivada del ticket (HKDF; AAD = digest del `state`), guarda
+   el sellado y el digest del ticket, da 5 min más y responde 303 a la vuelta
+   fija con `conexion=autorizado&proveedor=…&state=…&ticket=…`. Con error de
+   Google: `conexion=cancelado` (la solicitud queda usada). Vencida o ya
+   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, sigue
+   el flujo con cookie sin cambios (y ese flujo nunca completa una solicitud
+   con `returnTo`).
 3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
-   `state` y `binding`. El servidor exige: la misma sesión que empezó,
-   `binding` correcto, solicitud vigente y sin usar; entonces canjea el código
-   (PKCE) y publica el evento de conexión.
+   `state`, `ticket` y `binding`. Un `findOneAndUpdate` atómico exige: mismo
+   `state`, `ticket` y `binding`, misma operadora, misma sesión, mismo
+   proveedor, estado `returned` y vigente; la pasa a `done` y borra el
+   verificador y el código. Se abre el código, se canjea con PKCE y se guarda
+   la conexión cifrada en el consultorio de la operadora (misma AAD que lee el
+   worker). Una conexión vigente no se reemplaza (409).
 
-Con esto, si la víctima autoriza un enlace ajeno, el regreso llega a *su*
-teléfono, cuya sesión no es la que empezó, y su app no tiene el `binding`: el
-código expira sin canjearse. Robar `state` del enlace universal no basta sin
-`binding` y la sesión. Riesgo residual: que la víctima le reenvíe a la
-atacante la URL de regreso y esta la abra en su propia app; se mitiga con la
-pantalla de Google (muestra la cuenta) y la vigencia de 10 min.
+**Vueltas fijas** (el cliente elige la llave, nunca la URL; no hay
+redirección abierta):
 
-Requiere: ruta nueva en el contrato (`complete`), almacenamiento del código
-cifrado con la llave pública (el api ya puede cifrar, no descifrar) y
-configurar los enlaces universales en la app. Por eso queda fuera de esta fase.
+| `return` | Vuelta |
+| --- | --- |
+| `web` | `https://<origen>/app/#conexion=…` (fragmento: no llega a logs ni a Referer) |
+| `app` | `encorto://conexion?conexion=…` |
+| `app-link` | `https://<origen>/app/conexion#conexion=…` (enlace universal / App Link) |
+
+**Por qué no exactamente el diseño anterior.**
+
+- *`state` no basta como prueba del regreso.* El diseño pedía `state` +
+  `binding` en `complete`, pero `state` va dentro de la URL de Google que
+  recibe quien empezó: la atacante tiene `state`, `binding` y su sesión, así
+  que podría completar con el calendario de la víctima. Por eso el regreso
+  emite un `ticket` nuevo que solo llega al navegador que autorizó; sin él no
+  hay canje.
+- *El código no se cifra con la llave pública.* El api solo tiene la pública
+  y no podría abrirlo para canjear (y el canje con el secreto del cliente ya
+  vive en el api). Con la llave derivada del ticket, una copia de Mongo sola
+  no basta para usar el código (además hace falta el verificador PKCE y el
+  secreto del cliente OAuth).
+- *Se acepta el esquema propio `encorto://`.* El riesgo de un esquema propio
+  es que otra app lo registre y reciba la vuelta; aquí eso solo le daría
+  `state` + `ticket`, que no sirven sin `binding` y sin la sesión de la app.
+  En iOS, `ASWebAuthenticationSession` (`WebBrowser.openAuthSessionAsync`)
+  entrega la vuelta solo a la sesión que la abrió. Para quien prefiera
+  enlaces universales está `app-link` (requiere publicar
+  `apple-app-site-association` / `assetlinks.json` en el origen).
+
+Riesgo residual (igual que antes): que la víctima le reenvíe a la atacante la
+URL de vuelta (con el ticket) dentro de los 5 min; se mitiga con la pantalla de
+Google (muestra la cuenta y lo que se autoriza) y la vigencia corta.
 
 ## D9 · Pacientes con id opaco
 
@@ -354,6 +387,26 @@ anterior en pey, `finishBank` solo aplica el resultado si `profile.clabe` y
 `profile.holder` siguen siendo los que se registraron; si no, lo descarta y la
 cuenta queda `por-registrar` con la CLABE nueva. El `PATCH` además limpia el
 reclamo en curso (`bank.claim`, intentos y motivo).
+
+## D14 · Registro de CLABE visible y reintentable desde la app
+
+- **Estado.** `GET /v1/me` → `bank` trae `status`, `codiStatus`, `reason`
+  (código, solo con `rechazada` o `pendiente-manual`), `updatedAt`, `message`
+  (frase para mostrar) y `canRetry` (true solo con `rechazada`).
+- **Aviso.** El worker publica `bank.updated {status}` en el outbox cuando
+  `processNextBankRegistration` guarda un estado distinto (nunca
+  `registrando`, ni un resultado descartado por D13). Llega por `/v1/events`;
+  no manda push (no hay preferencia para eso todavía). Sin CLABE ni motivo:
+  la app recarga `GET /v1/me`.
+- **Reintentar.** `POST /v1/me/bank/retry` solo cambia `accounts.bank` (el
+  api ya escribe ahí con `PATCH /v1/me`); pey solo lo llama el worker. Una
+  `rechazada` sin `peyId` vuelve a `por-registrar`; con `peyId` (pey ya creó
+  la cuenta, p. ej. `CODI_ERROR`) pasa a `pendiente` con `nextAt` ahora para
+  volver a consultarla, porque registrarla otra vez podría duplicarla. En
+  fila o en curso responde 202 sin cambios; `activa` y `pendiente-manual`
+  (resultado incierto: reintentar podría duplicar) responden 409. La
+  escritura exige la misma CLABE, titular y estado leídos (sin carreras con
+  `PATCH /v1/me` ni con el worker).
 
 ## Migrar teléfonos antes de encender API_V1
 

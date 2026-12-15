@@ -29,6 +29,15 @@ import {
   type ChatHistoryStore,
   InvalidChatCursor,
 } from "../ports/chat-history-store.js";
+import type {
+  AppConnectReturn,
+  ConnectionCloseQueue,
+  ConnectionProvider,
+  ConnectionReturnStore,
+  ConnectionStore,
+  SealedCode,
+  StoredConnection,
+} from "../ports/connection-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type {
   ChargeListOptions,
@@ -560,6 +569,151 @@ export function memoryChargeRequests(): ChargeRequestQueue &
         found.status = "done";
         found.result = result;
       }
+    },
+  };
+}
+
+/**
+ * Solicitudes OAuth y conexiones de un consultorio, con las mismas
+ * transiciones de un uso que `oauth_requests` en Mongo (issued → started →
+ * done, o started → returned → done con bearer).
+ */
+export function memoryConnectionStore(): ConnectionStore &
+  ConnectionCloseQueue &
+  ConnectionReturnStore & {
+    requests: {
+      tokenHash: string;
+      operatorId: string;
+      provider: ConnectionProvider;
+      status: "issued" | "started" | "returned" | "done";
+      expiresAt: Date;
+      stateHash?: string;
+      bindingHash?: string;
+      verifier?: string;
+      sessionId?: string;
+      returnTo?: AppConnectReturn;
+      ticketHash?: string;
+      code?: SealedCode;
+    }[];
+    connections: Map<ConnectionProvider, StoredConnection>;
+  } {
+  type Req = ReturnType<typeof memoryConnectionStore>["requests"][number];
+  const requests: Req[] = [];
+  const connections = new Map<ConnectionProvider, StoredConnection>();
+  const closing = new Map<ConnectionProvider, string>();
+  return {
+    requests,
+    connections,
+    async issue(r) {
+      requests.push({ ...r, status: "issued" });
+    },
+    async start(tokenHash, operatorId, pending, now) {
+      const r = requests.find(
+        (x) =>
+          x.tokenHash === tokenHash &&
+          x.operatorId === operatorId &&
+          x.status === "issued" &&
+          x.expiresAt > now,
+      );
+      if (!r) return null;
+      Object.assign(r, pending, { status: "started" });
+      return { provider: r.provider };
+    },
+    async complete(stateHash, bindingHash, now) {
+      const r = requests.find(
+        (x) =>
+          x.stateHash === stateHash &&
+          x.bindingHash === bindingHash &&
+          x.status === "started" &&
+          x.returnTo === undefined &&
+          x.expiresAt > now,
+      );
+      if (!r?.verifier) return null;
+      const verifier = r.verifier;
+      r.status = "done";
+      delete r.verifier;
+      return { operatorId: r.operatorId, provider: r.provider, verifier };
+    },
+    async capture(stateHash, outcome, now) {
+      const r = requests.find(
+        (x) => x.stateHash === stateHash && x.returnTo !== undefined,
+      );
+      if (!r?.returnTo) return null;
+      if (r.status !== "started" || r.expiresAt <= now)
+        return {
+          provider: r.provider,
+          returnTo: r.returnTo,
+          result: "expired",
+        };
+      if (outcome === "denied") {
+        r.status = "done";
+        delete r.verifier;
+        return { provider: r.provider, returnTo: r.returnTo, result: "denied" };
+      }
+      Object.assign(r, {
+        status: "returned",
+        ticketHash: outcome.ticketHash,
+        code: outcome.code,
+        expiresAt: outcome.expiresAt,
+      });
+      return { provider: r.provider, returnTo: r.returnTo, result: "captured" };
+    },
+    async redeem(q, now) {
+      const r = requests.find(
+        (x) =>
+          x.stateHash === q.stateHash &&
+          x.ticketHash === q.ticketHash &&
+          x.bindingHash === q.bindingHash &&
+          x.operatorId === q.operatorId &&
+          x.sessionId === q.sessionId &&
+          x.provider === q.provider &&
+          x.status === "returned" &&
+          x.expiresAt > now,
+      );
+      if (!r?.verifier || !r.code) return null;
+      const out = { verifier: r.verifier, code: r.code };
+      r.status = "done";
+      delete r.verifier;
+      delete r.code;
+      return out;
+    },
+    async save(c) {
+      connections.set(c.provider, structuredClone(c));
+    },
+    async get(provider) {
+      const c = connections.get(provider);
+      return c
+        ? {
+            ...structuredClone(c),
+            ...(closing.has(provider) ? { closing: true } : {}),
+          }
+        : null;
+    },
+    async rotate(provider, refreshToken) {
+      const c = connections.get(provider);
+      if (c?.status === "active") c.refreshToken = refreshToken;
+    },
+    async close(provider, status) {
+      const c = connections.get(provider);
+      if (c?.status !== "active") return false;
+      const { refreshToken: _token, ...rest } = c;
+      connections.set(provider, { ...rest, status });
+      closing.delete(provider);
+      return true;
+    },
+    async requestClose(provider, by) {
+      if (connections.get(provider)?.status !== "active") return false;
+      closing.set(provider, by);
+      return true;
+    },
+    async pendingClose() {
+      return [...closing].map(([provider, by]) => ({ provider, by }));
+    },
+    async list() {
+      return [...connections.values()].map(({ refreshToken: _t, ...c }) => ({
+        ...c,
+        ...(closing.has(c.provider) ? { closing: true } : {}),
+      }));
     },
   };
 }

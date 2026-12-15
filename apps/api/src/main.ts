@@ -15,7 +15,11 @@ import {
   readTrustProxyHops,
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
-import { createApiConnections, createPanelConnections } from "./connections.js";
+import {
+  createApiConnections,
+  createAppConnections,
+  createPanelConnections,
+} from "./connections.js";
 import { composeV1, type V1Composition } from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
@@ -85,11 +89,34 @@ async function main() {
           })
         : undefined;
     v1?.start(shutdownController.signal);
+    // Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8): las
+    // mismas solicitudes de la plataforma que completa /oauth/callback.
+    const appConnect =
+      v1?.deps.connections && business && connectionsConfig && requests
+        ? createAppConnections({
+            config: connectionsConfig,
+            requests,
+            origin: business.origin,
+            mode: cfg.mode,
+            platformBusinessId: business.businessId,
+            openOwn: (id) => mongo.forBusiness(id).openConnectionStore(),
+          })
+        : undefined;
     api = createApi({
       store: mongo.store,
       mode: cfg.mode,
       ...(trustProxyHops > 0 ? { trustProxyHops } : {}),
-      ...(v1 ? { v1: v1.deps } : {}),
+      ...(v1
+        ? {
+            v1:
+              appConnect && v1.deps.connections
+                ? {
+                    ...v1.deps,
+                    connections: { ...v1.deps.connections, app: appConnect },
+                  }
+                : v1.deps,
+          }
+        : {}),
       ...(payments && decodePayment
         ? {
             payments: {

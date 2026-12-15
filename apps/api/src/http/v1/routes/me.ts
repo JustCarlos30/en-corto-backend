@@ -5,6 +5,7 @@
 import {
   type AppProfileStore,
   appMe,
+  retryBankRegistration,
   updateAppProfile,
 } from "@encorto/application";
 import { V1Error } from "../errors.js";
@@ -60,4 +61,43 @@ export const updateMe = operation<"operator">({
   },
 });
 
-export const meOperations: V1Operation[] = [getMe, updateMe];
+// POST /v1/me/bank/retry
+// Vuelve a poner en fila una CLABE rechazada. El api solo cambia el estado en
+// `accounts`; el registro con pey lo hace el worker (nada de dinero aquí).
+export const retryBankRegistrationOp = operation<"operator">({
+  operationId: "retryBankRegistration",
+  method: "POST",
+  path: "/me/bank/retry",
+  auth: "operator",
+  handler: async (ctx) => {
+    const deps = need(ctx.deps.me);
+    await throttle(ctx, "default", ctx.caller.operatorId);
+    const accounts = deps.accounts;
+    if (!accounts)
+      throw new V1Error("conflict", "Tu número no tiene perfil editable.");
+    const retryBank = accounts.retryBank?.bind(accounts);
+    if (!retryBank) throw new V1Error("not_implemented");
+    const result = await retryBankRegistration(
+      { get: (id) => accounts.get(id), retryBank },
+      ctx.caller.operatorId,
+      ctx.clock.date(),
+    );
+    if (result === "no_profile")
+      throw new V1Error("conflict", "Tu número no tiene perfil editable.");
+    if (result === "conflict") throw new V1Error("conflict");
+    if (result.status === "not_retryable")
+      throw new V1Error(
+        "conflict",
+        result.account.bank?.status === "activa"
+          ? "Tu CLABE ya está activa."
+          : "Estamos revisando tu registro a mano; no hace falta reintentar.",
+      );
+    send(ctx, 202, appMe(ctx.caller, result.account));
+  },
+});
+
+export const meOperations: V1Operation[] = [
+  getMe,
+  updateMe,
+  retryBankRegistrationOp,
+];

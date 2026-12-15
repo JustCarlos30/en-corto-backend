@@ -277,7 +277,8 @@ paths:
       summary: Cambia datos del perfil.
       description: |
         Cambiar `clabe` o `holder` vuelve a registrar la cuenta en pey
-        (`bank.status: por-registrar`) y se avisa por WhatsApp a la operadora.
+        (`bank.status: por-registrar`). Cada cambio de estado que haga el
+        worker llega como evento `bank.updated` (y la app recarga `GET /me`).
         El teléfono no se cambia aquí: es la cuenta.
       requestBody:
         required: true
@@ -304,6 +305,33 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/SignupRequired" }
         "422": { $ref: "#/components/responses/Unprocessable" }
+  /me/bank/retry:
+    post:
+      operationId: retryBankRegistration
+      tags: [me]
+      summary: Vuelve a registrar una CLABE rechazada.
+      description: |
+        Solo cambia el estado; el registro con pey lo hace el worker. Con
+        `bank.canRetry: true` (estado `rechazada`) la pone en fila; si pey ya
+        tenía la cuenta, se vuelve a consultar su estado en vez de registrarla
+        otra vez. En fila o en curso (`por-registrar`, `registrando`,
+        `pendiente`) responde 202 sin cambiar nada. Si la CLABE está mal, se
+        corrige con `PATCH /me`, que ya la vuelve a registrar. Sin cuerpo.
+      responses:
+        "202":
+          description: En fila (o ya en curso). `bank` trae el estado nuevo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SignupRequired" }
+        "409":
+          description: |
+            Activa, en revisión manual (`pendiente-manual`: reintentar podría
+            duplicar la cuenta en pey), sin perfil propio, o cambió a la vez.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /charges:
     get:
@@ -770,13 +798,41 @@ paths:
     post:
       operationId: connectProvider
       tags: [connections]
-      summary: Empieza la autorización; la app abre `url` en el navegador.
+      summary: Empieza la autorización; el cliente abre `url` en el navegador.
       description: |
-        Hoy solo con la cookie del panel: la respuesta pone la cookie de vínculo
-        que exige `/oauth/callback`. Con bearer (app móvil) responde 501 hasta
-        que exista el regreso sin cookie (DECISIONS.md, D8).
+        **Con la cookie del panel** (sin cambios): sin cuerpo; la respuesta pone
+        la cookie de vínculo que exige `/oauth/callback` y trae solo `url`.
+
+        **Con bearer** (app móvil y dashboard, DECISIONS.md D8): cuerpo
+        `{ "return": "web" | "app" | "app-link" }` (obligatorio; solo esa llave).
+        La respuesta trae `url`, `binding` y `expiresAt`. El cliente guarda
+        `binding` (en memoria o `sessionStorage`; nunca en la URL ni en logs),
+        abre `url` y espera la vuelta fija de `return`:
+
+        - `web` → `https://<origen>/app/#conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+        - `app` → `encorto://conexion?conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+        - `app-link` → `https://<origen>/app/conexion#conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+
+        `resultado`: `autorizado` (trae `state` y `ticket`: llamar a
+        `/connections/{provider}/complete`), `cancelado` (la operadora no
+        autorizó) o `vencido` (pasaron los 10 min o ya se usó). La solicitud
+        queda ligada a la operadora y a la sesión de la app que la pidió.
       parameters:
         - $ref: "#/components/parameters/Provider"
+      requestBody:
+        required: false
+        description: Solo con bearer (obligatorio ahí). Con la cookie no se manda.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [return]
+              properties:
+                return:
+                  type: string
+                  enum: [web, app, app-link]
+                  description: Llave de la vuelta fija; nunca una URL.
       responses:
         "200":
           description: URL de autorización de un solo uso (10 min).
@@ -787,6 +843,14 @@ paths:
                 required: [url]
                 properties:
                   url: { type: string, format: uri }
+                  binding:
+                    type: string
+                    description: Solo con bearer. Secreto de 43 caracteres que se manda a `complete`.
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    description: Solo con bearer. Vence la solicitud (10 min).
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
@@ -795,7 +859,67 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "501":
-          description: Con bearer (app móvil); conectar desde el panel web.
+          description: Con bearer, solo si el servidor no tiene conexiones configuradas.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /connections/{provider}/complete:
+    post:
+      operationId: completeProvider
+      tags: [connections]
+      summary: Termina la conexión con bearer después de la vuelta `autorizado`.
+      description: |
+        Solo con bearer y desde la misma sesión que llamó a `connect`
+        (DECISIONS.md, D8). `state` y `ticket` vienen en la vuelta; `binding`,
+        de la respuesta de `connect`. El servidor canjea el código con Google
+        (PKCE) y guarda el token cifrado; el cliente nunca ve tokens. Un solo
+        uso: 5 min desde que Google regresó.
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, ticket, binding]
+              properties:
+                state: { type: string, minLength: 43, maxLength: 43 }
+                ticket: { type: string, minLength: 43, maxLength: 43 }
+                binding: { type: string, minLength: 43, maxLength: 43 }
+      responses:
+        "200":
+          description: Conectada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection: { $ref: "#/components/schemas/Connection" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Ya estaba conectada, o la sesión es la cookie del panel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            La autorización venció, ya se usó, o no es de esta sesión u
+            operadora. Volver a empezar con `connect`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: El servidor no tiene conexiones configuradas.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: Google no confirmó el canje; volver a empezar.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1112,9 +1236,15 @@ components:
               enum: [PENDING, PROCESSING, ACTIVE, ERROR]
             reason:
               type: string
-              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales.
+              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales. Solo con `rechazada` o `pendiente-manual`.
               examples: [INVALID_CLABE]
             updatedAt: { type: string, format: date-time }
+            message:
+              type: string
+              description: Frase para mostrar (por qué se rechazó, qué sigue); sin datos personales.
+            canRetry:
+              type: boolean
+              description: true solo con `rechazada`; habilita `POST /me/bank/retry`.
         channel: { type: string, enum: [en-corto, propio] }
     PaymentStatus:
       type: string
@@ -1301,10 +1431,19 @@ components:
         id: { type: string, description: "Cursor (Last-Event-ID)." }
         type:
           type: string
-          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message]
+          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message, bank.updated]
         at: { type: string, format: date-time }
         data:
           oneOf:
+            # bank.updated: registro de la CLABE (worker). Sin CLABE ni motivo:
+            # la app recarga GET /me para `message` y `canRetry`.
+            - title: bank.updated
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
             - title: charge.updated
               type: object
               required: [chargeId, status]

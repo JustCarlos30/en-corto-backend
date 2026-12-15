@@ -3,12 +3,14 @@ import type {
   AccountStore,
   AssistantStore,
   BankRegistrationStore,
+  BankRetryWriter,
   BusinessAuthStore,
   BusinessUsage,
   ChargeRequestQueue,
   ChargeRequestWorker,
   ClaimChatTemplate,
   ConnectionCloseQueue,
+  ConnectionReturnStore,
   ConnectionStore,
   EventOutbox,
   OperatorChatStore,
@@ -53,7 +55,9 @@ export async function connectTemplateStore(
     close: () => Promise<void>;
     openPaymentStore: () => Promise<PaymentStore>;
     openAssistantStore: () => Promise<AssistantStore>;
-    openConnectionStore: () => Promise<ConnectionStore & ConnectionCloseQueue>;
+    openConnectionStore: () => Promise<
+      ConnectionStore & ConnectionCloseQueue & ConnectionReturnStore
+    >;
     /** Memoria del negocio para el panel: lee y olvida, nada más. */
     openBusinessMemory: () => Promise<
       Pick<AssistantStore, "recall" | "forget">
@@ -86,7 +90,9 @@ export async function connectTemplateStore(
     /** Chat de la app: historial durable, cola canal `app` y planes (D6). */
     openAppChat: () => Promise<AppChatStores>;
     /** Cuentas con edición de perfil (API v1, PATCH /me). */
-    openAccountProfiles: () => Promise<AccountStore & AccountProfileWriter>;
+    openAccountProfiles: () => Promise<
+      AccountStore & AccountProfileWriter & BankRetryWriter
+    >;
     /** Pacientes con id opaco del consultorio de la plataforma (API v1). */
     openPatientDirectory: () => Promise<PatientDirectory>;
     /** Pagos verificados del consultorio de la plataforma (API v1). */

@@ -1,10 +1,12 @@
 import { createPeyBankRegistrar } from "@encorto/adapter-pey";
 import {
+  type Account,
   type AccountStore,
   type BankRegistrar,
   type BankRegistrationStore,
   type Charge,
   createManualBankRegistrar,
+  type EventOutbox,
   processNextBankRegistration,
   receivingBankAccount,
 } from "@encorto/application";
@@ -16,6 +18,8 @@ import type { readBankRegistration } from "@encorto/config";
 //     config: bankCfg, accounts, store: await mongo.openBankRegistrationStore() });
 //   runWorker({ ..., ...(bank ? { processBanks: bank.processBanks } : {}) })
 //   createPeyGateway({ ...config, ...(bank?.bankAccountFor ? { bankAccountFor: bank.bankAccountFor } : {}) })
+
+type AppBankStatus = NonNullable<Account["bank"]>["status"];
 
 export type BankRegistrationConfig = NonNullable<
   ReturnType<typeof readBankRegistration>
@@ -30,6 +34,8 @@ export function composeBankRegistration(deps: {
   config: BankRegistrationConfig;
   store: BankRegistrationStore;
   accounts: Pick<AccountStore, "get">;
+  /** Outbox de la API v1: publica `bank.updated` al cambiar el estado. */
+  events?: EventOutbox;
   /** Solo pruebas: sustituye el registrar elegido por la configuración. */
   registrar?: BankRegistrar;
   transport?: typeof fetch;
@@ -49,6 +55,25 @@ export function composeBankRegistration(deps: {
       ? pey
       : createManualBankRegistrar(pey?.lookup));
   const log = deps.log ?? ((line: string) => console.info(line));
+  const events = deps.events;
+  // Solo el estado: el motivo y la frase se leen en GET /v1/me.
+  const announce = events
+    ? async (
+        account: { operatorId: string; businessId?: string },
+        bank: { status: AppBankStatus },
+      ) => {
+        if (!account.businessId) return;
+        await events.publish(
+          {
+            businessId: account.businessId,
+            operatorId: account.operatorId,
+            type: "bank.updated",
+            data: { status: bank.status },
+          },
+          now(),
+        );
+      }
+    : undefined;
   let idleUntil = 0;
   return {
     /** Tarea del bucle del worker; true si procesó algo. */
@@ -61,6 +86,7 @@ export function composeBankRegistration(deps: {
           registrar,
           now: now(),
           log,
+          ...(announce ? { announce } : {}),
         });
         if (!did) break;
         worked = true;

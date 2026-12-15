@@ -227,6 +227,8 @@ async function main() {
             config: bankConfig,
             accounts,
             store: await mongo.openBankRegistrationStore(),
+            // API v1: `bank.updated` para la app y el dashboard.
+            ...(outbox ? { events: outbox } : {}),
           })
         : undefined;
     const platformAssistant =

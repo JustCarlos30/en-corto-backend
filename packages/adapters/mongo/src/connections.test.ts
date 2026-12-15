@@ -157,4 +157,102 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     });
     expect((await store.list())[0]?.revokeUnconfirmed).toBeUndefined();
   });
+
+  it("con bearer: captura una vez, canjea una vez y nunca por el regreso con cookie", async () => {
+    const store = await openConnectionStore(db, {
+      businessId: "app",
+      mode: "live",
+    });
+    const sealed = { iv: "iv", data: "sealed", tag: "tag" };
+    const issue = async (token: string, n: string) => {
+      await store.issue(
+        {
+          tokenHash: token,
+          operatorId: "op",
+          provider: "google-calendar",
+          expiresAt,
+        },
+        now,
+      );
+      await store.start(
+        token,
+        "op",
+        {
+          stateHash: `s${n}`,
+          bindingHash: `k${n}`,
+          verifier: `v${n}`,
+          sessionId: "sess",
+          returnTo: "app",
+        },
+        now,
+      );
+    };
+    await issue("a1", "a");
+    // El regreso con cookie no completa una solicitud con bearer.
+    expect(await store.complete("sa", "ka", now)).toBeNull();
+    const redeem = {
+      stateHash: "sa",
+      ticketHash: "ta",
+      bindingHash: "ka",
+      operatorId: "op",
+      sessionId: "sess",
+      provider: "google-calendar" as const,
+    };
+    expect(await store.redeem(redeem, now)).toBeNull();
+    const returned = new Date(now.getTime() + 300_000);
+    const outcome = { ticketHash: "ta", code: sealed, expiresAt: returned };
+    expect(await store.capture("unknown", outcome, now)).toBeNull();
+    const [one, two] = await Promise.all([
+      store.capture("sa", outcome, now),
+      store.capture("sa", outcome, now),
+    ]);
+    expect([one?.result, two?.result].sort()).toEqual(["captured", "expired"]);
+    expect(one?.returnTo).toBe("app");
+    for (const wrong of [
+      { ticketHash: "x" },
+      { bindingHash: "x" },
+      { operatorId: "op2" },
+      { sessionId: "other" },
+    ])
+      expect(await store.redeem({ ...redeem, ...wrong }, now)).toBeNull();
+    expect(await store.redeem(redeem, returned)).toBeNull();
+    expect(await store.redeem(redeem, now)).toEqual({
+      verifier: "va",
+      code: sealed,
+    });
+    expect(await store.redeem(redeem, now)).toBeNull();
+    const doc = await db
+      .collection("oauth_requests")
+      .findOne({ businessId: "app", stateHash: "sa" });
+    expect(doc?.verifier).toBeUndefined();
+    expect(doc?.code).toBeUndefined();
+    // Cancelada en Google: queda usada.
+    await issue("b1", "b");
+    expect((await store.capture("sb", "denied", now))?.result).toBe("denied");
+    expect((await store.capture("sb", outcome, now))?.result).toBe("expired");
+    // Una solicitud con cookie nunca se captura (sigue su flujo).
+    await store.issue(
+      {
+        tokenHash: "c1",
+        operatorId: "op",
+        provider: "google-calendar",
+        expiresAt,
+      },
+      now,
+    );
+    await store.start(
+      "c1",
+      "op",
+      { stateHash: "sc", bindingHash: "kc", verifier: "vc" },
+      now,
+    );
+    expect(await store.capture("sc", outcome, now)).toBeNull();
+    const cookieDoc = await db
+      .collection("oauth_requests")
+      .findOne({ businessId: "app", stateHash: "sc" });
+    expect(cookieDoc && "returnTo" in cookieDoc).toBe(false);
+    expect(await store.complete("sc", "kc", now)).toMatchObject({
+      verifier: "vc",
+    });
+  });
 });
