@@ -78,6 +78,12 @@ export const maskClabe = (clabe: string) => `•••• ${clabe.slice(-4)}`;
 export function appMe(
   caller: { operatorId: string; businessId: string; phone: string },
   account: Account | null,
+  /**
+   * Cómo le llega la invitación al cliente (D26): `template` con una
+   * plantilla de invitación configurada; `window` si el cliente debe escribir
+   * primero (ventana de 24 h).
+   */
+  clientChannel: "template" | "window" = "window",
 ) {
   const profile = account?.status === "activa" ? account.profile : undefined;
   return {
@@ -100,6 +106,7 @@ export function appMe(
         }
       : {}),
     channel: account?.channel ?? "en-corto",
+    clientChannel,
   };
 }
 

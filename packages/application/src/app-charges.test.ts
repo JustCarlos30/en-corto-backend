@@ -198,8 +198,10 @@ describe("cobros para la app", () => {
         kind: "conflict",
         message: expect.stringContaining("ya estaba cancelado"),
       });
+      // Pendiente de pago también se cancela (D24).
       expect(await cancel("a000000000000002")).toMatchObject({
-        kind: "conflict",
+        kind: "cancelled",
+        charge: { status: "cancelled" },
       });
       expect(await cancel("a000000000000003")).toMatchObject({
         kind: "conflict",
@@ -209,13 +211,17 @@ describe("cobros para la app", () => {
     } finally {
       clearInterval(worker);
     }
-    // Solo el primero llegó a la cola; los demás se rechazaron leyendo.
-    expect(requests.requests).toHaveLength(1);
+    // Solo los cancelables llegaron a la cola; los demás se rechazaron leyendo.
+    expect(requests.requests).toHaveLength(2);
     expect(events.events).toEqual([
       expect.objectContaining({
         type: "charge.updated",
         businessId: "biz-1",
         data: { chargeId: "a000000000000001", status: "cancelled" },
+      }),
+      expect.objectContaining({
+        type: "charge.updated",
+        data: { chargeId: "a000000000000002", status: "cancelled" },
       }),
     ]);
   });

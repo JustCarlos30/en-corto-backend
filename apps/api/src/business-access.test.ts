@@ -946,7 +946,6 @@ describe("WhatsApp solo para pacientes", () => {
           input: { kind: "button" as const, id: "pac_pagar" },
         })),
         owner: vi.fn(async () => "configured-business"),
-        isOperator: vi.fn(() => false),
         enqueue,
       },
     });
@@ -963,7 +962,6 @@ describe("WhatsApp solo para pacientes", () => {
   function windowFixture(o: {
     owner?: string;
     known?: string;
-    fromOperator?: boolean;
     recordFails?: boolean;
   }) {
     const enqueue = vi.fn(async () => "queued" as const);
@@ -984,7 +982,6 @@ describe("WhatsApp solo para pacientes", () => {
             input: { kind: "text" as const, text: "Hola" },
           })),
           owner: vi.fn(async () => o.owner),
-          isOperator: vi.fn(() => o.fromOperator ?? false),
           enqueue,
           known,
           recordInbound,
@@ -1021,19 +1018,86 @@ describe("WhatsApp solo para pacientes", () => {
     expect(w.enqueue).not.toHaveBeenCalled();
   });
 
-  it("una operadora que se escribe como paciente abre su ventana y sigue su camino de siempre", async () => {
-    const w = windowFixture({ owner: "biz-1", fromOperator: true });
+  // D24: el número del cliente también está en BUSINESS_OPERATOR_PHONES (la
+  // dueña se prueba con su propio número). Con cita abierta gana el cliente.
+  const operatorMessage = {
+    operatorId: "operator-1",
+    phone: "525512345678",
+    messageKey: "p-hola",
+    sentAt: at,
+    command: "operacion" as const,
+  };
+
+  it("operadora con cita abierta como cliente: su «Hola» va al flujo del cliente, sin aviso de la app", async () => {
+    const w = windowFixture({ owner: "biz-1" });
     const api = await w.api;
-    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
-    api.business.validDelivery = vi.fn(() => true);
-    await api.post("/webhooks/kapso", {});
+    vi.mocked(api.business.decodeOperator).mockReturnValue(operatorMessage);
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "queued",
+    });
+    expect(w.enqueue).toHaveBeenCalledWith(
+      {
+        id: "p-hola",
+        businessId: "biz-1",
+        phone: "5512345678",
+        input: { kind: "text", text: "Hola" },
+      },
+      new Date(at),
+    );
+    // Nada de «Este WhatsApp ahora solo es para tus pacientes…».
+    expect(api.business.chat.enqueue).not.toHaveBeenCalled();
+    expect(w.recordInbound).not.toHaveBeenCalled();
+  });
+
+  it("operadora sin cita abierta como cliente: abre su ventana y recibe el aviso de la app como siempre", async () => {
+    const w = windowFixture({ known: "biz-1" });
+    const api = await w.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(operatorMessage);
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "queued",
+    });
     expect(w.enqueue).not.toHaveBeenCalled();
-    // Con cita abierta ya se sabe el consultorio: no se busca otro.
-    expect(w.known).not.toHaveBeenCalled();
     expect(w.recordInbound).toHaveBeenCalledWith(
       { id: "p-hola", businessId: "biz-1", phone: "5512345678" },
       new Date(at),
     );
+    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
+      {
+        operatorId: "operator-1",
+        messageKey: "p-hola",
+        sentAt: at,
+        command: "ayuda",
+      },
+      new Date(at),
+    );
+  });
+
+  it("BAJA va primero aunque el número sea de una operadora con cita abierta", async () => {
+    const enqueue = vi.fn(async () => "queued" as const);
+    const optOut = vi.fn(async () => true);
+    const withOptOut = await fixture({
+      payments: { optOut } as unknown as NonNullable<
+        ApiDependencies["payments"]
+      >,
+      patients: {
+        decode: vi.fn(() => ({
+          phone: "5512345678",
+          messageKey: "p-baja",
+          input: { kind: "text" as const, text: "BAJA" },
+        })),
+        owner: vi.fn(async () => "biz-1"),
+        enqueue,
+      },
+    });
+    vi.mocked(withOptOut.business.decodeOperator).mockReturnValue(
+      operatorMessage,
+    );
+    expect(await (await withOptOut.post("/webhooks/kapso", {})).json()).toEqual(
+      { status: "opted_out" },
+    );
+    expect(optOut).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(withOptOut.business.chat.enqueue).not.toHaveBeenCalled();
   });
 
   it("si no se puede guardar la hora, el webhook responde igual", async () => {

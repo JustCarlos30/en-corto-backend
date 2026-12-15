@@ -1001,6 +1001,135 @@ nuevos.
 **Retiro.** Quitar `TEST_LOGIN_USERS` apaga la ruta (404). Las sesiones ya
 abiertas siguen hasta que venzan o se revoquen.
 
+## D24 · La invitación atorada sale sola; reintentar no duplica; cancelar sin pagar
+
+**Por qué.** En producción, con las plantillas sin aprobar: el `Cobrar`
+aprobado no le llegó al cliente (ventana cerrada) y quedó `offered`; «¿Podemos
+volver a intentarlo?» creó un segundo cobro igual; el cliente escribió, pero su
+número también estaba en `BUSINESS_OPERATOR_PHONES` y recibió el aviso de D16
+en vez de su invitación; «Recuérdale» respondió «No se programó» (solo
+recordaba cobros `pending`), y la profesional no podía cancelar (`cancel` solo
+aceptaba borradores y el asistente tenía prohibido proponerlo).
+
+**A. Invitación pendiente.** Si la invitación no sale (ventana cerrada y sin
+plantilla), el worker marca `flow.offerPending: true` en el mismo cobro
+(`markOfferPending`; solo `offered` en el paso `offer`). En cada ciclo de
+mantenimiento, `deliverPendingOffers` toma esos cobros (cita futura, sin
+cancelar), por cliente: sin permiso o con BAJA quita la marca y no manda nada;
+con la ventana cerrada (y sin plantilla aplicable) no hace nada ni deja log;
+con canal, desmarca (el desmarcado es el reclamo: una sola vez) y manda cada
+invitación en orden de cita, una por cobro. Un duplicado idéntico (mismo
+cliente, mismo instante y mismos montos) de otra invitación ya enviada o recién
+enviada no se manda. Si el cliente escribe y su flujo le contesta con la
+invitación, la marca se quita ahí (no sale doble). `advanceFlow` y `cancel`
+también la quitan. Se eligió el ciclo de mantenimiento (no cambiar
+`patient_inbox`): cubre el «Hola» que solo registra la hora, el que entra al
+flujo y una plantilla que se apruebe después.
+
+**B. Un cliente que también es operadora sigue siendo cliente.** En el webhook
+de Kapso, si el teléfono tiene una cita abierta (`patientOwner`, cualquier
+`flow.step` distinto de `closed`, incluida una invitación pendiente) gana el
+camino del cliente para todo (botones, texto, dígitos) y no sale el aviso de
+D16. Sin cita abierta, la operadora sigue como siempre (se guarda la hora de la
+ventana y recibe el aviso). BAJA se atiende antes que todo, igual que antes.
+`isOperator` ya no se usa y se quitó.
+
+**C. «Recuérdale» de un cobro `offered`** reenvía la invitación ahora por el
+mismo canal que al aprobar (plantilla → ventana → pendiente como en A) y lo
+dice: «Le reenvié a *X* la invitación…» o «La invitación queda lista: le
+llegará en cuanto te escriba por WhatsApp.». Si el cliente ya está eligiendo
+cómo pagar (otro paso), no se reenvía. Los `pending` siguen igual. Un
+recordatorio que no se programa ahora dice por qué y el paso queda `failed`.
+
+**D. Reintentar no duplica.** `liveTwin`: otro cobro del mismo cliente para el
+mismo instante de cita en `offered`, `sending`, `pending` o `unknown`
+(`rejected`, `expired` y `cancelled` no cuentan: ahí sí va uno nuevo). Al
+preparar el plan (`buildPlanSteps`, asistente y `POST /v1/plans`) el `Cobrar`
+se cambia por `Recordar` del cobro existente (`offered` → reenvía la
+invitación; `pending` → recordatorio de pago a los 11 min) o va a «Me falta»
+(`sending`, `unknown`). Al ejecutar (`approveCharges`) se revisa otra vez: un
+borrador con gemelo vivo se cancela y se reofrece el existente («*X* ya tiene
+un cobro para su cita del …; no creé otro.»).
+
+**E. Cancelar.** `CANCELLABLE_STATUSES`: `draft`, `offered`, `pending`,
+`unknown`, `rejected`, `expired`; solo quien lo preparó. Nunca `verified`;
+`sending` espera a que pey conteste. Misma regla en
+`POST /v1/charges/{id}/cancel` (409 con el motivo) y en el paso nuevo
+`cancel` del plan (`Cancelar ID`), que el asistente ya puede proponer cuando
+ella lo pide; como todo paso, solo con su aprobación. Al cancelar, una sola
+escritura deja `cancelled`, cierra el flujo (`closed`) y quita la invitación
+pendiente. Si ya había un cobro CoDi en pey (`pending`, `unknown`, `expired`)
+no se puede retirar del banco del cliente y el texto lo dice: si de verdad se
+paga, el pago **cuenta** (`paymentMatches` y `settle` aceptan `cancelled`
+solo con el mismo `transactionId` guardado; webhook firmado y consulta `PAID`
+igual que siempre). Un `unknown` sin `transactionId` que se paga tarde queda
+para revisión, nunca se acredita a ciegas.
+
+**Mongo: sin colecciones, índices ni permisos nuevos.** Solo el campo
+`flow.offerPending` en `payment_charges`, que escribe el worker (UPDATE ya
+aplicado). El api sigue sin escribir cobros: cancelar desde la app sigue
+pasando por `app_charge_requests`.
+
+**Contrato (aditivo).** `PlanStep.kind` gana `cancel`; `POST /plans` acepta
+`Cancelar <chargeId>`; la descripción de `POST /charges/{id}/cancel` lista los
+estados y los mensajes del 409.
+
+## D25 · Plantillas con hora: confirmación de citas de hoy y recordatorios
+
+**Por qué.** Meta aprobó `confirmacion_cita` («…confirmar tu consulta de hoy a
+las {{3}}…») y siguen pendientes `cita_apartado`, `recordatorio_cita`
+(«mañana a las {{3}}») y `recordatorio_confirmacion` («de hoy a las {{3}}
+sigue sin confirmar»). El recordatorio mandaba la fecha completa en la
+variable de hora y no había dónde poner la plantilla de hoy.
+
+**Decisión.**
+
+- **Invitación (`offerToPatient`):** `apartar` si está configurada → si no, la
+  de citas de hoy (`apartarHoy`) solo si la cita es **hoy** en la zona del
+  negocio (America/Mexico_City) y aún no pasa → si no, texto libre con la
+  ventana abierta → si no, queda pendiente (D24). La de hoy nunca sale para
+  otro día. Si es la única plantilla y la cita es otro día, el motivo dice «la
+  plantilla aprobada solo sirve para citas de hoy» (no «aún no está aprobada»).
+- **Recordatorio de asistencia (`sendConfirmation`):** `recordatorio` solo si
+  la cita es **mañana**; `recordatorioHoy` solo si es **hoy**; si no aplica,
+  texto libre con ventana o `patient_unreachable`, como antes.
+- Las plantillas de 3 variables reciben **solo la hora** («17:00», 24 h, zona
+  del negocio). `apartar` sigue con 4 variables (nombre, negocio, fecha y hora,
+  monto).
+- Los botones de la plantilla llevan como payload los mismos ids del flujo: el
+  toque abre la ventana y el flujo sigue con anticipo/total y CoDi como
+  mensajes libres.
+
+| Plantilla en Kapso (es_MX) | Estado | Variable de entorno (worker; las de invitación también en el api, D26) | Ranura | Variables | Botones (payload) |
+| --- | --- | --- | --- | --- | --- |
+| `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
+| `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de cualquier día | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
+| `recordatorio_cita` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
+| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo`; «Necesito reagendar» → `pac_cambiar` |
+| `pago_confirmado` | Pendiente | — (no se usa: WhatsApp ya no le escribe a la profesional, D16) | — | — | — |
+
+`KAPSO_TEMPLATE_RECORDATORIO` sigue siendo el recordatorio de **pago**
+(`Recordar`), sin cambios. Una variable vacía o sin definir = plantilla no
+configurada. Poner un nombre solo cuando Meta la aprobó.
+
+## D26 · `clientChannel` en `GET /v1/me`
+
+**Por qué.** El flujo del cliente está pensado para plantillas; la ventana de
+24 h es un respaldo mientras Meta las aprueba. La app le pedía a la profesional
+«que el cliente te escriba primero» aun con plantilla.
+
+**Contrato (aditivo).** `Me.clientChannel`: `"template"` si hay una plantilla
+de invitación configurada (`KAPSO_TEMPLATE_CITA` o `KAPSO_TEMPLATE_CITA_HOY`
+con nombre no vacío); `"window"` si no (el cliente debe escribir primero). Sale
+en `GET /v1/me`, `PATCH /v1/me` y `POST /v1/me/bank/retry`. Con `template`
+una invitación todavía puede quedar pendiente (solo plantilla de hoy y cita de
+otro día): el resultado del paso lo dice.
+
+**Configuración.** El api lee esas dos variables (solo si tienen nombre; no
+son secretos) en `readApiV1Config`. Deben tener el mismo valor en api y
+worker: el stack `runtime` de en-corto-infra ahora las pasa a los dos
+contenedores.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -1110,13 +1239,17 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
+| `KAPSO_TEMPLATE_CITA_HOY` | api, worker | Opcional (D25, D26). Plantilla de invitación para citas de HOY (`confirmacion_cita`: nombre, negocio, hora). En el api solo decide `clientChannel`. |
+| `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | worker | Opcional (D25). Recordatorio de una cita de hoy sin confirmar (`recordatorio_confirmacion`: nombre, negocio, hora). |
+| `KAPSO_TEMPLATE_CITA` | api, worker | Ya existía en el worker (invitación `apartar`); ahora el api también la lee para `clientChannel` (D26). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS`, `BANK_*` y `PLATFORM_CLABE_*`). **Ojo:** desde D16 la
+variables (salvo `TRUST_PROXY_HOPS`, `BANK_*`, `PLATFORM_CLABE_*` y las
+plantillas `KAPSO_TEMPLATE_CITA*` en el worker). **Ojo:** desde D16 la
 operadora ya no trabaja por WhatsApp, así que con `API_V1` apagada no tiene
 ninguna vía: ni `/v1`, ni avisos por push/SSE (sin outbox), ni panel. Solo le
 llegaría «¡Ya cayó!» por plantilla, si está configurada. `API_V1=on` es

@@ -20,7 +20,18 @@ export type PatientInboxMessage = {
   receivedAt: string;
 };
 
-export type PatientTemplate = "apartar" | "recordatorio";
+/**
+ * Plantillas de WhatsApp que puede usar el flujo de cita (D25):
+ * - `apartar`: invitación con fecha completa y monto (4 variables);
+ * - `apartarHoy`: confirmación de una cita de HOY (nombre, negocio, hora);
+ * - `recordatorio`: recordatorio del día anterior, «mañana a las» (hora);
+ * - `recordatorioHoy`: cita de hoy que sigue sin confirmar (hora).
+ */
+export type PatientTemplate =
+  | "apartar"
+  | "apartarHoy"
+  | "recordatorio"
+  | "recordatorioHoy";
 
 export interface PatientSender {
   /** Mensaje libre: solo llega si el paciente escribió en las últimas 24 h. */

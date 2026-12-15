@@ -22,6 +22,7 @@ it("persona routes every catalog tool and documents the same plan steps", () => 
   for (const step of [
     "Cobrar",
     "Recordar",
+    "Cancelar",
     "Asistencia",
     "Recuerda",
     "Paciente",

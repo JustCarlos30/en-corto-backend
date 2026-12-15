@@ -38,7 +38,11 @@ export function readWorkerPayments(env: Env, mode: "preview" | "live") {
     patientFlow: env.PATIENT_FLOW === "on",
     appointmentTemplates: {
       apartar: env.KAPSO_TEMPLATE_CITA ?? "",
+      // Confirmación de una cita de hoy (nombre, negocio, hora), D25.
+      apartarHoy: env.KAPSO_TEMPLATE_CITA_HOY ?? "",
       recordatorio: env.KAPSO_TEMPLATE_CITA_RECORDATORIO ?? "",
+      // Cita de hoy que sigue sin confirmar (nombre, negocio, hora), D25.
+      recordatorioHoy: env.KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY ?? "",
     },
     templateLanguage: env.KAPSO_TEMPLATE_LANGUAGE ?? "es_MX",
     llm: readLlmConfig(env),

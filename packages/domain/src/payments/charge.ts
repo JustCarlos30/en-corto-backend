@@ -77,4 +77,9 @@ export type PatientFlow = {
   confirmed?: "yes" | "reschedule";
   /** Ya se le mandó el recordatorio del día anterior. */
   reminded?: boolean;
+  /**
+   * La invitación a apartar no salió (ventana de 24 h cerrada y sin plantilla
+   * aprobada): el worker la manda en cuanto se pueda, una sola vez (D24).
+   */
+  offerPending?: boolean;
 };

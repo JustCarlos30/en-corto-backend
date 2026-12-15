@@ -52,6 +52,8 @@ export type PlanStep =
       summary: string;
     }
   | { n: number; kind: "remind"; id: string; at: string; summary: string }
+  /** Cancelar un cobro sin pagar (D24); nunca uno pagado. */
+  | { n: number; kind: "cancel"; chargeId: string; summary: string }
   | {
       n: number;
       kind: "attendance";

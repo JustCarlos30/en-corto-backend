@@ -239,4 +239,77 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     await inbox.finish(id, now);
     expect(await inbox.claim(now)).toBeNull();
   });
+
+  it("D24: invitación pendiente una sola vez, cancelar cierra el flujo y un pago real cuenta", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const id = `d${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    const phone = "5512340024";
+    await s.draft({
+      ...draft(id, phone),
+      appointmentAt: "2026-12-11T17:00-06:00",
+    });
+    // Un borrador no se marca: solo `offered` en el paso `offer`.
+    expect(await s.markOfferPending(id, true, now)).toBe(false);
+    await s.offer(id, "op", now);
+    expect(await s.markOfferPending(id, true, now)).toBe(true);
+    expect((await s.pendingOffers(now)).map((c) => c.id)).toContain(id);
+    // Una cita que ya pasó no sale.
+    expect(
+      (await s.pendingOffers(new Date("2026-12-12T00:00:00Z"))).map(
+        (c) => c.id,
+      ),
+    ).not.toContain(id);
+    // Desmarcar es el reclamo: solo una vez.
+    expect(await s.markOfferPending(id, false, now)).toBe(true);
+    expect(await s.markOfferPending(id, false, now)).toBe(false);
+    // advanceFlow quita la marca.
+    await s.markOfferPending(id, true, now);
+    await s.advanceFlow(id, "offer", { step: "amount" }, now);
+    expect((await s.get(id))?.flow?.offerPending).toBeUndefined();
+    await s.advanceFlow(id, "amount", { step: "offer" }, now);
+    await s.markOfferPending(id, true, now);
+    // Cancelar: otra operadora no; la dueña sí, y el flujo se cierra.
+    expect(await s.cancel(id, "otra")).toBe(false);
+    expect(await s.cancel(id, "op")).toBe(true);
+    const cancelled = await s.get(id);
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      attendance: "cancelled",
+      flow: { step: "closed" },
+    });
+    expect(cancelled?.flow?.offerPending).toBeUndefined();
+    expect(await s.cancel(id, "op")).toBe(false);
+    expect((await s.activeFlow(phone))?.id).not.toBe(id);
+    // Un borrador sin flujo se cancela sin crear `flow`.
+    const plain = `e${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    await s.draft(draft(plain, phone));
+    expect(await s.cancel(plain, "op")).toBe(true);
+    expect((await s.get(plain))?.flow).toBeUndefined();
+    // Pendiente en pey y cancelado: si de verdad se paga, se registra.
+    const paid = `f${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    await s.draft(draft(paid, phone));
+    await s.approve(paid, "op", now);
+    await s.creationResult(
+      paid,
+      { status: "accepted", transactionId: "tx-d24", codiId: "c" },
+      now,
+    );
+    expect(await s.cancel(paid, "op")).toBe(true);
+    const event = {
+      id: "e-d24",
+      transactionId: "tx-d24",
+      amountMinor: 55000,
+      apiKeyId: "",
+      bankAccountId: "",
+      datePaid: 1,
+    };
+    const before = await s.get(paid);
+    if (!before) throw new Error();
+    expect(
+      await s.settle(before, { ...event, transactionId: "otro" }, now),
+    ).toBe(false);
+    expect(await s.settle(before, event, now)).toBe(true);
+    expect((await s.get(paid))?.status).toBe("verified");
+  });
 });

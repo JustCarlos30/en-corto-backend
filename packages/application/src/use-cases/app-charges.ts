@@ -1,5 +1,5 @@
 // Cobros y agenda para la app y el dashboard (API v1). El api solo lee cobros;
-// cancelar un borrador (igual que el comando Cancelar de WhatsApp) se encola y
+// cancelar un cobro sin pagar (igual que el comando Cancelar) se encola y
 // lo ejecuta el worker (`runChargeRequests`).
 import type { Charge, PaymentStatus } from "@encorto/domain";
 import type {
@@ -176,17 +176,51 @@ export type CancelResult =
   | { kind: "not_found" }
   | { kind: "conflict"; message: string };
 
+/**
+ * Estados que se pueden cancelar (D24): todo lo que aún no se paga y no se
+ * está enviando a pey en este instante. `verified` nunca; `sending` espera a
+ * que pey conteste. Si ya había un cobro CoDi en pey (`pending`, `unknown`,
+ * `expired`), cancelarlo no lo retira del banco del cliente: si lo paga, el
+ * pago cuenta igual (`paymentMatches`) y nunca se le cobra otra vez.
+ */
+export const CANCELLABLE_STATUSES = [
+  "draft",
+  "offered",
+  "pending",
+  "unknown",
+  "rejected",
+  "expired",
+] as const satisfies readonly PaymentStatus[];
+
 const ALREADY_CANCELLED = "Ese cobro ya estaba cancelado.";
-const NOT_DRAFT =
-  "Ese cobro ya se envió, se pagó o venció; no se puede cancelar.";
+const ALREADY_PAID = "Ese cobro ya se pagó; no se puede cancelar.";
+const SENDING =
+  "Ese cobro se está enviando al banco en este momento; intenta de nuevo en un minuto.";
 const NOT_YOURS = "Solo quien preparó el cobro puede cancelarlo.";
 
 /** Por qué un cobro no se puede cancelar; null si sí se puede. */
-function cancelBlocked(charge: Charge, operatorId: string): string | null {
-  if (charge.status !== "draft")
-    return charge.status === "cancelled" ? ALREADY_CANCELLED : NOT_DRAFT;
+export function cancelBlocked(
+  charge: Pick<Charge, "status" | "operatorId">,
+  operatorId: string,
+): string | null {
+  if (charge.status === "cancelled") return ALREADY_CANCELLED;
+  if (charge.status === "verified") return ALREADY_PAID;
+  if (charge.status === "sending") return SENDING;
+  if (!(CANCELLABLE_STATUSES as readonly string[]).includes(charge.status))
+    return ALREADY_PAID;
   if (charge.operatorId !== operatorId) return NOT_YOURS;
   return null;
+}
+
+/**
+ * Texto para la profesional al cancelar: si ya había un cobro CoDi en pey,
+ * se dice que no se retira de su banco (sin fingir que desapareció).
+ */
+export function cancelledText(charge: Pick<Charge, "status" | "patient">) {
+  const who = `*${charge.patient.alias}*`;
+  return ["pending", "unknown", "expired"].includes(charge.status)
+    ? `Cancelé el cobro de ${who}. Si ya le había llegado la solicitud CoDi a su banco, no la puedo retirar de ahí: si la paga, el pago se registra y te aviso; no se le cobra otra vez.`
+    : `Cancelé el cobro de ${who}. Ya no le llegará la invitación y su conversación queda cerrada.`;
 }
 
 const sleep = (ms: number) =>
@@ -194,7 +228,7 @@ const sleep = (ms: number) =>
 
 /**
  * `POST /v1/charges/{id}/cancel`: misma semántica que el comando `Cancelar`
- * (solo borradores, solo quien lo preparó), pero el api no escribe cobros:
+ * (`CANCELLABLE_STATUSES`, solo quien lo preparó), pero el api no escribe cobros:
  * encola el pedido, el worker lo ejecuta (`runChargeRequests`) y aquí se
  * espera hasta `waitMs` a que termine. Si tarda más, `queued` con el estado
  * actual (202) y el cambio llega después como `charge.updated`.
@@ -239,7 +273,7 @@ export async function cancelAppCharge(d: {
 
 /**
  * Worker: ejecuta los pedidos de la app sobre cobros de este consultorio
- * (hoy, cancelar un borrador con `PaymentStore.cancel`, igual que `Cancelar`)
+ * (hoy, cancelar un cobro sin pagar con `PaymentStore.cancel`, igual que `Cancelar`)
  * y publica `charge.updated`. Devuelve cuántos atendió.
  */
 export async function runChargeRequests(d: {

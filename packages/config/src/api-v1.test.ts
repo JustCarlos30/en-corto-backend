@@ -30,6 +30,7 @@ describe("API_V1 y sus variables", () => {
       }),
     ).toEqual({
       otpSecret: SECRET,
+      clientChannel: "window",
       corsOrigins: ["https://app.encorto.mx", "http://localhost:5173"],
       eventsPollMs: 500,
     });
@@ -43,6 +44,29 @@ describe("API_V1 y sus variables", () => {
       expect(() =>
         readApiV1Config({ API_V1: "on", APP_OTP_SECRET: SECRET, [key]: value }),
       ).toThrow(key);
+  });
+
+  it("api: clientChannel es template con una plantilla de invitación (D26)", () => {
+    const base = { API_V1: "on", APP_OTP_SECRET: SECRET };
+    expect(readApiV1Config(base)?.clientChannel).toBe("window");
+    expect(
+      readApiV1Config({ ...base, KAPSO_TEMPLATE_CITA: "  " })?.clientChannel,
+    ).toBe("window");
+    // Solo recordatorios configurados: la invitación sigue por ventana.
+    expect(
+      readApiV1Config({
+        ...base,
+        KAPSO_TEMPLATE_CITA_RECORDATORIO: "recordatorio_cita",
+      })?.clientChannel,
+    ).toBe("window");
+    expect(
+      readApiV1Config({ ...base, KAPSO_TEMPLATE_CITA: "cita_apartado" })
+        ?.clientChannel,
+    ).toBe("template");
+    expect(
+      readApiV1Config({ ...base, KAPSO_TEMPLATE_CITA_HOY: "confirmacion_cita" })
+        ?.clientChannel,
+    ).toBe("template");
   });
 
   it("worker: push y «¡Ya cayó!», sin APP_OTP_SECRET", () => {

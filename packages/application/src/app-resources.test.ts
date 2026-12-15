@@ -285,7 +285,10 @@ describe("perfil v1", () => {
       businessId: "c00000000000000000001",
       phone: "5512345678",
       channel: "en-corto",
+      clientChannel: "window",
     });
+    // D26: con plantilla de invitación configurada.
+    expect(appMe(caller, null, "template").clientChannel).toBe("template");
   });
 
   it("valida como el alta (dígito verificador, anticipo, campos)", () => {
