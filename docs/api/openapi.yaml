@@ -27,6 +27,9 @@ info:
     - Listas paginadas por cursor: `?cursor=&limit=` → `{ items, nextCursor }`.
     - Errores: `{ "error": { "code": "...", "message": "..." } }`; `message` es
       apto para mostrar, `code` es estable para el cliente.
+    - Si el servidor no pudo abrir sus datos de la API v1 al arrancar,
+      cualquier ruta responde 503 `unavailable` con `Retry-After: 60`
+      (reintentar más tarde; no es un error de la app).
 servers:
   - url: /v1
 security:
