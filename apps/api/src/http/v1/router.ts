@@ -5,7 +5,6 @@ import { authenticate } from "./authenticate.js";
 import { codeForStatus, V1Error } from "./errors.js";
 import { send } from "./http.js";
 import type {
-  PanelCookieSessions,
   V1Caller,
   V1Context,
   V1Dependencies,
@@ -15,8 +14,6 @@ import type {
 const V1_PREFIX = "/v1";
 
 type Compiled = { op: V1Operation; segments: string[] };
-
-const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 function compile(ops: readonly V1Operation[]): Compiled[] {
   const seen = new Set<string>();
@@ -92,14 +89,12 @@ function cors(
 
 /**
  * Monta /v1. Cada operación declara su nivel de acceso; el router autentica
- * (cookie de sesión del dashboard o bearer de la app), exige mismo origen a la cookie en
- * métodos con efecto y traduce cualquier fallo a `{ error: { code, message } }`.
+ * (solo bearer, D19) y traduce cualquier fallo a `{ error: { code, message } }`.
  */
 export function v1Route(
   deps: V1Dependencies,
   operations: readonly V1Operation[],
   clock: Clock,
-  cookie?: PanelCookieSessions,
 ): Route {
   const compiled = compile(operations).sort(
     (a, b) => literals(b) - literals(a),
@@ -128,17 +123,11 @@ export function v1Route(
       const { op } = hit.c;
       let caller: V1Caller | null = null;
       if (op.auth !== "public") {
-        caller = await authenticate(req, deps, cookie, clock.date());
+        caller = await authenticate(req, deps, clock.date());
         if (!caller)
           throw new V1Error("unauthorized", undefined, {
             "www-authenticate": "Bearer",
           });
-        if (
-          caller.via === "cookie" &&
-          !SAFE.has(req.method ?? "") &&
-          !cookie?.sameOrigin(req)
-        )
-          throw new V1Error("forbidden");
         if (op.auth === "operator" && caller.kind !== "operator")
           throw new V1Error("signup_required");
       }

@@ -33,7 +33,7 @@ export function publicBank(bank: StoredBank): AccountBank {
   return rest;
 }
 
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 
 export async function openBankRegistrationStore(
   db: Db,

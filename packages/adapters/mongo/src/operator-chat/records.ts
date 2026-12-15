@@ -27,11 +27,7 @@ export type ChatRecord = {
 
 export const CLAIM_MS = 300_000;
 export const RETENTION_MS = 86_400_000;
-export const timeoutMS = 2_000;
-export const writeOptions = {
-  timeoutMS,
-  writeConcern: { w: "majority" as const },
-};
+export const writeOptions = { writeConcern: { w: "majority" as const } };
 export const commands = new Set([
   "recordatorio",
   "confirmacion",

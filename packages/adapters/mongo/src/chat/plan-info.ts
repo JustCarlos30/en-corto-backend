@@ -23,7 +23,7 @@ export function chatPlanInfo(db: Db, mode: TestMode): ChatPlanInfo {
         mode,
         operatorId,
       },
-      { projection: { steps: 1, expiresAt: 1 }, timeoutMS: 2_000 },
+      { projection: { steps: 1, expiresAt: 1 } },
     );
     return doc
       ? { steps: doc.steps.length, expiresAt: doc.expiresAt.toISOString() }

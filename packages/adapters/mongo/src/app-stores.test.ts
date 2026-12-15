@@ -109,7 +109,7 @@ describe.skipIf(!uri)("stores de la app contra Mongo real", () => {
     expect(await sessions.revoke(mine, "op-1", now)).toBe("none");
   });
 
-  it("OTP: reenvío, reclamo único, intentos y consumo", async () => {
+  it("OTP: reenvío, intentos y consumo", async () => {
     const otp = await openOtpStore(db, "live");
     const first = await otp.request("5511112222", now);
     expect(first.status).toBe("queued");
@@ -117,11 +117,8 @@ describe.skipIf(!uri)("stores de la app contra Mongo real", () => {
       status: "throttled",
       retryAfterSeconds: 50,
     });
-    const claimed = await otp.claim(at(1000));
-    expect(claimed).toMatchObject({ phone: "5511112222" });
-    expect(await otp.claim(at(1000))).toBeNull();
-    if (!claimed || first.status !== "queued") throw new Error();
-    expect(claimed.requestId).toBe(first.requestId);
+    if (first.status !== "queued") throw new Error();
+    const claimed = first;
     expect(
       await otp.issue(
         claimed.requestId,
@@ -159,9 +156,12 @@ describe.skipIf(!uri)("stores de la app contra Mongo real", () => {
     expect(
       (await otp.verify("5511112222", h("c"), at(61_000 + OTP_MS))).status,
     ).toBe("expired");
-    // El worker no manda pedidos viejos.
-    await otp.request("5533334444", now);
-    expect(await otp.claim(at(120_000))).toBeNull();
+    // Un pedido viejo ya no recibe código.
+    const old = await otp.request("5533334444", now);
+    if (old.status !== "queued") throw new Error();
+    expect(
+      await otp.issue(old.requestId, h("e"), at(120_000), at(120_000 + OTP_MS)),
+    ).toBe(false);
   });
 
   it("dispositivos: idempotente por token, por sesión y preferencias", async () => {

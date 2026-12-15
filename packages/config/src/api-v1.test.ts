@@ -26,13 +26,11 @@ describe("API_V1 y sus variables", () => {
         API_V1: "on",
         APP_OTP_SECRET: SECRET,
         API_CORS_ORIGINS: "https://app.encorto.mx, http://localhost:5173",
-        KAPSO_TEMPLATE_OTP: "codigo_app",
         APP_EVENTS_POLL_MS: "500",
       }),
     ).toEqual({
       otpSecret: SECRET,
       corsOrigins: ["https://app.encorto.mx", "http://localhost:5173"],
-      canSendOtp: true,
       eventsPollMs: 500,
     });
     for (const [key, value] of [
@@ -40,7 +38,6 @@ describe("API_V1 y sus variables", () => {
       ["API_CORS_ORIGINS", "https://app.encorto.mx/panel"],
       ["API_CORS_ORIGINS", "*"],
       ["APP_RATE_SECRET", "corto"],
-      ["KAPSO_TEMPLATE_OTP", "Código OTP"],
       ["APP_EVENTS_POLL_MS", "10"],
     ] as const)
       expect(() =>
@@ -48,18 +45,14 @@ describe("API_V1 y sus variables", () => {
       ).toThrow(key);
   });
 
-  it("worker: código, push y «¡Ya cayó!»", () => {
+  it("worker: push y «¡Ya cayó!», sin APP_OTP_SECRET", () => {
     expect(
       readWorkerV1Config({
         API_V1: "on",
-        APP_OTP_SECRET: SECRET,
-        KAPSO_TEMPLATE_OTP: "codigo_app",
         KAPSO_TEMPLATE_YA_CAYO: "ya_cayo",
         APP_PUSH_POLL_MS: "3000",
       }),
     ).toEqual({
-      otpSecret: SECRET,
-      otpTemplate: { name: "codigo_app", language: "es_MX" },
       push: {
         pollMs: 3000,
         yaCayoTemplate: { name: "ya_cayo", language: "es_MX" },
@@ -68,7 +61,6 @@ describe("API_V1 y sus variables", () => {
     expect(() =>
       readWorkerV1Config({
         API_V1: "on",
-        APP_OTP_SECRET: SECRET,
         EXPO_ACCESS_TOKEN: "x y",
       }),
     ).toThrow("EXPO_ACCESS_TOKEN");

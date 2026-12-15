@@ -1,16 +1,14 @@
 // Panel web: conexiones (MCP) y memoria del negocio (ADR 0018, sección Panel).
-import { randomBytes } from "node:crypto";
 import type { AssistantStore } from "../ports/assistant-store.js";
-import {
-  CONNECTION_LINK_MS,
-  type ConnectionCloseQueue,
-  type ConnectionProvider,
-  type ConnectionStore,
-  type ConnectionSummary,
-  type TokenCipher,
+import type {
+  ConnectionCloseQueue,
+  ConnectionProvider,
+  ConnectionStore,
+  ConnectionSummary,
+  TokenCipher,
 } from "../ports/connection-store.js";
 import type { OAuthProvider } from "../ports/oauth-provider.js";
-import { disconnect, hashSecret, startConnection } from "./connections.js";
+import { disconnect } from "./connections.js";
 
 /** Proveedores que el panel ofrece conectar, con su nombre visible. */
 export const PANEL_PROVIDERS: Readonly<Record<ConnectionProvider, string>> = {
@@ -67,48 +65,6 @@ export function panelConnections(list: ConnectionSummary[]): PanelConnection[] {
       };
     },
   );
-}
-
-/**
- * API: la sesión web ya prueba quién es la operadora, así que el panel no
- * necesita el enlace de WhatsApp. Emite la solicitud de un uso del lado del
- * servidor (el secreto nunca sale de esta función) y la arranca enseguida:
- * se conservan `state`, PKCE y la cookie de vínculo del flujo normal.
- */
-export async function connectFromSession(d: {
-  /** Conexiones del consultorio de la operadora (ADR 0017). */
-  store: ConnectionStore;
-  /**
-   * Dónde viven las solicitudes de un uso: las de la plataforma, que es donde
-   * las completa `/oauth/callback`. Sin esto, en `store`.
-   */
-  requests?: ConnectionStore;
-  providers: ReadonlyMap<ConnectionProvider, OAuthProvider>;
-  provider: ConnectionProvider;
-  operatorId: string;
-  now: Date;
-}): Promise<{ url: string; binding: string } | "connected" | null> {
-  if (!d.providers.has(d.provider)) return null;
-  // Una conexión vigente no se reemplaza: primero se desconecta (y se revoca).
-  if ((await d.store.get(d.provider))?.status === "active") return "connected";
-  const requests = d.requests ?? d.store;
-  const token = randomBytes(32).toString("base64url");
-  await requests.issue(
-    {
-      tokenHash: hashSecret(token),
-      operatorId: d.operatorId,
-      provider: d.provider,
-      expiresAt: new Date(d.now.getTime() + CONNECTION_LINK_MS),
-    },
-    d.now,
-  );
-  return startConnection({
-    store: requests,
-    providers: d.providers,
-    token,
-    operatorId: d.operatorId,
-    now: d.now,
-  });
 }
 
 /** API: pide la desconexión; el worker revoca ante el proveedor. */

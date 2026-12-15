@@ -18,7 +18,7 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     await client?.close();
   });
 
-  it("a link starts once and completes once, only with state + binding", async () => {
+  it("a request starts once, only for its operator and tenant", async () => {
     const store = await openConnectionStore(db, {
       businessId: "b",
       mode: "live",
@@ -44,16 +44,9 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
       store.start("t1", "op", pending, now),
     ]);
     expect([a, b].filter(Boolean)).toHaveLength(1);
-    expect(await store.complete("s1", "wrong", now)).toBeNull();
-    expect(await store.complete("s1", "k1", expiresAt)).toBeNull();
-    expect(await store.complete("s1", "k1", now)).toEqual({
-      operatorId: "op",
-      provider: "google-calendar",
-      verifier: "v1",
-    });
-    expect(await store.complete("s1", "k1", now)).toBeNull();
+    expect(await store.start("t1", "op", pending, now)).toBeNull();
     const doc = await db.collection("oauth_requests").findOne({});
-    expect(doc?.verifier).toBeUndefined();
+    expect(doc?.status).toBe("started");
     expect(doc?.purgeAt).toBeInstanceOf(Date);
   });
 
@@ -158,7 +151,7 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     expect((await store.list())[0]?.revokeUnconfirmed).toBeUndefined();
   });
 
-  it("con bearer: captura una vez, canjea una vez y nunca por el regreso con cookie", async () => {
+  it("con bearer: captura una vez y canjea una vez", async () => {
     const store = await openConnectionStore(db, {
       businessId: "app",
       mode: "live",
@@ -188,8 +181,6 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
       );
     };
     await issue("a1", "a");
-    // El regreso con cookie no completa una solicitud con bearer.
-    expect(await store.complete("sa", "ka", now)).toBeNull();
     const redeem = {
       stateHash: "sa",
       ticketHash: "ta",
@@ -230,7 +221,7 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
     await issue("b1", "b");
     expect((await store.capture("sb", "denied", now))?.result).toBe("denied");
     expect((await store.capture("sb", outcome, now))?.result).toBe("expired");
-    // Una solicitud con cookie nunca se captura (sigue su flujo).
+    // Una solicitud sin `returnTo` (de las viejas con cookie) no se captura.
     await store.issue(
       {
         tokenHash: "c1",
@@ -251,8 +242,5 @@ describe.skipIf(!uri)("connection store against real Mongo", () => {
       .collection("oauth_requests")
       .findOne({ businessId: "app", stateHash: "sc" });
     expect(cookieDoc && "returnTo" in cookieDoc).toBe(false);
-    expect(await store.complete("sc", "kc", now)).toMatchObject({
-      verifier: "vc",
-    });
   });
 });

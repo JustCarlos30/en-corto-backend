@@ -9,6 +9,7 @@ import { createMcpClient } from "@encorto/adapter-mcp";
 import {
   accessToken,
   type ChatTask,
+  CONNECT_FROM_SETTINGS,
   type ConnectedSkill,
   type ConnectionCloseQueue,
   type ConnectionOperation,
@@ -19,7 +20,6 @@ import {
   mcpCalendarWriter,
   mcpSkills,
   processPanelDisconnects,
-  requestConnection,
   type TestMode,
 } from "@encorto/application";
 import type { readWorkerConfig } from "@encorto/config";
@@ -29,18 +29,17 @@ type Config = NonNullable<ReturnType<typeof readWorkerConfig>["connections"]>;
 export type ConnectionFlows = ReturnType<typeof createConnectionFlows>;
 
 /**
- * Lado worker de las conexiones (ADR 0015 y 0018): emite el enlace,
- * desconecta, expone cada servidor MCP conectado como skills de lectura y
- * agenda citas solo cuando la operadora las aprueba. Único proceso con la llave privada que descifra el refresh token.
+ * Lado worker de las conexiones (ADR 0015 y 0018): desconecta, expone cada
+ * servidor MCP conectado como skills de lectura y agenda citas solo cuando la
+ * operadora las aprueba. Único proceso con la llave privada que descifra el
+ * refresh token. Conectar es del api (D8).
  *
- * `requests` guarda los enlaces de un uso (plataforma); `connections` es el
- * consultorio de la operadora (ADR 0017): sus tokens no se mezclan.
- * `queue` (opcional) son las desconexiones pedidas desde el panel web.
+ * `connections` es el consultorio de la operadora (ADR 0017): sus tokens no
+ * se mezclan. `queue` (opcional) son las desconexiones pedidas desde /v1.
  */
 export function createConnectionFlows(
   config: Config,
   stores: {
-    requests: ConnectionStore;
     connections: ConnectionStore;
     queue?: ConnectionCloseQueue;
   },
@@ -96,7 +95,8 @@ export function createConnectionFlows(
       task: ChatTask,
       allowed: () => Promise<boolean>,
     ): Promise<string> {
-      if (!(await allowed())) return "Sesión vencida. Escribe Entrar.";
+      if (!(await allowed()))
+        return "Tu sesión terminó. Vuelve a entrar en la app.";
       const now = new Date();
       if (op.kind === "connections")
         return describeConnections(await stores.connections.list());
@@ -107,13 +107,8 @@ export function createConnectionFlows(
         return calendar
           ? calendar.createEvent(op)
           : "Este calendario no acepta citas.";
-      return requestConnection({
-        store: stores.requests,
-        provider: op.provider,
-        operatorId: task.operatorId,
-        origin: business.origin,
-        now,
-      });
+      // Ya no hay enlace de un uso: se conecta desde Conexiones (D8).
+      return CONNECT_FROM_SETTINGS(op.provider);
     },
   };
 }

@@ -118,8 +118,14 @@ export interface PaymentStore {
   claimReminder(id: string, now: Date): Promise<boolean>;
   finishReminder(id: string, status: "accepted" | "unknown"): Promise<void>;
   attendance(id: string, value: Attendance): Promise<boolean>;
-  evidenceEvent(id: string): Promise<PaymentEvent | null>;
   recheck(id: string, now: Date): Promise<void>;
+  /**
+   * Adjunta la evidencia CEP a un cobro verificado, una sola vez por contenido
+   * firmado (`evidenceKey` único). Ya no hay entrada en producción (el CEP por
+   * WhatsApp se retiró); la sigue usando el E2E del repo padre
+   * (`testing/e2e/support/payment-store.mjs`) y la usará el endpoint de CEP
+   * que falta (docs/deuda.md).
+   */
   attachEvidence(
     id: string,
     evidence: NonNullable<Charge["evidence"]>,

@@ -67,7 +67,7 @@ Dilo como lo ve la profesional: «Por aprobar» (no «Planes»), «equipo» (no 
 - El flujo de la profesional por WhatsApp (comandos, asistente, «Entrar», alta por WhatsApp): WhatsApp es solo para el paciente (D16).
 - El panel viejo (`/panel`) y las sesiones por cookie.
 
-El PR #30 (`refactor/sin-deprecados`, aún abierto) termina de borrar las sesiones por cookie, `/conectar`, el envío del código por WhatsApp y el CEP por WhatsApp. Este archivo describe `main`; en cuanto #30 se mergee, hay que retirar de aquí y de `README.md` las marcas «se retira en #30».
+Las sesiones por cookie, `/conectar`, el envío del código por WhatsApp y el CEP por WhatsApp ya se borraron (#30). No se reintroducen.
 
 ## Trampas conocidas
 

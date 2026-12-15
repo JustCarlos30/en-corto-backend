@@ -44,24 +44,13 @@ export interface ApiDependencies {
   business?: BusinessApiAccess;
   /** Conexiones OAuth de solo lectura (ADR 0015). Requiere business. */
   connections?: {
-    start(
-      token: string,
-      operatorId: string,
-      now: Date,
-    ): Promise<{ url: string; binding: string } | null>;
-    complete(
-      state: string,
-      binding: string,
-      code: string,
-      now: Date,
-    ): Promise<"connected" | "rejected" | "failed">;
     /**
-     * Regreso sin cookie de una solicitud con bearer (D8): guarda el código
-     * sellado y devuelve la vuelta fija (URL) con `state` + `ticket`. null =
-     * el `state` no es de esas solicitudes (sigue el flujo con cookie).
-     * `code` null = Google regresó con error.
+     * Regreso de una solicitud con bearer (D8): guarda el código sellado y
+     * devuelve la vuelta fija (URL) con `state` + `ticket`. null = el `state`
+     * no es de ninguna solicitud vigente. `code` null = Google regresó con
+     * error.
      */
-    capture?(
+    capture(
       state: string,
       code: string | null,
       now: Date,
@@ -96,7 +85,7 @@ export interface ApiDependencies {
   };
   /**
    * API pública v1 para la app y el dashboard (docs/api/openapi.yaml). Sin
-   * esto, /v1 no se monta. Con `business`, también acepta la cookie de sesión del dashboard.
+   * esto, /v1 no se monta. Solo bearer (D19).
    */
   v1?: V1Dependencies;
   /**
@@ -128,17 +117,12 @@ export interface ApiDependencies {
 }
 
 /**
- * Conexiones (MCP) del consultorio de una sesión, vistas desde la cookie o el
- * bearer: conecta sin enlace de WhatsApp; desconectar solo encola (el worker
- * revoca porque es el único que descifra el token).
+ * Conexiones (MCP) del consultorio de una sesión: listar y desconectar
+ * (solo encola; el worker revoca porque es el único que descifra el token).
+ * Conectar es `createAppConnections` (D8).
  */
 export type SessionConnections = {
   list(): Promise<PanelConnection[]>;
-  connect(
-    provider: ConnectionProvider,
-    operatorId: string,
-    now: Date,
-  ): Promise<{ url: string; binding: string } | "connected" | null>;
   disconnect(
     provider: ConnectionProvider,
     operatorId: string,

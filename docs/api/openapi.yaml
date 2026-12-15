@@ -35,7 +35,6 @@ servers:
   - url: /v1
 security:
   - bearer: []
-  - panelCookie: []
 tags:
   - name: auth
   - name: signup
@@ -1011,10 +1010,7 @@ paths:
       tags: [connections]
       summary: Empieza la autorización; el cliente abre `url` en el navegador.
       description: |
-        **Con la cookie del panel** (sin cambios): sin cuerpo; la respuesta pone
-        la cookie de vínculo que exige `/oauth/callback` y trae solo `url`.
-
-        **Con bearer** (app móvil y dashboard, DECISIONS.md D8): cuerpo
+        Solo con bearer (app móvil y dashboard, DECISIONS.md D8): cuerpo
         `{ "return": "web" | "app" | "app-link" }` (obligatorio; solo esa llave).
         La respuesta trae `url`, `binding` y `expiresAt`. El cliente guarda
         `binding` (en memoria o `sessionStorage`; nunca en la URL ni en logs),
@@ -1031,8 +1027,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Provider"
       requestBody:
-        required: false
-        description: Solo con bearer (obligatorio ahí). Con la cookie no se manda.
+        required: true
         content:
           application/json:
             schema:
@@ -1051,16 +1046,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [url]
+                required: [url, binding, expiresAt]
                 properties:
                   url: { type: string, format: uri }
                   binding:
                     type: string
-                    description: Solo con bearer. Secreto de 43 caracteres que se manda a `complete`.
+                    description: Secreto de 43 caracteres que se manda a `complete`.
                   expiresAt:
                     type: string
                     format: date-time
-                    description: Solo con bearer. Vence la solicitud (10 min).
+                    description: Vence la solicitud (10 min).
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1070,7 +1065,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "501":
-          description: Con bearer, solo si el servidor no tiene conexiones configuradas.
+          description: Solo si el servidor no tiene conexiones configuradas.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1113,7 +1108,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: Ya estaba conectada, o la sesión es la cookie del panel.
+          description: Ya estaba conectada.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1258,13 +1253,6 @@ components:
       type: http
       scheme: bearer
       description: Token de acceso opaco (43 caracteres base64url), 15 min.
-    panelCookie:
-      type: apiKey
-      in: cookie
-      name: __Host-yacayo-business
-      description: |
-        Cookie del panel web (8 h, mismo origen). Los métodos con efecto exigen
-        la cabecera Origin del panel.
 
   parameters:
     Id:

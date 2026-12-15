@@ -2,24 +2,14 @@ import type { PaymentStore } from "@encorto/application";
 import { duplicate, options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
-// Evidencia CEP: evento que respalda el cobro y adjunto único por hash del CDA.
+// Evidencia CEP: adjunto único por hash del contenido firmado (CDA). Sin
+// entrada en producción; ver `PaymentStore.attachEvidence`.
 export function evidenceOperations({
   scope,
   charges,
-  events,
   key,
-}: PaymentContext): Pick<PaymentStore, "evidenceEvent" | "attachEvidence"> {
+}: PaymentContext): Pick<PaymentStore, "attachEvidence"> {
   return {
-    async evidenceEvent(id) {
-      const charge = await charges.findOne({ _id: key(id), ...scope });
-      return charge?.status === "verified" && charge.transactionId
-        ? events.findOne({
-            ...scope,
-            transactionId: charge.transactionId,
-            status: "done",
-          })
-        : null;
-    },
     async attachEvidence(id, evidence) {
       try {
         const result = await charges.updateOne(

@@ -15,8 +15,6 @@ type StoredReply = Omit<
   mode?: TestMode;
 };
 
-const timeoutMS = 2_000;
-
 export async function openTestReplyStore(
   db: Db,
   tenant?: { businessId: string; mode: TestMode },
@@ -32,21 +30,18 @@ export async function openTestReplyStore(
   await Promise.all([
     collection.createIndex(
       { ...prefix, scope: 1, deliveryKey: 1 },
-      { unique: true, timeoutMS },
+      { unique: true },
     ),
     collection.createIndex(
       { ...prefix, scope: 1, messageKey: 1 },
-      { unique: true, timeoutMS },
+      { unique: true },
     ),
-    collection.createIndex(
-      {
-        ...prefix,
-        scope: 1,
-        sentAt: -1,
-        ...(sealed ? { receivedAt: -1 as const, _id: -1 as const } : {}),
-      },
-      { timeoutMS },
-    ),
+    collection.createIndex({
+      ...prefix,
+      scope: 1,
+      sentAt: -1,
+      ...(sealed ? { receivedAt: -1 as const, _id: -1 as const } : {}),
+    }),
   ]);
   return {
     async record(record): Promise<"recorded" | "duplicate"> {
@@ -64,7 +59,7 @@ export async function openTestReplyStore(
               : record.receivedAt,
             ...(sealed ?? {}),
           },
-          { timeoutMS, writeConcern: { w: "majority" } },
+          { writeConcern: { w: "majority" } },
         );
         return "recorded";
       } catch (error) {
@@ -79,28 +74,24 @@ export async function openTestReplyStore(
       // BSON type ordering alone would rank Date ahead of newer string dates.
       const reply = sealed
         ? await collection
-            .aggregate<StoredReply>(
-              [
-                { $match: { scope, ...scopeFilter } },
-                {
-                  $set: {
-                    sentAt: { $toDate: "$sentAt" },
-                    receivedAt: { $toDate: "$receivedAt" },
-                  },
+            .aggregate<StoredReply>([
+              { $match: { scope, ...scopeFilter } },
+              {
+                $set: {
+                  sentAt: { $toDate: "$sentAt" },
+                  receivedAt: { $toDate: "$receivedAt" },
                 },
-                { $sort: { sentAt: -1, receivedAt: -1, _id: -1 } },
-                { $limit: 1 },
-                { $project: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 } },
-              ],
-              { timeoutMS },
-            )
+              },
+              { $sort: { sentAt: -1, receivedAt: -1, _id: -1 } },
+              { $limit: 1 },
+              { $project: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 } },
+            ])
             .next()
         : await collection.findOne(
             { scope, ...scopeFilter },
             {
               sort: { sentAt: -1 },
               projection: { _id: 0, choice: 1, sentAt: 1, receivedAt: 1 },
-              timeoutMS,
             },
           );
       return reply === null

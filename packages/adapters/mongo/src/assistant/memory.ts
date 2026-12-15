@@ -22,7 +22,7 @@ type MemoryStore = Pick<AssistantStore, "remember" | "recall" | "forget">;
 
 /** Hechos activos por empresa y modo; evita que la memoria crezca sin control. */
 export const MEMORY_LIMIT = 500;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
+const options = { writeConcern: { w: "majority" as const } };
 const normalize = (v: string) =>
   v.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
 const collection = (db: Db) => db.collection<MemoryDoc>("business_memory");

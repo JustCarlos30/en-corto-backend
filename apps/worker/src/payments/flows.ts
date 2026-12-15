@@ -21,7 +21,6 @@ import {
   sendPatientMessage,
   sendReceipt,
 } from "@encorto/application";
-import { attachCepEvidence } from "./cep-evidence.js";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
 
@@ -63,7 +62,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
           : {}),
         ...(connections
           ? {
-              slots: async (charge: Charge) => {
+              slots: async (_charge: Charge) => {
                 const from = now();
                 const busy = await connections.busy(
                   day(new Date(from.getTime() + 24 * 3_600_000)),
@@ -239,19 +238,6 @@ export function createPaymentFlows(ports: PaymentPorts) {
   };
   return {
     operation,
-    /** XML del CEP mandado por WhatsApp (la única operación que queda ahí). */
-    evidence: async (
-      task: ChatTask,
-      allowed: () => Promise<boolean>,
-    ): Promise<string> => {
-      const op = task.operation;
-      if (op?.kind !== "media" || op.mediaType !== "document")
-        return "Solicitud inválida.";
-      // Preview nunca manda documentos a Banxico.
-      if (simulated) return "SIMULACIÓN: el CEP externo se habilita en live.";
-      const media = await ports.download(op.mediaId, op.mediaType);
-      return attachCepEvidence(ports, op.caption, media, allowed);
-    },
     /** Mensaje de un paciente de este consultorio (flujo de cita). */
     patient: async (message: PatientInboxMessage) =>
       patient ? handlePatientMessage(patient, message) : false,

@@ -14,7 +14,6 @@ import type { V1Dependencies } from "./types.js";
 
 // /v1/soul (D18): alma del equipo por consultorio; PUT reemplaza todo.
 const NOW = new Date("2026-12-14T18:00:00.000Z");
-const ORIGIN = "https://panel.example";
 const ACCESS = "a".repeat(43);
 const BIZ = "c00000000000000000001";
 const OTHER = "c00000000000000000002";
@@ -58,10 +57,6 @@ async function fixture(extra: Partial<V1Dependencies>) {
     },
     V1_OPERATIONS,
     { iso: () => NOW.toISOString(), date: () => NOW },
-    {
-      operator: async (req) => (req.headers.cookie === "s=ok" ? "op-1" : null),
-      sameOrigin: (req) => req.headers.origin === ORIGIN,
-    },
   );
   const server = createServer((req, res) => {
     void route(req, res, (req.url ?? "").split("?")[0] ?? "");
@@ -202,20 +197,5 @@ describe("v1 alma del equipo", () => {
         error: { code: "unavailable" },
       });
     }
-  });
-
-  it("con la cookie del panel, PUT exige el mismo origen", async () => {
-    const s = souls();
-    const call = await fixture(s.deps);
-    const cross = await call(
-      "/v1/soul",
-      put(soul, { cookie: "s=ok", origin: "https://otro.example" }),
-    );
-    expect(cross.status).toBe(403);
-    const same = await call(
-      "/v1/soul",
-      put(soul, { cookie: "s=ok", origin: ORIGIN }),
-    );
-    expect(same.status).toBe(200);
   });
 });

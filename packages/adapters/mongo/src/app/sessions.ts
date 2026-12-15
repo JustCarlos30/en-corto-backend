@@ -37,8 +37,7 @@ const DIGEST = /^[a-f0-9]{64}$/;
 const USED_KEEP = 50;
 /** No escribe `lastUsedAt` en cada petición: basta con minutos. */
 const TOUCH_MS = 5 * 60_000;
-const timeoutMS = 2_000;
-const options = { writeConcern: { w: "majority" as const }, timeoutMS };
+const options = { writeConcern: { w: "majority" as const } };
 
 const toSession = (d: SessionDoc): AppSession => ({
   id: d._id,
@@ -67,17 +66,11 @@ export async function openAppSessionStore(
 ): Promise<AppSessionStore> {
   const sessions = db.collection<SessionDoc>("app_sessions");
   await Promise.all([
-    sessions.createIndex({ accessHash: 1 }, { unique: true, timeoutMS }),
-    sessions.createIndex({ refreshHash: 1 }, { unique: true, timeoutMS }),
-    sessions.createIndex({ usedRefresh: 1 }, { timeoutMS }),
-    sessions.createIndex(
-      { mode: 1, operatorId: 1, createdAt: -1 },
-      { timeoutMS },
-    ),
-    sessions.createIndex(
-      { refreshExpiresAt: 1 },
-      { expireAfterSeconds: 0, timeoutMS },
-    ),
+    sessions.createIndex({ accessHash: 1 }, { unique: true }),
+    sessions.createIndex({ refreshHash: 1 }, { unique: true }),
+    sessions.createIndex({ usedRefresh: 1 }),
+    sessions.createIndex({ mode: 1, operatorId: 1, createdAt: -1 }),
+    sessions.createIndex({ refreshExpiresAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
   return {
     async open(s) {
@@ -115,22 +108,18 @@ export async function openAppSessionStore(
     },
     async access(accessHash, now) {
       if (!DIGEST.test(accessHash)) return null;
-      const doc = await sessions.findOne(
-        {
-          mode,
-          accessHash,
-          revokedAt: { $exists: false },
-          accessExpiresAt: { $gt: now },
-        },
-        { timeoutMS },
-      );
+      const doc = await sessions.findOne({
+        mode,
+        accessHash,
+        revokedAt: { $exists: false },
+        accessExpiresAt: { $gt: now },
+      });
       if (!doc) return null;
       if (now.getTime() - doc.lastUsedAt.getTime() > TOUCH_MS)
         await sessions
           .updateOne(
             { _id: doc._id, lastUsedAt: { $lt: now } },
             { $set: { lastUsedAt: now } },
-            { timeoutMS },
           )
           .catch(() => undefined);
       return toAccess(doc);
@@ -166,7 +155,7 @@ export async function openAppSessionStore(
       // ¿Un refresh ya canjeado? Posible robo: se revoca toda la familia.
       const reused = await sessions.findOne(
         { mode, usedRefresh: refreshHash },
-        { timeoutMS, projection: { familyId: 1 } },
+        { projection: { familyId: 1 } },
       );
       if (!reused) return { status: "invalid" };
       await sessions.updateMany(
@@ -185,10 +174,7 @@ export async function openAppSessionStore(
             revokedAt: { $exists: false },
             refreshExpiresAt: { $gt: now },
           },
-          {
-            timeoutMS,
-            projection: { accessHash: 0, refreshHash: 0, usedRefresh: 0 },
-          },
+          { projection: { accessHash: 0, refreshHash: 0, usedRefresh: 0 } },
         )
         .sort({ createdAt: -1 })
         .limit(50)
@@ -198,7 +184,7 @@ export async function openAppSessionStore(
     async revoke(sessionId, operatorId, now) {
       const doc = await sessions.findOne(
         { _id: sessionId, mode, operatorId, revokedAt: { $exists: false } },
-        { timeoutMS, projection: { familyId: 1 } },
+        { projection: { familyId: 1 } },
       );
       if (!doc) return "none";
       const result = await sessions.updateMany(

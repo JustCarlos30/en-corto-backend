@@ -4,15 +4,14 @@ import {
   executeOperation,
   planFromMessage,
 } from "@encorto/application";
-import { attachCepEvidence } from "./cep-evidence.js";
 import type { InterpretInput, PaymentPorts } from "./ports.js";
 
-const MISSING_TRANSCRIPT =
-  "No recibí la transcripción del audio. Escríbelo o usa Cobrar con datos completos.";
 const MISSING_INTERPRETER =
   "Falta configurar el intérprete. Usa Cobrar con datos completos.";
 
-// Convierte texto, audio, imagen o CEP en una propuesta (nunca en una aprobación).
+// Convierte el texto del chat de la app en una propuesta (nunca en una
+// aprobación). Audio, fotos y archivos llegaban por WhatsApp de la operadora,
+// que ya no se interpreta (D16): una operación `media` no se procesa.
 export function createInterpreter(ports: PaymentPorts) {
   const { store, gateway, llm, now, simulated } = ports;
   return async (
@@ -20,23 +19,14 @@ export function createInterpreter(ports: PaymentPorts) {
     task: ChatTask,
     allowed: () => Promise<boolean>,
   ): Promise<string> => {
-    if (!(await allowed())) return "Sesión vencida. Escribe Entrar.";
+    if (!(await allowed()))
+      return "Tu sesión terminó. Vuelve a entrar en la app.";
+    if (input.kind !== "proposal")
+      return "Solo puedo leer texto. Escríbeme lo que necesitas.";
     // Preview nunca envía medios ni texto del paciente a una IA/proveedor externo.
-    if (simulated)
-      return "SIMULACIÓN: usa Cobrar para probar propuestas. Audio, imágenes y CEP externos se habilitan en live.";
+    if (simulated) return "SIMULACIÓN: usa Cobrar para probar propuestas.";
     try {
-      let text = input.kind === "proposal" ? input.text : input.caption;
-      let image: { data: Buffer; mime: string } | undefined;
-      if (input.kind === "media" && input.mediaType === "audio") {
-        // El audio no sale de Kapso: se usa la transcripción que ya envía.
-        if (!input.transcript) return MISSING_TRANSCRIPT;
-        text = input.transcript;
-      } else if (input.kind === "media") {
-        const media = await ports.download(input.mediaId, input.mediaType);
-        if (input.mediaType === "document")
-          return await attachCepEvidence(ports, input.caption, media, allowed);
-        image = media;
-      }
+      const { text } = input;
       if (!llm) return MISSING_INTERPRETER;
       // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
       const { connections } = ports;
@@ -44,9 +34,7 @@ export function createInterpreter(ports: PaymentPorts) {
         return await planFromMessage({
           planner: llm.plan,
           text,
-          ...(image ? { image } : {}),
-          // Medios pueden venir de un paciente: nunca se vuelven memoria.
-          origin: input.kind === "proposal" ? "text" : "media",
+          origin: "text",
           ...(ports.connections ? { sources: ports.connections.sources } : {}),
           ...(ports.connections?.calendar
             ? { calendar: ports.connections.calendar }
@@ -76,7 +64,7 @@ export function createInterpreter(ports: PaymentPorts) {
           now,
           simulated,
         });
-      const proposal = await llm.propose(text, now(), image);
+      const proposal = await llm.propose(text, now());
       if (!proposal)
         return "No preparé cobros. Si es una captura de transferencia: no cuenta como pago verificado; solo PEY o un CEP de Banxico lo confirman. Para cobrar envía Cobrar Nombre | importe | fecha ISO con zona | concepto.";
       // Sin await a propósito: un fallo aquí se propaga, no se disfraza de error de archivo.

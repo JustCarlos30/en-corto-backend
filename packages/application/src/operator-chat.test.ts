@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  CEP_NEEDS_SESSION,
-  type ChatTask,
-  processNextOperatorCommand,
-} from "./index.js";
+import { type ChatTask, processNextOperatorCommand } from "./index.js";
 
 // El WhatsApp del consultorio es solo para pacientes: a una operadora (o a un
 // número sin cita) se le contesta una vez por ventana dónde está la app.
@@ -20,8 +16,6 @@ function fixture(
   const chat = {
     enqueue: vi.fn(),
     claim: vi.fn(async (): Promise<ChatTask | null> => task),
-    authorized: vi.fn(async () => true),
-    signOut: vi.fn(),
     finish: vi.fn(),
   };
   const reserved = [...(options.reserved ?? [true])];
@@ -53,8 +47,6 @@ describe("WhatsApp de la operadora: solo «la app está en…»", () => {
         "message",
         "La app está en https://empresa.example/app/",
       );
-      expect(deps.chat.authorized).not.toHaveBeenCalled();
-      expect(deps.chat.signOut).not.toHaveBeenCalled();
       expect(deps.chat.finish).toHaveBeenCalledWith(
         "message",
         "done",
@@ -112,50 +104,26 @@ describe("WhatsApp de la operadora: solo «la app está en…»", () => {
   });
 });
 
-describe("XML del CEP: lo único que todavía se procesa por WhatsApp", () => {
-  const cep = {
-    kind: "media" as const,
-    mediaId: "media-1",
-    mediaType: "document" as const,
-    caption: "CEP 0123456789abcdef",
-  };
-  const withCep = (options: { operator?: boolean } = {}) => {
-    const deps = fixture("operacion", options);
+describe("XML del CEP por WhatsApp: ya no se procesa", () => {
+  it("una operadora que manda un CEP recibe solo «la app está en…»", async () => {
+    const deps = fixture("operacion");
     deps.chat.claim.mockResolvedValue({
       command: "operacion",
       operatorId: "op",
       id: "message",
-      grantId: "bound",
-      operation: cep,
+      grantId: null,
+      operation: {
+        kind: "media",
+        mediaId: "media-1",
+        mediaType: "document",
+        caption: "CEP 0123456789abcdef",
+      },
     });
-    const evidence = vi.fn(async () => "CEP validado");
-    return { ...deps, evidence };
-  };
-
-  it("con sesión web vigente lo adjunta y contesta el resultado", async () => {
-    const deps = withCep();
     await processNextOperatorCommand(deps);
-    expect(deps.evidence).toHaveBeenCalledTimes(1);
-    expect(deps.reply).toHaveBeenCalledWith("op", "message", "CEP validado");
-    expect(deps.reserve).not.toHaveBeenCalled();
-  });
-
-  it("sin sesión no lo procesa y dice cómo entrar", async () => {
-    const deps = withCep();
-    deps.chat.authorized.mockResolvedValue(false);
-    await processNextOperatorCommand(deps);
-    expect(deps.evidence).not.toHaveBeenCalled();
-    expect(deps.reply).toHaveBeenCalledWith("op", "message", CEP_NEEDS_SESSION);
-  });
-
-  it("de un número sin cuenta es solo un mensaje más", async () => {
-    const deps = withCep({ operator: false });
-    await processNextOperatorCommand(deps);
-    expect(deps.evidence).not.toHaveBeenCalled();
     expect(deps.reply).toHaveBeenCalledWith(
       "op",
       "message",
-      "Este número solo envía avisos de citas.",
+      "La app está en https://empresa.example/app/",
     );
   });
 });

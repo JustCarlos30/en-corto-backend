@@ -70,12 +70,12 @@ Algunas suites `*.live` y la migración de teléfonos leen `MONGO_TEST_URI` en l
 
 | Ruta | Qué hay |
 | --- | --- |
-| `apps/api` | Servidor HTTP: `/v1` (app y web), webhooks de Kapso y de pey, login con Google, `/health`. Las sesiones por cookie y `/conectar` se retiran en #30. |
-| `apps/worker` | Loop sobre Mongo: cobros, asistente (Claude), chat de la app, push, eventos y flujo de cita del paciente por WhatsApp. El CEP por WhatsApp se retira en #30. |
+| `apps/api` | Servidor HTTP: `/v1` (app y web), webhooks de Kapso y de pey, login con Google, `/health`. |
+| `apps/worker` | Loop sobre Mongo: cobros, asistente (Claude), chat de la app, push, eventos y flujo de cita del paciente por WhatsApp. |
 | `packages/domain` | Tipos y reglas puras (cobros, dinero, plantillas, coincidencia de pago). |
 | `packages/application` | Casos de uso y puertos; la lógica vive aquí, una sola vez. Incluye [`AGENTS.md`](packages/application/AGENTS.md), la especificación del asistente (una prueba la compara con el código). |
 | `packages/config` | Lectura y validación de variables de entorno. |
-| `packages/adapters/*` | `cipher`, `google`, `kapso`, `mongo`, `pey` (compartidos) · `llm`, `mcp`, `cep`, `expo` (worker). |
+| `packages/adapters/*` | `cipher`, `google`, `kapso`, `mongo`, `pey` (compartidos) · `llm`, `mcp`, `expo` (worker). |
 | `docs/api/openapi.yaml` | Contrato de la API v1; el dashboard y la app móvil llevan una copia. |
 | `docs/api/DECISIONS.md` | Por qué la API es como es (D1–D19). |
 | `docs/deuda.md` | Deprecados y deuda conocida. |
@@ -96,7 +96,7 @@ Solo nombres; los valores viven en el gestor de secretos del despliegue, nunca e
 | `KAPSO_API_KEY`, `KAPSO_WEBHOOK_SECRET`, `KAPSO_PHONE_NUMBER_ID`, `KAPSO_TEMPLATE_*`, `PATIENT_FLOW` | WhatsApp del paciente: llave, firma del webhook, número, plantillas aprobadas y flujo de cita. |
 | `LLM_API_KEY`, `LLM_MODEL` | Modelo que propone los pasos. |
 | `EXPO_ACCESS_TOKEN`, `APP_PUSH_POLL_MS`, `APP_EVENTS_POLL_MS` | Push y eventos en vivo. |
-| `APP_OTP_SECRET`, `APP_RATE_SECRET`, `AUTH_EXCHANGE_PER_*` | Secretos y topes de la sesión de la app. El código por WhatsApp (`APP_OTP_SECRET`, `KAPSO_TEMPLATE_OTP`) se retira en #30. |
+| `APP_OTP_SECRET`, `APP_RATE_SECRET`, `AUTH_EXCHANGE_PER_*` | Secretos y topes de la sesión de la app. `APP_OTP_SECRET` solo lo lee el api, para el código de acceso del modo de pruebas (preview). |
 | `TEMPLATE_TEST_MODE`, `TEMPLATE_TEST_TOKEN`, `KAPSO_TEST_TO` | Modo de pruebas (`preview` por omisión) de las plantillas. |
 
 La lista completa y su ámbito (api, worker o ambos) están en `packages/config/src` y en «Variables de entorno nuevas» de [`docs/api/DECISIONS.md`](docs/api/DECISIONS.md).
@@ -115,4 +115,4 @@ Antes de mergear, el PR pasa `pr.yml` (lint, typecheck, build, pruebas, commitli
 - Decisiones de la API v1: [`docs/api/DECISIONS.md`](docs/api/DECISIONS.md) · contrato: [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · deuda y deprecados: [`docs/deuda.md`](docs/deuda.md).
 - Para agentes de código y quien se suma al repo: [`AGENTS.md`](AGENTS.md).
 - Todavía no se ha verificado un pago real con pey de punta a punta: la cobertura de pagos es de pruebas y simulaciones.
-- El PR #30 (`refactor/sin-deprecados`) retira las sesiones por cookie, `/conectar`, el envío del código por WhatsApp y el CEP por WhatsApp. Este README describe `main`; lo que #30 cambia está marcado «se retira en #30».
+- Las sesiones por cookie, `/conectar`, el envío del código por WhatsApp y el CEP por WhatsApp ya están retirados (#30). Hoy no hay forma de adjuntar un CEP; ver [`docs/deuda.md`](docs/deuda.md).

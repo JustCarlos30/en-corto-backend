@@ -1,8 +1,4 @@
-import {
-  type ChatTask,
-  isCepDocument,
-  type OperatorChatStore,
-} from "../ports/operator-chat-store.js";
+import type { OperatorChatStore } from "../ports/operator-chat-store.js";
 
 interface ChatDependencies {
   chat: OperatorChatStore;
@@ -15,26 +11,13 @@ interface ChatDependencies {
   operator: string;
   /** Para un número sin cuenta (puede ser un paciente sin cita abierta). */
   stranger: string;
-  /**
-   * Adjunta el XML del CEP a un cobro ya verificado. Exige, como antes, una
-   * sesión web vigente de esa operadora (Entrar con Google en el dashboard).
-   */
-  evidence?: (
-    task: ChatTask,
-    allowed: () => Promise<boolean>,
-  ) => Promise<string>;
 }
-
-/** Sin sesión vigente: el CEP no se procesa (no hay «Entrar» por WhatsApp). */
-export const CEP_NEEDS_SESSION =
-  "Para adjuntar un CEP, entra antes al dashboard con Google y vuelve a mandar el XML con el pie CEP y el ID del cobro.";
 
 /**
  * Cola de mensajes de operadoras y números sin cita al WhatsApp del
- * consultorio (`operator_chat_commands`). El WhatsApp es solo para pacientes:
- * nada de lo que llega aquí se interpreta (ni asistente, ni comandos, ni LLM);
- * se contesta una sola vez por ventana dónde está la app. La excepción es el
- * XML del CEP de una operadora con sesión web vigente.
+ * consultorio (`operator_chat_commands`). El WhatsApp es solo para pacientes
+ * (D16): nada de lo que llega aquí se interpreta (ni asistente, ni comandos,
+ * ni LLM, ni archivos); se contesta una sola vez por ventana dónde está la app.
  */
 export async function processNextOperatorCommand(
   d: ChatDependencies,
@@ -42,22 +25,6 @@ export async function processNextOperatorCommand(
   const task = await d.chat.claim(d.now());
   if (!task) return false;
   try {
-    if (
-      d.evidence &&
-      d.hasOperator(task.operatorId) &&
-      isCepDocument(task.operation)
-    ) {
-      const allowed = async () =>
-        d.hasOperator(task.operatorId) &&
-        !!task.grantId &&
-        (await d.chat.authorized(task, d.now()));
-      const text = (await allowed())
-        ? await d.evidence(task, allowed)
-        : CEP_NEEDS_SESSION;
-      await d.reply(task.operatorId, task.id, text);
-      await d.chat.finish(task.id, "done", d.now());
-      return true;
-    }
     if (await d.reserve(task.operatorId, d.now()))
       await d.reply(
         task.operatorId,

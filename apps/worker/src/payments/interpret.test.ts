@@ -3,47 +3,48 @@ import { expect, it, vi } from "vitest";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
 
-// Solo se ejercita la ruta del audio: sin propuesta, no se toca el resto de puertos.
+// Sin propuesta no se toca el resto de puertos.
 function ports() {
   const propose = vi.fn(async () => null);
-  const download = vi.fn();
   const value = {
     simulated: false,
     llm: { propose },
-    download,
     now: () => new Date("2026-12-09T12:00Z"),
   } as unknown as PaymentPorts;
-  return { value, propose, download };
+  return { value, propose };
 }
 
 const task = {} as ChatTask;
 const allowed = async () => true;
-const audio = {
-  kind: "media" as const,
-  mediaId: "media_1",
-  mediaType: "audio" as const,
-  caption: "",
-};
 
-it("uses Kapso's transcript for audio and never downloads the audio", async () => {
-  const { value, propose, download } = ports();
+it("pasa el texto del chat al intérprete", async () => {
+  const { value, propose } = ports();
   await createInterpreter(value)(
-    { ...audio, transcript: "Ana, quinientos pesos" },
+    { kind: "proposal", text: "Ana, quinientos pesos" },
     task,
     allowed,
   );
   expect(propose).toHaveBeenCalledWith(
     "Ana, quinientos pesos",
     expect.any(Date),
-    undefined,
   );
-  expect(download).not.toHaveBeenCalled();
 });
 
-it("asks for text when the audio arrives without a transcript", async () => {
-  const { value, propose, download } = ports();
-  const reply = await createInterpreter(value)(audio, task, allowed);
-  expect(reply).toMatch(/transcripción/);
+it("no procesa audio, fotos ni archivos (venían del WhatsApp de la operadora)", async () => {
+  const { value, propose } = ports();
+  for (const mediaType of ["audio", "image", "document"] as const) {
+    const reply = await createInterpreter(value)(
+      {
+        kind: "media",
+        mediaId: "media_1",
+        mediaType,
+        caption: "CEP 0123456789abcdef",
+        transcript: "Ana, quinientos pesos",
+      },
+      task,
+      allowed,
+    );
+    expect(reply).toMatch(/Solo puedo leer texto/);
+  }
   expect(propose).not.toHaveBeenCalled();
-  expect(download).not.toHaveBeenCalled();
 });

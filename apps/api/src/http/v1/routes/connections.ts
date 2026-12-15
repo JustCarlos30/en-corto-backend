@@ -1,11 +1,9 @@
 // /v1 · Conexiones MCP (espejo del panel, ADR 0018).
 // Contrato: docs/api/openapi.yaml. Mismos casos de uso que /panel/api/conexiones.
-// Desconectar solo encola (el worker revoca). Conectar:
-// - con la cookie de sesión del dashboard, como siempre: el regreso de Google se ata a este
-//   navegador con la cookie de vínculo;
-// - con bearer (app móvil y dashboard), DECISIONS.md D8: `connect` devuelve la
-//   URL y `binding`; Google vuelve a /oauth/callback, que redirige a la vuelta
-//   fija con `state` + `ticket`; `complete` canjea solo con la misma sesión.
+// Desconectar solo encola (el worker revoca). Conectar (DECISIONS.md D8):
+// `connect` devuelve la URL y `binding`; Google vuelve a /oauth/callback, que
+// redirige a la vuelta fija con `state` + `ticket`; `complete` canjea solo con
+// la misma sesión. Solo hay bearer: la cookie del panel ya no existe (D19).
 import {
   type AppConnectReturn,
   type ConnectionProvider,
@@ -24,9 +22,7 @@ type TenantConnections = NonNullable<PanelTenant["connections"]>;
 export type ConnectionsDeps = {
   /** Conexiones del consultorio; undefined = conexiones no configuradas. */
   open(businessId: string): Promise<TenantConnections | undefined>;
-  /** Cookie de vínculo de /oauth/callback (`oauthBinding(origin)`). */
-  bindingCookie(value: string, maxAgeSeconds: number): string;
-  /** Conectar con bearer (D8); sin esto, `connect` con bearer responde 501. */
+  /** Conectar (D8); sin esto, `connect` y `complete` responden 501. */
   app?: AppConnectDeps;
 };
 
@@ -87,31 +83,13 @@ const connectProvider = operation<"operator">({
   auth: "operator",
   handler: async (ctx) => {
     const deps = need(ctx.deps.connections);
-    const which = provider(ctx.params.provider);
-    if (ctx.caller.via !== "cookie") {
-      await connectWithBearer(ctx, deps, which);
-      return;
-    }
-    await throttle(ctx, "default", ctx.caller.operatorId);
-    const connections = await deps.open(ctx.caller.businessId);
-    if (!connections) throw new V1Error("unavailable");
-    const started = await connections.connect(
-      which,
-      ctx.caller.operatorId,
-      ctx.clock.date(),
-    );
-    if (started === "connected")
-      throw new V1Error("conflict", "Ya está conectada.");
-    if (!started) throw new V1Error("unavailable");
-    // Misma cookie de vínculo que el panel: el regreso exige este navegador.
-    ctx.res.setHeader("set-cookie", deps.bindingCookie(started.binding, 600));
-    send(ctx, 200, { url: started.url });
+    await connectWithBearer(ctx, deps, provider(ctx.params.provider));
   },
 });
 
 /**
- * Con bearer no hay cookie que ate el regreso al navegador: la solicitud se
- * ata a la operadora y a su sesión, y `binding` queda solo en el cliente
+ * No hay cookie que ate el regreso al navegador: la solicitud se ata a la
+ * operadora y a su sesión, y `binding` queda solo en el cliente
  * (DECISIONS.md, D8). `return` es una llave de la lista fija, nunca una URL.
  */
 async function connectWithBearer(
@@ -121,11 +99,7 @@ async function connectWithBearer(
 ) {
   const app = deps.app;
   const sessionId = ctx.caller.sessionId;
-  if (!app || !sessionId)
-    throw new V1Error(
-      "not_implemented",
-      "Conecta tu calendario desde el panel web por ahora.",
-    );
+  if (!app) throw new V1Error("not_implemented");
   const body = await readJson(ctx);
   exactly(body, ["return"]);
   if (!isAppConnectReturn(body.return))
@@ -158,12 +132,8 @@ const completeProvider = operation<"operator">({
     const which = provider(ctx.params.provider);
     const app = deps.app;
     if (!app) throw new V1Error("not_implemented");
-    // Solo la sesión de la app que empezó puede completar; la cookie del
-    // panel usa su propio regreso.
-    const sessionId =
-      ctx.caller.via === "bearer" ? ctx.caller.sessionId : undefined;
-    if (!sessionId)
-      throw new V1Error("conflict", "Esta conexión se completa desde la app.");
+    // Solo la sesión que empezó puede completar.
+    const sessionId = ctx.caller.sessionId;
     const body = await readJson(ctx);
     exactly(body, ["state", "ticket", "binding"]);
     await throttle(ctx, "default", ctx.caller.operatorId);

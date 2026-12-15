@@ -737,7 +737,7 @@ describe("composición", () => {
         mongo: {} as never,
         mode: "preview",
         business,
-        config: { otpSecret: "corto", canSendOtp: false },
+        config: { otpSecret: "corto" },
       }),
     ).rejects.toThrow("APP_OTP_SECRET");
   });

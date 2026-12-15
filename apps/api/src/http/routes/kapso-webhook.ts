@@ -1,8 +1,4 @@
-import {
-  isCepDocument,
-  type OperatorMessage,
-  recordTestReply,
-} from "@encorto/application";
+import { type OperatorMessage, recordTestReply } from "@encorto/application";
 import { readRawBody, WEBHOOK_BODY_LIMIT } from "../body.js";
 import { HttpError, reply } from "../respond.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
@@ -70,19 +66,9 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
           return true;
         }
       }
-      const { phone: _, ...task } = message;
-      // El XML del CEP de una operadora se queda con su operación (el worker
-      // lo valida y adjunta); todo lo demás es solo quién y cuándo.
-      const queued =
-        known && isCepDocument(task.operation)
-          ? {
-              ...pointerTask(task),
-              command: "operacion" as const,
-              operation: task.operation,
-            }
-          : pointerTask(task);
+      // Solo quién y cuándo: ni texto, ni archivos (tampoco el XML de un CEP).
       reply(res, 200, {
-        status: await business.chat.enqueue(queued, receivedAt),
+        status: await business.chat.enqueue(pointerTask(message), receivedAt),
       });
       return true;
     }
@@ -108,7 +94,7 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
  * lo interpreta, solo contesta dónde está la app.
  */
 function pointerTask(
-  message: Omit<OperatorMessage, "phone">,
+  message: OperatorMessage,
 ): OperatorMessage & { command: "ayuda" } {
   return {
     operatorId: message.operatorId,

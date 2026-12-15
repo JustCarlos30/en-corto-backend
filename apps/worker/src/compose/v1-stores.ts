@@ -1,5 +1,5 @@
 // API_V1=on en el worker: antes de encender sus tareas (outbox, push, «¡Ya
-// cayó!», chat de la app, códigos, cancelaciones) se abren sus colecciones. Si
+// cayó!», chat de la app, cancelaciones) se abren sus colecciones. Si
 // el usuario de Mongo aún no tiene permisos en alguna, se deja una línea de
 // error clara y las tareas v1 quedan apagadas; los cobros, la conciliación de
 // pey y el chat de WhatsApp siguen como sin API_V1.
@@ -13,7 +13,6 @@ export type V1StoreOpeners = {
   openAppChat: Opener;
   openAppSessionStore: Opener;
   openDeviceStore: Opener;
-  openOtpStore: Opener;
 };
 
 const STORES: readonly [keyof V1StoreOpeners, string, readonly string[]][] = [
@@ -26,7 +25,6 @@ const STORES: readonly [keyof V1StoreOpeners, string, readonly string[]][] = [
   ],
   ["openAppSessionStore", "las sesiones de la app", ["app_sessions"]],
   ["openDeviceStore", "los dispositivos", ["app_devices"]],
-  ["openOtpStore", "los códigos de la app", ["app_otp"]],
 ];
 
 /** true si todas las colecciones de v1 abren; si no, una línea de error y false. */
@@ -39,7 +37,7 @@ export async function v1StoresReady(
       await mongo[open]();
     } catch (error) {
       log(
-        `API v1 apagada en el worker: no se pudo abrir ${store} (colecciones ${collections.join(", ")}): ${storeFailure(error)}. Revisa que el usuario de Mongo del worker pueda leer, escribir y crear índices en esas colecciones. Push, «¡Ya cayó!» por la app, chat de la app y códigos quedan apagados; los cobros y la conciliación de pey siguen.`,
+        `API v1 apagada en el worker: no se pudo abrir ${store} (colecciones ${collections.join(", ")}): ${storeFailure(error)}. Revisa que el usuario de Mongo del worker pueda leer, escribir y crear índices en esas colecciones. Push, «¡Ya cayó!» por la app y chat de la app quedan apagados; los cobros y la conciliación de pey siguen.`,
       );
       return false;
     }

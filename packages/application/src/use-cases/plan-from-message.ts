@@ -249,7 +249,7 @@ export async function buildPlanSteps(
   const others: Exclude<PlanStep, { kind: "charge" }>[] = [];
   const rejected: { index: number; reason: string }[] = [];
   let overflow = 0;
-  // Conectar solo manda a la operadora su propio enlace de un uso; la
+  // Conectar solo le dice a la operadora dónde conectar (Ajustes); la
   // autorización real la da ella en el proveedor, así que no pasa por el plan.
   let link = "";
   for (const [index, text] of raw.slice(0, MAX_PLAN_STEPS).entries()) {

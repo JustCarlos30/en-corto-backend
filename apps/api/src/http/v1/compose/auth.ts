@@ -34,8 +34,8 @@ type V1AuthInput = {
   onActivated?: (account: Account) => void;
   /** Códigos de canje de Entrar con Google (D19). */
   googleLogin?: Pick<WebLoginStore, "takeExchange">;
-  /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET, KAPSO_TEMPLATE_OTP). */
-  config: { otpSecret: string; rateSecret?: string; canSendOtp: boolean };
+  /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET). */
+  config: { otpSecret: string; rateSecret?: string };
   log?: (line: string) => void;
 };
 

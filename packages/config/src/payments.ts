@@ -1,7 +1,7 @@
 import { type Env, required } from "./env.js";
 import { readLlmConfig } from "./llm.js";
 
-// Cobros con PEY y verificación CEP; desactivados salvo PAYMENTS_ENABLED=1.
+// Cobros con PEY; desactivados salvo PAYMENTS_ENABLED=1.
 
 function common(env: Env) {
   if (!env.PAYMENTS_ENABLED || env.PAYMENTS_ENABLED === "0") return undefined;
@@ -20,26 +20,6 @@ function common(env: Env) {
   };
 }
 
-/** Mapa opcional clave SPEI de 5 dígitos → nombre de banco para CEP. */
-function readBankNames(env: Env): Record<string, string> {
-  if (!env.CEP_BANK_NAMES) return {};
-  const parsed: unknown = JSON.parse(env.CEP_BANK_NAMES);
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    Array.isArray(parsed) ||
-    !Object.entries(parsed).every(
-      ([key, value]) =>
-        /^\d{5}$/.test(key) &&
-        typeof value === "string" &&
-        value.length > 0 &&
-        value.length <= 100,
-    )
-  )
-    throw new Error("Revisa CEP_BANK_NAMES");
-  return parsed as Record<string, string>;
-}
-
 export function readApiPayments(env: Env) {
   const base = common(env);
   return base
@@ -50,7 +30,6 @@ export function readApiPayments(env: Env) {
 export function readWorkerPayments(env: Env, mode: "preview" | "live") {
   const base = common(env);
   if (!base) return undefined;
-  const bankNames = readBankNames(env);
   return {
     ...base,
     apiKey: mode === "live" ? required(env, "PEY_API_KEY") : "",
@@ -62,18 +41,6 @@ export function readWorkerPayments(env: Env, mode: "preview" | "live") {
       recordatorio: env.KAPSO_TEMPLATE_CITA_RECORDATORIO ?? "",
     },
     templateLanguage: env.KAPSO_TEMPLATE_LANGUAGE ?? "es_MX",
-    mediaHosts: (env.KAPSO_MEDIA_HOSTS ?? "lookaside.fbsbx.com")
-      .split(",")
-      .map((v) => v.trim())
-      .filter(Boolean),
     llm: readLlmConfig(env),
-    cep: env.PAYMENT_RECEIVER_CLABE
-      ? {
-          clabe: required(env, "PAYMENT_RECEIVER_CLABE", /^\d{18}$/),
-          bankCode: required(env, "PAYMENT_RECEIVER_BANK_CODE", /^\d{5}$/),
-          bankName: required(env, "PAYMENT_RECEIVER_BANK_NAME", /^.{1,100}$/),
-          bankNames,
-        }
-      : undefined,
   };
 }

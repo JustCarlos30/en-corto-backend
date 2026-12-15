@@ -17,7 +17,6 @@ const openers = (over: Partial<V1StoreOpeners> = {}): V1StoreOpeners => ({
   openAppChat: ok(),
   openAppSessionStore: ok(),
   openDeviceStore: ok(),
-  openOtpStore: ok(),
   ...over,
 });
 

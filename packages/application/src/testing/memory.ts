@@ -717,21 +717,6 @@ export function memoryConnectionStore(): ConnectionStore &
       Object.assign(r, pending, { status: "started" });
       return { provider: r.provider };
     },
-    async complete(stateHash, bindingHash, now) {
-      const r = requests.find(
-        (x) =>
-          x.stateHash === stateHash &&
-          x.bindingHash === bindingHash &&
-          x.status === "started" &&
-          x.returnTo === undefined &&
-          x.expiresAt > now,
-      );
-      if (!r?.verifier) return null;
-      const verifier = r.verifier;
-      r.status = "done";
-      delete r.verifier;
-      return { operatorId: r.operatorId, provider: r.provider, verifier };
-    },
     async capture(stateHash, outcome, now) {
       const r = requests.find(
         (x) => x.stateHash === stateHash && x.returnTo !== undefined,

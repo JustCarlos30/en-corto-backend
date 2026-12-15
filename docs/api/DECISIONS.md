@@ -35,10 +35,10 @@ debe pedir otro código. TTL index en `refreshExpiresAt`.
 - Necesitamos revocar al instante: teléfono perdido, cuenta dada de baja,
   «cerrar sesión en otros dispositivos». Con JWT eso exige una lista negra en
   Mongo, que es la misma consulta que un token opaco pero con más piezas.
-- Ya revalidamos a la operadora contra el registro en cada petición (como el
-  panel con su cookie): la lectura a Mongo se hace igual.
-- Mismo patrón que la cookie del panel (`hashToken`, ADR 0020): una sola forma
-  de pensar las sesiones.
+- Ya revalidamos a la operadora contra el registro en cada petición: la
+  lectura a Mongo se hace igual.
+- Mismo patrón que tenía la cookie del panel (ADR 0020, ya retirada): una sola
+  forma de pensar las sesiones.
 - Sin llaves de firma que rotar ni ataques de algoritmo; nada legible en el
   token.
 
@@ -51,16 +51,14 @@ entropía (no hay fuerza bruta posible); el OTP sí lleva HMAC (D2).
 `AppSessionStore.promote` sube las sesiones `signup` a `operator` sin pedir otro
 código.
 
-**Cookie de sesión.** `/v1` también acepta la cookie de 8 h que abre Entrar con
-Google (la del panel viejo, que ya no existe), para que el dashboard servido en
-el mismo origen no necesite otro login. Con cookie, los métodos con efecto
-exigen `Origin` del mismo origen. Con
-`Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
-cookie.
+**Cookie de sesión (retirada).** `/v1` aceptaba la cookie de 8 h que abría
+Entrar con Google. Desde D19 el dashboard usa los tokens del canje, así que
+`/v1` solo acepta bearer: la cookie, `/auth/me`, `/auth/logout` (cookie) y la
+colección `business_auth_requests` ya no existen en el código.
 
 **Entrar con Google desde el dashboard.** Lo que sigue es el comportamiento
-anterior; desde D19 el callback deja además un código de canje y abre la
-cookie solo a operadoras que vienen del dashboard. El dashboard (`/app/`) usa el mismo
+anterior; desde D19 el callback solo deja un código de canje (sin cookie de
+sesión). El dashboard (`/app/`) usa el mismo
 login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
 otro valor es 400; `return` se acepta pero ya no cambia nada). `GET
 /login/callback` vuelve siempre a `/app/` (sesión abierta) o
@@ -76,7 +74,12 @@ panel retirado ya no se pone.
 
 ## D2 · Código por WhatsApp con plantilla de autenticación
 
-**Decisión.** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
+> **Reemplazada por D19 en live.** El código solo existe en preview (`testCode`,
+> E2E del repo padre). El envío por WhatsApp desde el worker, la plantilla
+> `KAPSO_TEMPLATE_OTP` y el reclamo de pedidos (`claim`) ya no existen; lo que
+> sigue describe el diseño original.
+
+**Decisión (original).** `POST /v1/auth/otp` encola el pedido; el worker genera un código de
 6 dígitos, lo manda con una **plantilla de autenticación** de WhatsApp (categoría
 *Authentication*, botón «copiar código») y guarda su HMAC-SHA256 con
 `APP_OTP_SECRET`. Mismo patrón que el enlace de «Entrar» (`queueLogin` →
@@ -93,7 +96,10 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
   `POST /v1/auth/otp` y `POST /v1/auth/otp/verify` responden 410
   `otp_disabled` («Entra con Google.») sin leer el cuerpo ni contar topes. En
   preview siguen igual (E2E del repo padre con `testCode`). «Entrar» por
-  WhatsApp ya no abre nada (D16).
+  WhatsApp ya no abre nada (D16). Después se borró lo que solo servía para
+  mandar el código en live: el paso del worker, `OtpSender`, el remitente de
+  Kapso y `KAPSO_TEMPLATE_OTP`. El worker ya no lee `APP_OTP_SECRET` ni abre
+  `app_otp`.
 
 ## D3 · Topes
 
@@ -216,7 +222,7 @@ Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
   El procesador de WhatsApp la excluye (`channel: { $ne: "app" }`), así que su
   respuesta nunca sale por WhatsApp. Su propio procesador revalida al atender:
   operadora activa, mismo consultorio y, con bearer, que la sesión de la app
-  siga vigente (con la cookie del panel basta el registro).
+  siga vigente.
 - **Siempre texto libre:** el mensaje de la app entra como propuesta al
   planner; los comandos exactos de WhatsApp no aplican. Los planes que
   propone se aprueban con `POST /v1/plans/{id}/approve` o con el «Sí» de
@@ -250,10 +256,10 @@ vigente y de la ventana de 24 h de WhatsApp. Con la app:
 
 ## D8 · Conectar desde la app sin cookie de vínculo
 
-**Cookie (sin cambios).** `POST /v1/connections/{provider}/connect` con la
-cookie de sesión sigue el flujo web de `/conectar` y `POST /oauth/start`: `state` +
-PKCE + cookie de vínculo `__Host-encorto-oauth`, y `/oauth/callback` canjea en
-el navegador.
+**Cookie (retirada).** El flujo web con cookie de sesión (`/conectar`,
+`POST /oauth/start`, cookie de vínculo `__Host-encorto-oauth` y canje en el
+navegador) ya no existe: solo queda el flujo con bearer de abajo. En el chat,
+«Conectar calendario» manda a Conexiones en Ajustes (app o dashboard).
 
 **Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
 comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
@@ -278,9 +284,8 @@ que empezó, y el código nunca se canjea en el navegador:
    el sellado y el digest del ticket, da 5 min más y responde 303 a la vuelta
    fija con `conexion=autorizado&proveedor=…&state=…&ticket=…`. Con error de
    Google: `conexion=cancelado` (la solicitud queda usada). Vencida o ya
-   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, sigue
-   el flujo con cookie sin cambios (y ese flujo nunca completa una solicitud
-   con `returnTo`).
+   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, es 400
+   (página «No se conectó»), sin efectos.
 3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
    `state`, `ticket` y `binding`. Un `findOneAndUpdate` atómico exige: mismo
    `state`, `ticket` y `binding`, misma operadora, misma sesión, mismo
@@ -336,7 +341,9 @@ que ni el teléfono ni el nombre viajan en URLs ni quedan en logs.
 firmado de pey) con cursor `[verifiedAt, chargeId]` en base64url. `from`/`to` son
 días en hora de la Ciudad de México (UTC−6, sin horario de verano). Si la
 operadora adjuntó un CEP, sale `evidence` con sus huellas: el documento no se
-guarda, así que no hay enlace.
+guarda, así que no hay enlace. Hoy no hay forma de adjuntar uno nuevo (el XML
+por WhatsApp se retiró; `docs/deuda.md`): solo lo traen los cobros que ya lo
+tenían.
 
 `PATCH /v1/me` revalida el perfil completo con `parseSignup` (dígito verificador
 de la CLABE). Cambiar CLABE o titular pone `bank.status: por-registrar` en la
@@ -500,8 +507,8 @@ comportamiento es el que era `pointer`:
   pendiente. El asistente ya no ofrece «Vincular Google» y `/vincular` ya no
   existe. Vincular (y desvincular) una cuenta desde una sesión con código está
   pendiente (`docs/deuda.md`).
-- El panel viejo (`/panel`) ya no existe: el login con Google y su cookie
-  vuelven siempre al dashboard (`/app/`), que usa `/v1` con esa cookie.
+- El panel viejo (`/panel`) ya no existe: el login con Google vuelve siempre
+  al dashboard (`/app/`), que usa `/v1` con los tokens del canje (D19).
 
 **Avisos a la operadora.** Todo lo que el flujo de cita le decía por texto
 libre ahora sale también como `patient.alert` (solo `chargeId`, `kind` y, si
@@ -509,8 +516,7 @@ hay, `planId`) por SSE y push: cobro enviado, cobro no enviado (QR o pey),
 resultado desconocido, mensaje del paciente, pedido de cambio, cambio sin
 confirmar y asistencia confirmada. No sale ningún texto libre a la
 operadora por WhatsApp; solo quedan las plantillas que no dependen de la
-ventana de 24 h: el código de acceso (`KAPSO_TEMPLATE_OTP`) y «¡Ya cayó!»
-(`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
+ventana de 24 h: «¡Ya cayó!» (`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
 app (`plan.created`) sin pedir un «Sí» por WhatsApp.
 
 **Cambios de cita que no se aprueban.** Si el plan «Mover cita» vence o se
@@ -749,10 +755,10 @@ confirmó entre el callback y el canje entra como `operator`. Cualquier falla es
 Sin Entrar con Google configurado (sin cliente OAuth, cobros o permisos de
 Atlas), 501 `not_implemented`. Funciona igual en preview y en live.
 
-**Cookie del dashboard.** Para no romper el dashboard ya desplegado, una
-operadora (`operator`) que vuelve al dashboard también recibe la cookie de 8 h
-de siempre; si no se puede abrir, el código basta. La app y las altas no
-reciben cookie.
+**Cookie del dashboard (retirada).** Al principio una operadora que volvía al
+dashboard también recibía la cookie de 8 h. Ya no: nadie recibe cookie de
+sesión; el dashboard entra solo con el código (dashboard PR #13). Desplegar
+este backend junto con ese dashboard.
 
 **Log.** Nada con tokens, códigos, correos ni `sub`: el callback solo emite las
 señales fijas `web_login_limited` / `web_login_unavailable`.
@@ -869,9 +875,8 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | --- | --- | --- |
 | `API_V1` | api | `on` monta `/v1` (sin esto no existe). |
 | `API_CORS_ORIGINS` | api | Orígenes del dashboard separados por coma. |
-| `APP_OTP_SECRET` | api, worker | Secreto del HMAC del código (32+ bytes). |
+| `APP_OTP_SECRET` | api | Secreto del HMAC del código de preview (32+ bytes). El worker ya no la lee. |
 | `APP_RATE_SECRET` | api | Secreto del HMAC de IP en los topes (16+ bytes); sin ella se usa `KAPSO_WEBHOOK_SECRET`, como `reserveExchange`. |
-| `KAPSO_TEMPLATE_OTP` | api, worker | Nombre de la plantilla de autenticación aprobada por Meta. Desde D19 el código por WhatsApp no es una forma de entrar en live (410), así que ya no hace falta; el worker la seguiría leyendo. Idioma: `KAPSO_TEMPLATE_LANGUAGE` (por omisión `es_MX`). |
 | `BUSINESS_OPERATOR_EMAILS` | api, worker | Opcional (D19). Correos de Google de las operadoras fijas de `BUSINESS_ID`, separados por coma (máx. 16; se comparan en minúsculas contra el correo **verificado** por Google). Debe ser igual en api y worker. |
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
@@ -892,7 +897,7 @@ obligatoria en cualquier despliegue con operadoras.
 
 - Dominio puro: `packages/domain/src/app/` (sesión, OTP, dispositivo, evento,
   mensaje de chat).
-- Puertos: `AppSessionStore`, `OtpStore`/`OtpSender`, `DeviceStore`/`PushSender`,
+- Puertos: `AppSessionStore`, `OtpStore`, `DeviceStore`/`PushSender`,
   `EventOutbox`, `ChatHistoryStore` en `packages/application/src/ports/`, con
   fakes en memoria en `src/testing/memory.ts`.
 - HTTP: `apps/api/src/http/v1/`. Un archivo por recurso en `routes/`, cada uno con

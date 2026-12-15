@@ -15,14 +15,12 @@ import type { OtpStore } from "../ports/otp-store.js";
 type OtpRow = {
   requestId: string;
   phone: string;
-  status: "queued" | "processing" | "issued" | "used";
+  status: "queued" | "issued" | "used";
   createdAt: number;
   codeHash?: string;
   expiresAt?: number;
   attempts: number;
 };
-
-const CLAIM_MS = 60_000;
 
 export function memoryOtp(): OtpStore & { rows: Map<string, OtpRow> } {
   const rows = new Map<string, OtpRow>();
@@ -46,19 +44,11 @@ export function memoryOtp(): OtpStore & { rows: Map<string, OtpRow> } {
       });
       return { status: "queued", requestId };
     },
-    async claim(now) {
-      for (const r of rows.values())
-        if (r.status === "queued" && now.getTime() - r.createdAt < CLAIM_MS) {
-          r.status = "processing";
-          return { requestId: r.requestId, phone: r.phone };
-        }
-      return null;
-    },
     async issue(requestId, codeHash, now, expiresAt) {
       const r = [...rows.values()].find((x) => x.requestId === requestId);
       if (
         !r ||
-        (r.status !== "queued" && r.status !== "processing") ||
+        r.status !== "queued" ||
         expiresAt.getTime() - now.getTime() > OTP_MS ||
         expiresAt <= now
       )

@@ -12,7 +12,6 @@ export {
   type AppSession,
   type AppSessionScope,
   type Attendance,
-  BUSINESS_SESSION_MS,
   CHAT_CLIENT_ID_MAX,
   CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
@@ -28,7 +27,6 @@ export {
   isAppEventType,
   isTemplateName,
   type JobOutcome,
-  LOGIN_LINK_MS,
   moneyMinor,
   type NotificationPreferences,
   OTP_LENGTH,
@@ -130,10 +128,7 @@ export type {
   BankRegistrationStore,
 } from "./ports/bank-registration.js";
 // Puertos.
-export type {
-  BusinessAuthStore,
-  BusinessUsage,
-} from "./ports/business-auth-store.js";
+export type { BusinessAuthStore } from "./ports/business-auth-store.js";
 // API v1: planes, cobros y agenda de la app y el dashboard.
 export type {
   ChargeRequest,
@@ -190,11 +185,10 @@ export type {
   OperatorCommand,
   OperatorMessage,
 } from "./ports/operator-chat-store.js";
-export { isCepDocument, WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
+export { WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
 export type {
   OtpCheck,
   OtpRequest,
-  OtpSender,
   OtpStore,
 } from "./ports/otp-store.js";
 // API v1: pacientes, pagos verificados y perfil (app y dashboard).
@@ -281,7 +275,6 @@ export {
 export {
   type AppIdentity,
   appTokenDigest,
-  deliverNextOtp,
   exchangeGoogleCode,
   type GoogleExchangeDeps,
   type IdentityDeps,
@@ -412,16 +405,14 @@ export {
 } from "./use-cases/bank-registration.js";
 export {
   accessToken,
+  CONNECT_FROM_SETTINGS,
   type ConnectionTenant,
-  completeConnection,
   connectionAad,
   describeConnections,
   disconnect,
   finishConnection,
   hashSecret,
   isLinkSecret,
-  requestConnection,
-  startConnection,
 } from "./use-cases/connections.js";
 export {
   isPlanPrompt,
@@ -475,7 +466,6 @@ export {
   panelPatient,
 } from "./use-cases/panel.js";
 export {
-  connectFromSession,
   forgetPanelFact,
   isPanelProvider,
   listPanelMemory,
@@ -523,10 +513,7 @@ export {
   planFromMessage,
   planIdFor,
 } from "./use-cases/plan-from-message.js";
-export {
-  CEP_NEEDS_SESSION,
-  processNextOperatorCommand,
-} from "./use-cases/process-next-operator-command.js";
+export { processNextOperatorCommand } from "./use-cases/process-next-operator-command.js";
 export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";

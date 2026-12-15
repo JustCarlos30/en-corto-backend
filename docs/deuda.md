@@ -17,9 +17,8 @@ publicado en `/app/`.
 | Qué | Por qué sigue | Se retira cuando |
 | --- | --- | --- |
 | Respuesta «la app está en…» una vez cada 24 h (`process-next-operator-command.ts`, `operator_chat_pointers`) | Es el comportamiento elegido para quien le escribe al número | No se retira |
-| Adjuntar el XML del CEP por WhatsApp (documento con pie `CEP <id>`; `kapso-webhook.ts`, `apps/worker/src/payments/flows.ts` `evidence`, `cep-evidence.ts`) | No hay subida de CEP en `/v1`; es la única vía para adjuntar esa evidencia. Exige, como antes, una sesión web vigente de la operadora (la cookie de Entrar con Google; antes también valía «Entrar») | Exista `POST /v1/charges/{id}/evidence` (o similar) en la app y el dashboard |
 | «¡Ya cayó!» por plantilla (`KAPSO_TEMPLATE_YA_CAYO`) | Plantilla aprobada; no depende de la ventana de 24 h. No sale a quien entró solo con Google (sin teléfono, D19) | No se retira |
-| Código de acceso por WhatsApp (`POST /v1/auth/otp`, `KAPSO_TEMPLATE_OTP`, `deliverNextOtp` del worker) | Desde D19 solo existe en preview (E2E del repo padre con `testCode`); en live responde 410 `otp_disabled` y el worker no recibe pedidos | El E2E del padre entre con otra vía de prueba |
+| Código de acceso de preview (`POST /v1/auth/otp` y `/otp/verify` con `testCode`, `app_otp`, `APP_OTP_SECRET` en el api, topes `otp.*`) | Solo existe en preview: el E2E del repo padre entra así. En live responde 410 `otp_disabled`. El envío real por WhatsApp (paso del worker, remitente de Kapso, `KAPSO_TEMPLATE_OTP`) ya se borró | El E2E del padre entre con otra vía de prueba |
 
 ## Deprecado que sigue vivo
 
@@ -27,12 +26,17 @@ publicado en `/app/`.
 | --- | --- | --- |
 | `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada; quitarla obliga a montar `/v1` siempre (ver abajo) | Producción corre `API_V1=on` de forma estable |
 | Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
-| `GET /auth/me` | Lo usan como sonda de la cookie las pruebas del api y el e2e del repo padre (`testing/e2e/business-access.mjs`); el dashboard no lo llama | El e2e del padre deje de usarlo |
-| A nivel de adaptador, sin uso en producción: `OperatorChatStore.signOut`, `templateUsage`/`usage` de la conexión, decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`) | La suite de seguridad de Mongo (`operator-chat.test.ts`, CybOps) y el decodificador los cubren; el webhook sigue decodificando para saber quién escribe | Se reescriba el decodificador para devolver solo remitente y CEP |
-| Ramas de medios (audio, imagen) del intérprete (`apps/worker/src/payments/interpret.ts`) | El chat de la app solo manda texto; esas ramas venían del WhatsApp | El chat de la app acepte adjuntos, o se borren |
+| Decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`, `Operation` `kind: "media"`) | El webhook decodifica para saber quién escribe; el resultado siempre se vuelve el aviso «la app está en…» (D16). `OperatorChatStore.signOut`, `templateUsage`/`usage` y `createLoginDecoder` ya se borraron | Se reescriba el decodificador para devolver solo el remitente |
+| Imagen en el adaptador LLM (`propose(…, image)`, `plan({ image })`) y origen `media` de los planes | Ningún caller pasa imagen desde que el intérprete solo lee texto. El origen `media` además sostiene la regla de `Mensaje` («rechazado si llegó en medios», D17), así que no se tocó | El chat de la app acepte adjuntos, o se borre junto con la regla, con pruebas |
 
 `/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
-pruebas que lo fijan.
+pruebas que lo fijan. Tampoco `/auth/me`, `/auth/logout` (cookie), `/conectar`,
+`/conectar.js` ni `POST /oauth/start`: `/v1` solo acepta bearer.
+
+| Lo que deben seguir otros repos | Qué cambia |
+| --- | --- |
+| Dashboard (PR #13) | Borrar el «modo cookie» (`cookieSession.ts`, `cookieCapable`/`mode: "cookie"` en `AuthProvider`, ramas en `calendar.tsx` y `Ajustes.tsx`, `cookieLogouts` del mock): `GET /v1/me` con cookie ya es 401 y `POST /auth/logout` 404. El dashboard desplegado antes de #13 depende de la cookie: desplegar este backend junto con #13 |
+| E2E del repo padre | `testing/e2e/operator-pointer.mjs` espera 401 de `GET /auth/me`; ahora es 404 |
 
 ## Colecciones y variables que quedan huérfanas
 
@@ -40,8 +44,8 @@ No se borró ningún dato ni hay migraciones destructivas.
 
 | Qué | Estado |
 | --- | --- |
-| `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…» y CEP) y la cola del chat de la app (`channel: "app"`). Los documentos viejos con texto u operación se purgan solos (`purgeAt`) |
-| `business_auth_requests` | Sigue en uso: sesiones de cookie de Entrar con Google. Ya no se crean sesiones por «Entrar» de WhatsApp |
+| `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…») y la cola del chat de la app (`channel: "app"`). Lo de WhatsApp ya no guarda operación ni `grantId`; los documentos viejos se purgan solos (`purgeAt`) |
+| `business_auth_requests` | Ya no se usa: la sesión web por cookie (8 h), `/auth/me`, `/auth/logout` (cookie), `/conectar` y `POST /oauth/start` se borraron. El api y el worker ya no la leen ni le crean índices; los documentos viejos quedan (sesiones vencidas). Infra puede quitar los permisos y, cuando quiera, borrar la colección. `business_exchange_limits` (topes `AUTH_EXCHANGE_PER_*`) sigue en uso: limita los regresos de Entrar con Google |
 | `web_login_requests` | Sigue en uso: `state`/PKCE de Entrar con Google y códigos de canje (`kind: "exchange"`, D19), TTL corto. Los enlaces viejos de «Vincular Google» (`kind: "link"`) ya no se leen y se purgan solos |
 | `web_identities` | Sigue en uso para las identidades activas. Ya no se crean vinculaciones `pending`; las que hubiera de antes vencen solas (`expiresAt`) |
 | Variable `OPERATOR_WHATSAPP` | Ya no se lee (no estaba en `en-corto-infra`) |
@@ -50,7 +54,7 @@ No se borró ningún dato ni hay migraciones destructivas.
 ## Qué implicaría quitar `API_V1`
 
 - `/v1` se montaría siempre: el api leería `readApiV1Config` en cada arranque
-  (`APP_OTP_SECRET`, `API_CORS_ORIGINS`, `KAPSO_TEMPLATE_OTP` en live, etc.) y el
+  (`APP_OTP_SECRET`, `API_CORS_ORIGINS`, etc.) y el
   worker `readWorkerV1Config` (outbox, push). Sin esas variables no arrancaría.
 - El arranque tolerante (`v1Unavailable`/`v1StartupFailure`) dejaría de ser
   opcional: un fallo de Mongo en las colecciones de v1 tumbaría el api.
@@ -69,9 +73,9 @@ Severidad: **alta** (puede fallarle a alguien en producción), **media**
 | Una operadora fija por teléfono (`BUSINESS_OPERATOR_PHONES`) sin identidad de Google ya vinculada no puede entrar en live: Google solo la reconoce si su correo está en `BUSINESS_OPERATOR_EMAILS`, y eso crea otra operadora (otro `operatorId`, sin teléfono), no la del teléfono. Tampoco hay forma de que una cuenta abierta con Google agregue un teléfono (para «¡Ya cayó!» por WhatsApp) | `packages/application/src/use-cases/web-login.ts`, `apps/api/src/http/v1/compose/auth.ts` | media | Vincular Google a una operadora existente desde una sesión v1, y teléfono de contacto en el perfil |
 | La app recibe el código por el esquema propio `encorto://login`: otra app que registre el mismo esquema y empiece ella misma el viaje con su reto podría quedarse con una sesión si la persona elige su cuenta en Google (D19) | `apps/api/src/http/routes/login.ts` | media | App Links / Universal Links (`https://…/login/app`) con `assetlinks.json` y `apple-app-site-association` |
 | Tampoco hay forma de desvincular una cuenta de Google: «Desvincular Google» era por WhatsApp. Una identidad activa sigue sirviendo hasta que se quite a mano en `web_identities` | `packages/application/src/ports/web-login.ts` | media | Endpoint en `/v1` para desvincular (junto con el de vincular) |
-| Adjuntar CEP solo por WhatsApp y solo con cookie de Google vigente; con sesión de la app (OTP) no basta | `apps/api/src/http/routes/kapso-webhook.ts`, `packages/application/src/use-cases/process-next-operator-command.ts` | media | Endpoint de evidencia en `/v1` |
+| No hay forma de adjuntar el XML del CEP: se entraba por WhatsApp con la cookie del panel y las dos cosas se retiraron. Se borró todo lo que solo servía a eso (validador `@encorto/adapter-cep`, `cep-evidence.ts`, `PaymentStore.evidenceEvent`, descarga de medios de Kapso, `PAYMENT_RECEIVER_*`, `CEP_BANK_NAMES`, `KAPSO_MEDIA_HOSTS`). `evidence` se sigue leyendo en los cobros que ya lo tenían | `docs/api/openapi.yaml` (`Payment.evidence`) | media | Endpoint en `/v1` (p. ej. `POST /v1/charges/{id}/evidence`) que encole la validación para el worker (el api no escribe cobros); `PaymentStore.attachEvidence` se conservó (lo usa el E2E del padre y lo usará ese endpoint); recuperar el validador y `attachCepEvidence` del historial de git (commit «quitar el cep por whatsapp») |
 | El e2e del repo padre (`node scripts/e2e/run.mjs --all`) usa «Entrar», «Salir», «Recordatorio», «Confirmación», «Uso» y cobros por el chat de WhatsApp; `testing/e2e/business-access.mjs` lleva la única cobertura e2e de pagos, webhook de pey, conciliación, «¡Ya cayó!» y BAJA | `en-corto/testing/e2e/business-access.mjs`, `support/operator-chat.mjs`, `scripts/e2e/run.mjs` | alta (bloquea el merge) | Reescribir esos flujos sobre `/v1` (planes `chargeNew`, `move`, `message`) y probar la respuesta «la app está en…» |
-| Los `timeoutMS` de las colecciones no hacen nada: el driver `mongodb@7` avisa «timeoutMS is a deprecated option: timeoutMS has no effect» | `packages/adapters/mongo/src/**` (unas 110 apariciones, p. ej. `app/limiter.ts:30`, `chat/history.ts:34`) | media | Quitar la opción o pasar a `maxTimeMS`/timeouts del cliente, y probar que las consultas lentas sí se cortan |
+| No hay tope por operación en Mongo: el `timeoutMS` (sin efecto en `mongodb@7`, solo imprimía el aviso «timeoutMS has no effect» al arrancar) se quitó tal cual. Siguen los del cliente: `serverSelectionTimeoutMS`, `connectTimeoutMS` y `socketTimeoutMS` de 2 s | `packages/adapters/mongo/src/live-mongo.ts` | baja | Si hace falta cortar consultas lentas en el servidor, `maxTimeMS` por operación, con prueba |
 | Al mover una cita no se borra el evento viejo del calendario; solo se crea el nuevo y se le pide a la operadora que borre el anterior | `packages/application/src/use-cases/operator-move.ts:134`, puerto `CalendarWriter` sin borrar | media | Guardar el id del evento al crearlo y añadir `deleteEvent` al MCP de Calendar |
 | Fuera de la ventana de 24 h no hay plantilla para avisar al paciente de un cambio de cita: el aviso no sale | `packages/application/src/use-cases/operator-move.ts:151` | media | Plantilla aprobada de «cambio de cita» en Kapso y usarla cuando la ventana esté cerrada |
 | La ventana de 24 h solo se registra si el paciente tiene una cita abierta: un paciente sin flujo activo nunca abre ventana, así que `Mensaje` y el aviso al mover fallan aunque haya escrito | `apps/api/src/http/routes/kapso-webhook.ts:30`, `packages/adapters/mongo/src/connect.ts` (`flow.step` abierto) | media | Registrar el último entrante de cualquier número conocido del consultorio, aunque no se enrute al flujo |

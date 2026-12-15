@@ -2,9 +2,9 @@
 //
 // - Una app OAuth por proveedor (secreto en Secret Manager); una conexión por
 //   empresa + modo + proveedor, con el refresh token cifrado por KMS.
-// - El enlace de WhatsApp solo funciona en el navegador donde la operadora ya
-//   entró (sesión de ADR 0002) y una sola vez; el regreso del proveedor exige
-//   `state` + cookie de vínculo + PKCE.
+// - Se conecta desde la app o el dashboard con bearer (DECISIONS.md D8): la
+//   solicitud se ata a la operadora y a su sesión; el regreso del proveedor
+//   exige `state` + PKCE y el canje, `ticket` + `binding` de esa sesión.
 // - El token nunca llega al LLM: las conexiones se exponen como skills de
 //   solo lectura.
 
@@ -15,7 +15,7 @@ export type ConnectionProvider =
 export const providerLabel = (p: ConnectionProvider) =>
   Object.entries(CONNECTION_PROVIDERS).find(([, v]) => v === p)?.[0] ?? p;
 
-/** Vigencia del enlace `Conectar` y de la ida y vuelta con el proveedor. */
+/** Vigencia de la solicitud de un uso y de la ida y vuelta con el proveedor. */
 export const CONNECTION_LINK_MS = 600_000;
 
 export type Sealed = { ciphertext: string; key: string };
@@ -45,7 +45,7 @@ export type ConnectionSummary = {
 export type StoredConnection = ConnectionSummary & { refreshToken?: Sealed };
 
 export interface ConnectionStore {
-  /** Emite un enlace de un solo uso (solo se guarda su hash). */
+  /** Emite una solicitud de un solo uso (solo se guarda su hash). */
   issue(
     request: {
       tokenHash: string;
@@ -57,8 +57,7 @@ export interface ConnectionStore {
   ): Promise<void>;
   /**
    * issued → started, solo para la misma operadora y antes de vencer. Con
-   * `sessionId` y `returnTo` es una solicitud de la app o el dashboard con
-   * bearer (DECISIONS.md, D8): no se completa con cookie, sino con
+   * `sessionId` y `returnTo` (DECISIONS.md, D8) se completa con
    * `ConnectionReturnStore`.
    */
   start(
@@ -73,19 +72,6 @@ export interface ConnectionStore {
     },
     now: Date,
   ): Promise<{ provider: ConnectionProvider } | null>;
-  /**
-   * started → done con state + cookie de vínculo; devuelve el verificador
-   * PKCE. Nunca completa una solicitud con `returnTo` (las de bearer).
-   */
-  complete(
-    stateHash: string,
-    bindingHash: string,
-    now: Date,
-  ): Promise<{
-    operatorId: string;
-    provider: ConnectionProvider;
-    verifier: string;
-  } | null>;
   save(connection: StoredConnection): Promise<void>;
   get(provider: ConnectionProvider): Promise<StoredConnection | null>;
   rotate(provider: ConnectionProvider, refreshToken: Sealed): Promise<void>;

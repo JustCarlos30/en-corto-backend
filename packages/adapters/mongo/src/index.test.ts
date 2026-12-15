@@ -77,7 +77,6 @@ describe("Mongo store driver contract", () => {
       serverSelectionTimeoutMS: 2_000,
       connectTimeoutMS: 2_000,
       socketTimeoutMS: 2_000,
-      timeoutMS: 2_000,
     });
     await close();
     expect(fake.close).toHaveBeenCalledTimes(1);
@@ -353,34 +352,5 @@ describe("Mongo store driver contract", () => {
         .get("template_jobs")
         ?.documents.find((doc) => doc._id === "foreign")?.status,
     ).toBe("queued");
-    fake
-      .collection("tenant_test_replies")
-      .documents.push(
-        { businessId: "a", mode: "live" },
-        { businessId: "b", mode: "live" },
-        { businessId: "a", mode: "preview" },
-        { businessId: "a", mode: "live" },
-      );
-    fake.collection("test_replies").documents.push({}, { businessId: "a" });
-    expect(await a.usage()).toEqual({
-      templateRequests: 1,
-      acceptedTemplates: 1,
-      replies: 2,
-    });
-    expect(await b.usage()).toEqual({
-      templateRequests: 1,
-      acceptedTemplates: 0,
-      replies: 1,
-    });
-    expect(await preview.usage()).toEqual({
-      templateRequests: 1,
-      acceptedTemplates: 0,
-      replies: 1,
-    });
-    expect(await lab.usage()).toEqual({
-      templateRequests: 1,
-      acceptedTemplates: 0,
-      replies: 1,
-    });
   });
 });

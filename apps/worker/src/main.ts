@@ -1,8 +1,6 @@
-import { createCepVerifier } from "@encorto/adapter-cep";
 import {
   createKapsoPatientSender,
   createKapsoTemplateSender,
-  createMediaDownloader,
   operatorDirectory,
 } from "@encorto/adapter-kapso";
 import { createProposalInterpreter } from "@encorto/adapter-llm";
@@ -26,7 +24,6 @@ import {
   readWorkerV1Config,
 } from "@encorto/config";
 import { createOperatorReply } from "./business-access.js";
-import { composeOtpDelivery } from "./compose/app-auth.js";
 import { composeBankRegistration } from "./compose/bank.js";
 import { composeAppChat } from "./compose/chat.js";
 import {
@@ -45,7 +42,7 @@ import { templatesEnabled } from "./tasks/templates.js";
 
 type WorkerConfig = ReturnType<typeof readWorkerConfig>;
 
-// Construye los adapters de pagos (PEY, LLM, medios, CEP, recordatorios).
+// Construye los adapters de pagos (PEY, LLM, recordatorios).
 function paymentFlows(
   cfg: WorkerConfig,
   store: PaymentStore,
@@ -80,15 +77,8 @@ function paymentFlows(
           })
         : createPreviewPeyGateway(),
     llm: config.llm ? createProposalInterpreter(config.llm) : undefined,
-    download: createMediaDownloader({
-      apiKey: kapsoApiKey,
-      phoneNumberId: business.phoneNumberId,
-      hosts: config.mediaHosts,
-    }),
-    verifyCep: createCepVerifier(),
     simulated: cfg.mode === "preview",
     reminderTemplate: config.reminderTemplate,
-    cep: config.cep,
     sendReminder: async (phone) => {
       if (!config.reminderTemplate || !kapsoApiKey) return false;
       const sender = createKapsoTemplateSender({
@@ -148,9 +138,6 @@ async function main() {
       cfg.mode === "live" && cfg.kapso
         ? createKapsoTemplateSender(cfg.kapso)
         : null;
-    // La sesión del chat y la web comparten business_auth_requests: el
-    // almacén abre sus índices aunque el worker ya no emite enlaces.
-    business && (await mongo.openBusinessAuthStore());
     // Prospectos y cuentas propias (ADR 0017).
     const accounts = business?.signup
       ? await mongo.openAccountStore()
@@ -195,7 +182,7 @@ async function main() {
         phoneOf: async (id) =>
           registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
       });
-    // ── API v1: outbox de eventos, push, «¡Ya cayó!», chat y códigos ──
+    // ── API v1: outbox de eventos, push, «¡Ya cayó!» y chat ──
     const outbox = v1 && business ? await mongo.openEventOutbox() : undefined;
     const yaCayo =
       v1 && business
@@ -246,23 +233,19 @@ async function main() {
         : undefined;
     const platformAssistant =
       cfg.payments && business ? await mongo.openAssistantStore() : undefined;
-    // Los enlaces de Conectar viven en la plataforma; cada consultorio guarda
-    // sus propias conexiones (ADR 0017 y 0018).
+    // Conexiones de la plataforma (operadoras fijas); cada cuenta propia
+    // guarda las suyas en su consultorio (ADR 0017 y 0018).
     const connectionRequests =
       business && cfg.connections
         ? await mongo.openConnectionStore()
         : undefined;
-    // Las desconexiones pedidas desde el panel web (solo la plataforma tiene
-    // panel) se atienden aquí: el worker es el único que descifra el token.
+    // Las desconexiones pedidas desde /v1 se atienden aquí: el worker es el
+    // único que descifra el token.
     const platformConnections =
       business && cfg.connections && connectionRequests
         ? createConnectionFlows(
             cfg.connections,
-            {
-              requests: connectionRequests,
-              connections: connectionRequests,
-              queue: connectionRequests,
-            },
+            { connections: connectionRequests, queue: connectionRequests },
             business,
             cfg.mode,
           )
@@ -318,7 +301,7 @@ async function main() {
           const own = await mongo.forBusiness(businessId).openConnectionStore();
           return createConnectionFlows(
             cfg.connections,
-            { requests: connectionRequests, connections: own, queue: own },
+            { connections: own, queue: own },
             { businessId, origin: business.origin },
             cfg.mode,
           );
@@ -368,15 +351,6 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
-    // XML del CEP por WhatsApp, también ruteado al consultorio de la operadora.
-    const evidence =
-      payments &&
-      (async (task: ChatTask, allowed: () => Promise<boolean>) => {
-        const businessId = registry?.get(task.operatorId)?.businessId;
-        return businessId
-          ? (await tenantFlows(businessId)).evidence(task, allowed)
-          : payments.evidence(task, allowed);
-      });
     // Chat de la app (D6): el asistente de la operadora vive aquí.
     const appChat =
       v1 && business && outbox
@@ -403,21 +377,6 @@ async function main() {
             onError: () => console.error("Push failed"),
           })
         : undefined;
-    // Códigos para entrar a la app (D2): solo en live con plantilla aprobada.
-    const processOtp = v1
-      ? await composeOtpDelivery({
-          mongo,
-          mode: cfg.mode,
-          business:
-            business && "apiKey" in business
-              ? {
-                  phoneNumberId: business.phoneNumberId,
-                  apiKey: business.apiKey,
-                }
-              : undefined,
-          config: v1,
-        })
-      : undefined;
     const maintain =
       payments &&
       (async () => {
@@ -472,14 +431,12 @@ async function main() {
                   : Promise.resolve(false),
               operator: operatorPointer(business.origin),
               stranger: strangerPointer,
-              ...(evidence ? { evidence } : {}),
             }),
           }
         : {}),
       ...(maintain ? { processPayments: maintain } : {}),
       ...(appChat ? { processAppChat: appChat.processAppChat } : {}),
       ...(processPush ? { processPush } : {}),
-      ...(processOtp ? { processOtp } : {}),
       ...(bank ? { processBanks: bank.processBanks } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,
