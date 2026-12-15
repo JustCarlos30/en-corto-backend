@@ -1,6 +1,7 @@
 import { brandMark, portalHead } from "./portal-theme.js";
 
-// /vincular (ADR 0020): el enlace de «Vincular Google» que llega por WhatsApp.
+// /vincular (ADR 0020): el enlace de «Vincular Google» que da el chat de la app.
+// Falta confirmar el vínculo fuera de WhatsApp (docs/deuda.md).
 // Igual que /conectar: el secreto viaja en el fragmento, se borra de la barra
 // antes de cualquier petición y solo sale por POST del mismo origen. Con él,
 // el servidor manda a Google; la vinculación queda pendiente de su Sí.
@@ -21,7 +22,7 @@ history.replaceState(null, "", location.pathname);
 document.addEventListener("DOMContentLoaded", () => {
   const status = document.getElementById("status");
   const go = document.getElementById("go");
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) { token = ""; status.textContent = "Enlace incompleto. Escribe Vincular Google en WhatsApp para pedir otro."; return; }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) { token = ""; status.textContent = "Enlace incompleto. Pide otro con «Vincular Google» en el chat de la app."; return; }
   go.hidden = false;
   status.textContent = "Pulsa Continuar y elige tu cuenta de Google.";
   go.addEventListener("click", async () => {
@@ -34,7 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
         go.disabled = false;
         return;
       }
-      if (result.status === 410 || result.status === 400) { token = ""; go.hidden = true; status.textContent = "El enlace venció o ya se usó. Escribe Vincular Google en WhatsApp para pedir otro."; return; }
+      if (result.status === 410 || result.status === 400) { token = ""; go.hidden = true; status.textContent = "El enlace venció o ya se usó. Pide otro con «Vincular Google» en el chat de la app."; return; }
       if (!result.ok) throw new Error();
       token = "";
       const { url } = await result.json();

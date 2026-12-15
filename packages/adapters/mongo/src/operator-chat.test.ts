@@ -388,15 +388,11 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
     expect(await store.claim(later(301_000))).toBeNull();
   });
 
-  it("claims only the requested queued template id using the connected tenant jobs collection", async () => {
+  it("requires a business scope and reuses the connected operator chat store", async () => {
     const connectionUri = new URL(uri as string);
     connectionUri.pathname = `/${db.databaseName}`;
     const connection = await connectTemplateStore(connectionUri.toString(), {
       businessId: "a",
-      mode: "preview",
-    });
-    const other = await connectTemplateStore(connectionUri.toString(), {
-      businessId: "b",
       mode: "preview",
     });
     const unscoped = await connectTemplateStore(connectionUri.toString());
@@ -404,45 +400,11 @@ describe.skipIf(!uri)("operator chat against real Mongo", () => {
       await expect(unscoped.openOperatorChatStore()).rejects.toThrow(
         "Business scope required",
       );
-      expect(
-        await unscoped.claimChatTemplateById("first", now.toISOString()),
-      ).toBeNull();
-      for (const id of ["first", "requested"])
-        await connection.store.insert({
-          id,
-          template: "recordatorio",
-          mode: "preview",
-          status: "queued",
-          createdAt: now.toISOString(),
-          updatedAt: now.toISOString(),
-        });
-      expect(
-        await other.claimChatTemplateById("requested", now.toISOString()),
-      ).toBeNull();
-      expect(
-        await connection.claimChatTemplateById("missing", now.toISOString()),
-      ).toBeNull();
-      const results = await Promise.all(
-        Array.from({ length: 8 }, () =>
-          connection.claimChatTemplateById("requested", now.toISOString()),
-        ),
-      );
-      expect(results.filter(Boolean)).toHaveLength(1);
-      expect(results.find(Boolean)).toMatchObject({
-        id: "requested",
-        status: "processing",
-      });
-      expect(await connection.store.get("first")).toMatchObject({
-        status: "queued",
-      });
-      expect(
-        await connection.claimChatTemplateById("requested", now.toISOString()),
-      ).toBeNull();
       expect(await connection.openOperatorChatStore()).toBe(
         await connection.openOperatorChatStore(),
       );
     } finally {
-      await Promise.all([connection.close(), other.close(), unscoped.close()]);
+      await Promise.all([connection.close(), unscoped.close()]);
     }
   });
 });

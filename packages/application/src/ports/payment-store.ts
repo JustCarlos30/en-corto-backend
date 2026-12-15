@@ -101,19 +101,18 @@ export interface PaymentStore {
    */
   notification(now: Date): Promise<Charge | null>;
   /**
-   * Reclama un «¡Ya cayó!» que esperaba a WhatsApp (`pending` → `sending`)
-   * solo si su operadora ya tiene una sesión «Entrar» vigente.
+   * Reclama un «¡Ya cayó!» que quedó `pending` (`pending` → `sending`) solo
+   * si su operadora tiene una sesión vigente; el worker lo cierra.
    */
   pendingNotification(now: Date): Promise<Charge | null>;
   /**
-   * Cierra el aviso reclamado: `pending` lo deja esperando el próximo
-   * «Entrar»; `queued` lo devuelve para reintentar (el evento no salió).
+   * Cierra el aviso reclamado: `pending` lo deja sin canal; `queued` lo
+   * devuelve para reintentar (el evento no salió).
    */
   finishNotification(
     id: string,
     status: "accepted" | "unknown" | "pending" | "queued",
   ): Promise<void>;
-  canNotify(operatorId: string, now: Date): Promise<boolean>;
   scheduleReminder(id: string, at: string): Promise<boolean>;
   reminders(now: Date): Promise<Charge[]>;
   claimReminder(id: string, now: Date): Promise<boolean>;

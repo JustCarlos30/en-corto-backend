@@ -14,15 +14,12 @@ export async function runPaymentMaintenance(d: {
   gateway: PaymentGateway;
   now: () => Date;
   hasOperator: (id: string) => boolean;
-  notify: (operatorId: string, id: string, text: string) => Promise<void>;
   remind: (phone: string) => Promise<boolean>;
   simulated: boolean;
   /** Outbox del consultorio: `charge.updated` y `payment.verified` (D4, D7). */
   events?: PaymentEvents;
-  /** «¡Ya cayó!» por plantilla aprobada cuando no hay sesión de WhatsApp. */
+  /** «¡Ya cayó!» por plantilla aprobada (aviso opcional, además del push). */
   template?: YaCayoTemplate;
-  /** OPERATOR_WHATSAPP=pointer: «¡Ya cayó!» sin texto libre (ver payment-notices). */
-  pointer?: boolean;
 }): Promise<void> {
   await reconcilePayment(d.store, d.gateway, d.now());
   for (const charge of await d.store.expiring(d.now())) {

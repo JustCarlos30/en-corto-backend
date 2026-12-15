@@ -3,9 +3,7 @@ import {
   createKapsoPatientSender,
   createKapsoTemplateSender,
   createMediaDownloader,
-  kapsoChatScope,
   operatorDirectory,
-  sendKapsoTyping,
 } from "@encorto/adapter-kapso";
 import { createProposalInterpreter } from "@encorto/adapter-llm";
 import { connectTemplateStore } from "@encorto/adapter-mongo";
@@ -15,20 +13,15 @@ import {
 } from "@encorto/adapter-pey";
 import type { ChatTask } from "@encorto/application";
 import {
-  answerProspect,
   createOperatorRegistry,
-  handleWebLogin,
-  isWebLoginOperation,
   operatorPointer,
   type PaymentStore,
   POINTER_WINDOW_MS,
   requestGoogleLink,
-  sendNextGoogleLinkPrompt,
   strangerPointer,
 } from "@encorto/application";
 import {
   readBankRegistration,
-  readOperatorWhatsApp,
   readWorkerConfig,
   readWorkerV1Config,
 } from "@encorto/config";
@@ -59,7 +52,6 @@ type WorkerConfig = ReturnType<typeof readWorkerConfig>;
 function paymentFlows(
   cfg: WorkerConfig,
   store: PaymentStore,
-  notify: (operatorId: string, id: string, text: string) => Promise<void>,
   hasOperator: (id: string) => boolean,
   extras: Pick<
     PaymentPorts,
@@ -70,7 +62,6 @@ function paymentFlows(
     | "yaCayoTemplate"
     | "chargeUpdated"
     | "chargeRequests"
-    | "pointer"
     | "patientWindow"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
@@ -115,7 +106,6 @@ function paymentFlows(
       });
       return (await sender.send("recordatorio")).status === "accepted";
     },
-    notify,
     hasOperator,
     now: () => new Date(),
     ...extras,
@@ -144,9 +134,6 @@ async function main() {
   const v1Config = readWorkerV1Config(process.env);
   // Registro de la CLABE en pey (BANK_REGISTRATION, por omisión apagado).
   const bankConfig = readBankRegistration(process.env, cfg.mode);
-  // WhatsApp de la operadora: `full` (omisión) o `pointer` (solo pacientes:
-  // sin asistente por WhatsApp ni avisos de texto libre; todo va a la app).
-  const pointer = readOperatorWhatsApp(process.env) === "pointer";
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGTERM", stop);
@@ -305,7 +292,6 @@ async function main() {
         ? paymentFlows(
             cfg,
             platformStore,
-            reply,
             hasOperator,
             {
               ...(platformAssistant ? { assistant: platformAssistant } : {}),
@@ -314,7 +300,6 @@ async function main() {
                 : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(business.businessId, mongo, platformStore)),
-              ...(pointer ? { pointer } : {}),
               // Ventana de 24 h con los pacientes (pasos `Mensaje`, aviso al
               // mover una cita): mismo `patient_inbox` que llena el api.
               patientWindow: mongo.patientWindow(business.businessId),
@@ -353,7 +338,7 @@ async function main() {
     const tenants = new Map<string, Promise<Flows>>();
     const tenantFlows = (businessId: string) => {
       let flows = tenants.get(businessId);
-      if (!flows && reply) {
+      if (!flows) {
         const stores = mongo.forBusiness(businessId);
         flows = (async () => {
           const connections = await connectionsOf(businessId);
@@ -361,14 +346,12 @@ async function main() {
           return paymentFlows(
             cfg,
             store,
-            reply,
             hasOperator,
             {
               assistant: await stores.openAssistantStore(),
               ...(connections ? { connections } : {}),
               ...(linkGoogle ? { linkGoogle } : {}),
               ...(await v1Ports(businessId, stores, store)),
-              ...(pointer ? { pointer } : {}),
               patientWindow: mongo.patientWindow(businessId),
             },
             clinicOf,
@@ -391,8 +374,16 @@ async function main() {
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
       });
-    // Chat de la app (D6): mismo `operation`, sin envolver, para las tareas de
-    // la app; los turnos de WhatsApp también quedan en el historial.
+    // XML del CEP por WhatsApp, también ruteado al consultorio de la operadora.
+    const evidence =
+      payments &&
+      (async (task: ChatTask, allowed: () => Promise<boolean>) => {
+        const businessId = registry?.get(task.operatorId)?.businessId;
+        return businessId
+          ? (await tenantFlows(businessId)).evidence(task, allowed)
+          : payments.evidence(task, allowed);
+      });
+    // Chat de la app (D6): el asistente de la operadora vive aquí.
     const appChat =
       v1 && business && outbox
         ? composeAppChat({
@@ -405,10 +396,6 @@ async function main() {
             ...(rawOperation ? { operation: rawOperation } : {}),
           })
         : undefined;
-    const operation =
-      rawOperation && appChat
-        ? appChat.recordWhatsApp(rawOperation)
-        : rawOperation;
     // Push con Expo (D5) a los dispositivos de la operadora.
     const devices = outbox ? await mongo.openDeviceStore() : undefined;
     const processPush =
@@ -473,27 +460,6 @@ async function main() {
           await (await tenantFlows(id)).maintain();
         }
       });
-    const prospectPlanner = cfg.payments?.llm
-      ? createProposalInterpreter(cfg.payments.llm).plan
-      : undefined;
-    const prospect =
-      accounts && platformAssistant && business
-        ? (task: ChatTask) =>
-            answerProspect({
-              task,
-              accounts,
-              assistant: platformAssistant,
-              ...(prospectPlanner ? { planner: prospectPlanner } : {}),
-              now: new Date(),
-              // Activa al instante en este proceso, sin esperar al refresco.
-              onActivated: (account) => registry?.add(account),
-            })
-        : undefined;
-    const patientScope =
-      business && cfg.testRecipient
-        ? kapsoChatScope(business.phoneNumberId, cfg.testRecipient, cfg.mode)
-        : undefined;
-    const replies = patientScope ? await mongo.openReplyStore() : undefined;
     await runWorker({
       store: mongo.store,
       mode: cfg.mode,
@@ -503,73 +469,17 @@ async function main() {
         ? {
             processChat: createOperatorChatTask({
               chat,
-              ...(operation ? { operation } : {}),
-              ...(prospect ? { prospect } : {}),
-              mode: cfg.mode,
-              templates: mongo.store,
-              claimTemplate: mongo.claimChatTemplateById,
-              sender,
               hasOperator,
-              usage: mongo.usage,
-              ...(patientScope && replies
-                ? { patientReplies: { store: replies, scope: patientScope } }
-                : {}),
               reply,
               // Sin reserva atómica no se contesta nada (nunca un bucle).
-              ...(pointer
-                ? {
-                    pointer: {
-                      reserve: (id: string, now: Date) =>
-                        chat.reservePointer
-                          ? chat.reservePointer(id, now, POINTER_WINDOW_MS)
-                          : Promise.resolve(false),
-                      operator: operatorPointer(business.origin),
-                      stranger: strangerPointer,
-                    },
-                  }
-                : {}),
-              ...(webLogin
-                ? {
-                    webLogin: {
-                      panel: `${business.origin}/panel`,
-                      handle: async (task: ChatTask) =>
-                        isWebLoginOperation(task.operation)
-                          ? handleWebLogin({
-                              store: webLogin,
-                              operation: task.operation,
-                              operatorId: task.operatorId,
-                              origin: business.origin,
-                              now: new Date(),
-                            })
-                          : "Solicitud inválida.",
-                    },
-                  }
-                : {}),
-              ...(cfg.mode === "live" && "apiKey" in business && business.apiKey
-                ? {
-                    typing: async (task) => {
-                      if (task.waMessageId)
-                        await sendKapsoTyping(
-                          business.apiKey,
-                          business.phoneNumberId,
-                          task.waMessageId,
-                        );
-                    },
-                  }
-                : {}),
+              reserve: (id: string, now: Date) =>
+                chat.reservePointer
+                  ? chat.reservePointer(id, now, POINTER_WINDOW_MS)
+                  : Promise.resolve(false),
+              operator: operatorPointer(business.origin),
+              stranger: strangerPointer,
+              ...(evidence ? { evidence } : {}),
             }),
-          }
-        : {}),
-      // «Vincular Google» se confirma con «Sí vincular» por WhatsApp; en modo
-      // pointer esa respuesta ya no se atiende, así que no se pregunta.
-      ...(webLogin && reply && !pointer
-        ? {
-            processWebLogin: () =>
-              sendNextGoogleLinkPrompt({
-                store: webLogin,
-                send: reply,
-                now: new Date(),
-              }),
           }
         : {}),
       ...(maintain ? { processPayments: maintain } : {}),

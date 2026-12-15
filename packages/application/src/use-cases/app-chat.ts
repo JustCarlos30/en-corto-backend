@@ -3,8 +3,7 @@
 // mismas herramientas y la misma regla de que nada se ejecuta sin aprobar un
 // plan. Lo que cambia es el transporte: la respuesta va al historial y al
 // outbox de eventos, nunca a WhatsApp.
-import type { ChatChannel, ChatMessage } from "@encorto/domain";
-import type { Operation } from "../operations/operation.js";
+import type { ChatMessage } from "@encorto/domain";
 import type { AppChatQueue, AppChatTask } from "../ports/app-chat-queue.js";
 import type { ChatHistoryStore } from "../ports/chat-history-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
@@ -158,112 +157,6 @@ export async function processNextAppChatMessage(d: {
     // Una herramienta pudo haber escrito ya: nunca se vuelve a reclamar.
     await fail("unknown").catch(() => undefined);
     throw new Error("No se pudo completar el mensaje de la app");
-  }
-}
-
-/**
- * Envuelve la operación del chat de WhatsApp para que también quede en el
- * historial durable: la app muestra una sola conversación. La respuesta a
- * WhatsApp no cambia; un fallo del historial nunca impide responder.
- */
-export function withChatHistory(
-  operation: ChatOperation,
-  d: {
-    history: ChatHistoryStore;
-    events: EventOutbox;
-    /** Consultorio de la operadora; undefined = sin historial. */
-    businessOf: (operatorId: string) => string | undefined;
-    planInfo?: ChatPlanInfo;
-    now: () => Date;
-  },
-): ChatOperation {
-  return async (task, allowed) => {
-    const reply = await operation(task, allowed);
-    const businessId = d.businessOf(task.operatorId);
-    const said = task.operation ? historyText(task.operation) : null;
-    if (businessId && said && (await allowed().catch(() => false)))
-      await recordTurn(d, { ...task, businessId }, said, reply).catch(
-        () => undefined,
-      );
-    return reply;
-  };
-}
-
-async function recordTurn(
-  d: {
-    history: ChatHistoryStore;
-    events: EventOutbox;
-    planInfo?: ChatPlanInfo;
-    now: () => Date;
-  },
-  task: ChatTask & { businessId: string },
-  said: string,
-  reply: string,
-) {
-  const channel: ChatChannel = "whatsapp";
-  const base = {
-    businessId: task.businessId,
-    operatorId: task.operatorId,
-    channel,
-  };
-  const asked = await d.history.append(
-    { ...base, role: "operadora", text: said, at: d.now().toISOString() },
-    d.now(),
-  );
-  const planId = planIdFor(task.id);
-  const plan =
-    d.planInfo &&
-    (task.operation?.kind === "proposal" || task.operation?.kind === "media")
-      ? await d
-          .planInfo(task.businessId, task.operatorId, planId)
-          .catch(() => null)
-      : null;
-  const now = d.now();
-  const answered = await d.history.append(
-    {
-      ...base,
-      role: "asistente",
-      text: reply,
-      ...(plan ? { planId } : {}),
-      at: now.toISOString(),
-    },
-    now,
-  );
-  await publishMessage(d.events, asked, now);
-  await publishMessage(d.events, answered, now);
-  if (plan)
-    await publishPlan(
-      d.events,
-      { businessId: task.businessId, operatorId: task.operatorId },
-      planId,
-      plan,
-      now,
-    );
-}
-
-/**
- * Lo que se guarda de lo que escribió la operadora por WhatsApp. Solo su
- * texto: de un audio, foto o archivo queda el tipo, nunca la transcripción,
- * el pie ni el contenido (pueden ser de un paciente).
- */
-export function historyText(op: Operation): string | null {
-  switch (op.kind) {
-    case "proposal":
-      return op.text;
-    case "media":
-      return op.mediaType === "audio"
-        ? "(nota de voz)"
-        : op.mediaType === "image"
-          ? "(foto)"
-          : "(archivo)";
-    case "approvePlan":
-      return (
-        op.text ?? (op.items === "all" ? "Sí" : `Aprobar ${op.items.join(",")}`)
-      );
-    case "discardPlan":
-      return op.text ?? "No";
-    default:
-      return `(comando ${op.kind})`;
   }
 }
 

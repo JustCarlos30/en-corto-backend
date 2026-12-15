@@ -4,10 +4,7 @@ import {
   createLoginDecoder,
   createOperatorDecoder,
   operatorDirectory,
-  sendKapsoGoogleLink,
-  sendKapsoPlan,
   sendKapsoText,
-  sendKapsoTyping,
 } from "./index.js";
 
 const options = {
@@ -372,59 +369,6 @@ describe("operator text delivery (mock transport only)", () => {
       const message = createOperatorDecoder(options)(raw, signed(raw), now);
       expect(message?.waMessageId).toBe(kept ? id : undefined);
     }
-  });
-
-  it("typing indicator marks the message read and shows typing", async () => {
-    const transport = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", transport);
-    await sendKapsoTyping("k", options.phoneNumberId, "wamid.ABCDEFGH12");
-    expect(JSON.parse(transport.mock.calls[0]?.[1].body)).toEqual({
-      messaging_product: "whatsapp",
-      status: "read",
-      message_id: "wamid.ABCDEFGH12",
-      typing_indicator: { type: "text" },
-    });
-  });
-
-  it("a plan goes with exactly the Sí/No buttons; too long goes as plain text", async () => {
-    const transport = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", transport);
-    await sendKapsoPlan("k", options.phoneNumberId, "15555550100", "*Plan*");
-    await sendKapsoPlan(
-      "k",
-      options.phoneNumberId,
-      "15555550100",
-      "x".repeat(1025),
-    );
-    const [first, second] = transport.mock.calls.map(([, r]) =>
-      JSON.parse(r.body),
-    );
-    expect(first).toMatchObject({
-      type: "interactive",
-      interactive: { type: "button", body: { text: "*Plan*" } },
-    });
-    expect(
-      first.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual(["plan_si", "plan_no"]);
-    expect(second.type).toBe("text");
-    await sendKapsoGoogleLink(
-      "k",
-      options.phoneNumberId,
-      "15555550100",
-      "¿Vinculo?",
-    );
-    const google = JSON.parse(transport.mock.calls[2]?.[1].body);
-    expect(
-      google.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual(["google_si", "google_no"]);
   });
 
   it("sends one Spanish plain text request to fixed v24 with redirects disabled", async () => {

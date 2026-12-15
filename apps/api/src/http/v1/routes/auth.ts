@@ -192,7 +192,7 @@ const logout = operation<"phone">({
   path: "/auth/logout",
   auth: "phone",
   handler: async (ctx) => {
-    // Con la cookie del panel no hay sesión de la app que cerrar.
+    // Con la cookie de sesión del dashboard no hay sesión de la app que cerrar.
     if (ctx.caller.sessionId)
       await revokeAppSession(
         {

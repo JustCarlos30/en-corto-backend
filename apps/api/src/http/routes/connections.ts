@@ -37,7 +37,7 @@ function page(
 
 /**
  * Cookie que ata la ida y vuelta con el proveedor a este navegador. La usan
- * /oauth/start (enlace de WhatsApp) y el botón Conectar del panel.
+ * /oauth/start (enlace de un uso que entrega el asistente en la app).
  */
 export function oauthBinding(origin: string) {
   const secure = origin.startsWith("https:");
@@ -56,7 +56,6 @@ export function connectionsRoute(
   connections: Connections,
   sessions: Sessions,
   clock: Clock,
-  panel = false,
 ): Route {
   const { bindingName, bindingCookie } = oauthBinding(business.origin);
   return async (req, res, path) => {
@@ -133,7 +132,7 @@ export function connectionsRoute(
       page(
         res,
         result === "connected" ? 200 : 400,
-        connectResult(result, panel),
+        connectResult(result),
         bindingCookie("", 0),
       );
       return true;

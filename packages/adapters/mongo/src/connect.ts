@@ -8,7 +8,6 @@ import type {
   BusinessUsage,
   ChargeRequestQueue,
   ChargeRequestWorker,
-  ClaimChatTemplate,
   ConnectionCloseQueue,
   ConnectionReturnStore,
   ConnectionStore,
@@ -35,7 +34,7 @@ import { openPatientInbox, openPatientWindow } from "./patient-inbox.js";
 import { OPEN_STEPS } from "./payments/flow.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
-import { claimChatTemplateById, templateStore } from "./templates/store.js";
+import { templateStore } from "./templates/store.js";
 import { templateUsage } from "./templates/usage.js";
 import { openWebLoginStore } from "./web-login/store.js";
 
@@ -57,7 +56,6 @@ export async function connectTemplateStore(
     openReplyStore: () => Promise<TestReplyStore>;
     openBusinessAuthStore: () => Promise<BusinessAuthStore>;
     openOperatorChatStore: () => Promise<OperatorChatStore>;
-    claimChatTemplateById: ClaimChatTemplate;
     usage: () => Promise<BusinessUsage>;
     close: () => Promise<void>;
     openPaymentStore: () => Promise<PaymentStore>;
@@ -312,10 +310,6 @@ export async function connectTemplateStore(
         return stores;
       },
       store: templateStore(collection, configuredTenant),
-      claimChatTemplateById: claimChatTemplateById(
-        collection,
-        configuredTenant,
-      ),
       usage: () => templateUsage(db, collection, configuredTenant),
       close: () => client.close(),
     };

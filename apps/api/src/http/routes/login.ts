@@ -20,7 +20,7 @@ const CSP =
 /** `{}`, `{ "token": "…43…" }` y/o `{ "return": "app" }`: nada más grande llega a parsearse. */
 const START_BODY_LIMIT = 256;
 
-/** Lo que el panel muestra al volver de Google (`/panel#login=…`). */
+/** Lo que el dashboard muestra al volver de Google (`/app/#login=…`). */
 const OUTCOME: Record<Exclude<GoogleLoginResult["kind"], "session">, string> = {
   pending: "revisa-whatsapp",
   unlinked: "sin-vincular",
@@ -39,22 +39,6 @@ function loginBinding(origin: string) {
   const name = secure ? "__Host-encorto-login" : "encorto-login-preview";
   const cookie = (value: string, maxAge: number) =>
     `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
-  return { name, cookie };
-}
-
-/**
- * Cookie que recuerda a dónde volver tras Google cuando el login empezó en el
- * dashboard (`/app/`). Solo vale `app`: el destino es fijo y no hay redirección
- * abierta. `__Host-` exige Path=/, así que se usa `__Secure-` con Path=/login
- * para que solo viaje al callback.
- */
-function loginReturn(origin: string) {
-  const secure = origin.startsWith("https:");
-  const name = secure
-    ? "__Secure-encorto-login-return"
-    : "encorto-login-return-preview";
-  const cookie = (value: string, maxAge: number) =>
-    `${name}=${value}; HttpOnly; SameSite=Lax; Path=/login; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
   return { name, cookie };
 }
 
@@ -85,7 +69,8 @@ function redirect(
 
 /**
  * Cuerpo exacto `{}`, `{ token }`, `{ return: "app" }` o ambos; cualquier
- * otra forma es 400.
+ * otra forma es 400. `return: "app"` lo manda el dashboard; se acepta pero ya
+ * no cambia nada: el regreso siempre es /app/.
  */
 async function startToken(
   raw: Buffer,
@@ -127,7 +112,6 @@ export function loginRoute(
   const signal = throttledSignal<Signal>();
   const proxyWarning = proxyFallbackWarning(trustProxyHops);
   const binding = loginBinding(business.origin);
-  const back = loginReturn(business.origin);
   /** Tope por minuto; devuelve los segundos de espera o 0. */
   const limited = async (peer: string | undefined, at: Date) => {
     try {
@@ -175,22 +159,15 @@ export function loginRoute(
       }
       const started = await login.start(body.token, at);
       if (!started) throw new HttpError(410);
-      res.setHeader(
-        "set-cookie",
-        body.app
-          ? [binding.cookie(started.binding, 600), back.cookie("app", 600)]
-          : binding.cookie(started.binding, 600),
-      );
+      res.setHeader("set-cookie", binding.cookie(started.binding, 600));
       reply(res, 200, { url: started.url });
       return true;
     }
     if (req.method === "GET" && path === "/login/callback") {
-      // Siempre se borran el vínculo y el destino de vuelta.
-      const clear = [binding.cookie("", 0), back.cookie("", 0)];
-      // Solo el valor fijo `app` cambia el destino: nunca una URL arbitraria.
-      const home = cookieValues(req.headers.cookie, back.name).includes("app")
-        ? "/app/"
-        : "/panel";
+      // Siempre se borra el vínculo. Se vuelve siempre al dashboard (/app/):
+      // el panel viejo ya no existe y el destino nunca es una URL arbitraria.
+      const clear = [binding.cookie("", 0)];
+      const home = "/app/";
       const fail = (outcome: string) => `${home}#login=${outcome}`;
       const at = clock.date();
       if (
@@ -219,7 +196,7 @@ export function loginRoute(
       }
       // La operadora se revalida al abrir la sesión (fija o cuenta activa).
       // El state, el PKCE y el código ya se consumieron: si abrir la sesión
-      // falla, vuelve al panel con un error en vez de un 500.
+      // falla, vuelve al dashboard con un error en vez de un 500.
       let session: string | null;
       try {
         session = await sessions.open(

@@ -7,7 +7,6 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
     !businessId &&
     !env.BUSINESS_OPERATOR_PHONES &&
     !env.BUSINESS_PUBLIC_ORIGIN &&
-    !env.BUSINESS_CHAT_PHONE &&
     mode === "preview"
   )
     return undefined;
@@ -26,12 +25,6 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
   )
     throw new Error("Revisa BUSINESS_OPERATOR_PHONES");
   const source = env.BUSINESS_PUBLIC_ORIGIN;
-  const chatPhone = env.BUSINESS_CHAT_PHONE?.trim().replace(/^\+/, "");
-  if (
-    env.BUSINESS_CHAT_PHONE &&
-    (!chatPhone || !/^[1-9]\d{6,14}$/.test(chatPhone))
-  )
-    throw new Error("Revisa BUSINESS_CHAT_PHONE");
   if (!source || !URL.canParse(source))
     throw new Error("Revisa BUSINESS_PUBLIC_ORIGIN");
   const url = new URL(source);
@@ -48,8 +41,7 @@ export function readBusinessConfig(env: Env, mode: "preview" | "live") {
     phones,
     origin: url.origin,
     mode,
-    // Prospectos y alta sola (ADR 0017): cualquier número puede escribirle al bot.
+    // Cuentas propias y alta sola (ADR 0017): el alta vive en /v1/signup.
     signup: env.BUSINESS_SIGNUP === "on",
-    ...(chatPhone ? { chatPhone: `+${chatPhone}` } : {}),
   };
 }

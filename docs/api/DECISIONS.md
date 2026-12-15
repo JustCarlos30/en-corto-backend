@@ -50,20 +50,21 @@ entropía (no hay fuerza bruta posible); el OTP sí lleva HMAC (D2).
 `AppSessionStore.promote` sube las sesiones `signup` a `operator` sin pedir otro
 código.
 
-**Cookie del panel.** `/v1` también acepta la cookie de 8 h del panel, para que
-el dashboard servido en el mismo origen no necesite otro login. Con cookie, los
-métodos con efecto exigen `Origin` del panel (igual que `/panel/api`). Con
+**Cookie de sesión.** `/v1` también acepta la cookie de 8 h que abre Entrar con
+Google (la del panel viejo, que ya no existe), para que el dashboard servido en
+el mismo origen no necesite otro login. Con cookie, los métodos con efecto
+exigen `Origin` del mismo origen. Con
 `Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
 cookie.
 
 **Entrar con Google desde el dashboard.** El dashboard (`/app/`) usa el mismo
 login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
-otro valor es 400). Además de la cookie de vínculo, deja
-`__Secure-encorto-login-return=app` (HttpOnly, SameSite=Lax, `Path=/login`,
-10 min; `__Host-` exige `Path=/`). Si `GET /login/callback` la recibe con el
-valor fijo `app`, vuelve a `/app/` o `/app/#login=<resultado>[&codigo=NNNN]` en
-vez de `/panel…`; siempre la borra. No hay URL de destino libre, así que no hay
-redirección abierta. Sin ella, todo sigue yendo al panel.
+otro valor es 400; `return` se acepta pero ya no cambia nada). `GET
+/login/callback` vuelve siempre a `/app/` o
+`/app/#login=<resultado>[&codigo=NNNN]`: no hay URL de destino libre, así que
+no hay redirección abierta. Antes había una cookie
+`__Secure-encorto-login-return` para elegir entre `/app/` y `/panel`; con el
+panel retirado ya no se pone.
 
 ## D2 · Código por WhatsApp con plantilla de autenticación
 
@@ -80,7 +81,8 @@ invalida el anterior. La respuesta es 202 siempre, exista o no la cuenta.
 - **Modo de prueba.** Solo con `TEMPLATE_TEST_MODE=preview`, el api genera el
   código él mismo, lo escribe en el log (teléfono enmascarado) y lo devuelve en
   `testCode`. En live nunca aparece en log ni en respuesta.
-- El WhatsApp «Entrar» de hoy sigue igual; el OTP es solo para la app.
+- El OTP es la única forma de entrar a la app; «Entrar» por WhatsApp ya no
+  abre nada (D16).
 
 ## D3 · Topes
 
@@ -216,29 +218,28 @@ Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
 
 ## D7 · «¡Ya cayó!» sin sesión de WhatsApp abierta
 
-Hoy el aviso depende de que la operadora tenga una sesión «Entrar» vigente y de
-la ventana de 24 h de WhatsApp. Con la app:
+Antes el aviso dependía de que la operadora tuviera una sesión «Entrar»
+vigente y de la ventana de 24 h de WhatsApp. Con la app:
 
-1. Al verificar el pago (webhook de pey + conciliación, sin cambios), quien lo
-   verifica publica `payment.verified` en el outbox en la misma operación que
-   marca el cobro `verified`.
+1. Al verificar el pago (webhook de pey + conciliación, sin cambios) el cobro
+   queda `verified` con su aviso `queued`. El ciclo de mantenimiento del worker
+   reclama ese aviso y publica `charge.updated` y `payment.verified` en el
+   outbox (`packages/application/src/use-cases/payment-notices.ts`); quien
+   verifica no publica nada.
 2. Llega por SSE si la app está abierta y por push siempre (D5), con o sin
    WhatsApp.
-3. WhatsApp sigue avisando como hoy cuando puede; deja de ser el único canal.
-   Sin sesión «Entrar» vigente sale por la plantilla aprobada
-   (`KAPSO_TEMPLATE_YA_CAYO`, variables {{1}} alias y {{2}} importe) si está
-   configurada; si no, el aviso queda `pending` en el cobro y sale en su
-   próximo «Entrar». Nunca se descarta en silencio, y un cobro sin verificar
-   nunca avisa. Con `OPERATOR_WHATSAPP=pointer` (D16) no hay texto libre ni
-   «Entrar»: llega por push/SSE y, si está configurada, también por la
-   plantilla; el cobro queda `accepted` aunque WhatsApp rechace la plantilla
-   (ya llegó por la app) y nunca se queda `pending` esperando un «Entrar». El evento sale del ciclo de mantenimiento que reclama el aviso
+3. Por WhatsApp no hay texto libre ni «Entrar» (D16): si está configurada,
+   sale además la plantilla aprobada (`KAPSO_TEMPLATE_YA_CAYO`, variables
+   {{1}} alias y {{2}} importe) como aviso opcional. El cobro queda `accepted`
+   aunque WhatsApp rechace la plantilla (ya llegó por la app); sin outbox ni
+   plantilla no hay canal y queda `pending`. Un cobro sin verificar nunca
+   avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
    (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
 
 ## D8 · Conectar desde la app sin cookie de vínculo
 
 **Cookie (sin cambios).** `POST /v1/connections/{provider}/connect` con la
-cookie del panel sigue el flujo de `/panel/api/conexiones/conectar`: `state` +
+cookie de sesión sigue el flujo web de `/conectar` y `POST /oauth/start`: `state` +
 PKCE + cookie de vínculo `__Host-encorto-oauth`, y `/oauth/callback` canjea en
 el navegador.
 
@@ -247,8 +248,8 @@ comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`
 Eso abre el ataque de «conecta tu calendario en mi cuenta»: cualquiera con una
 cuenta (el alta es abierta) pide un enlace y se lo manda a otra persona; si la
 víctima autoriza, el calendario de la víctima queda conectado al consultorio
-del atacante, que lo lee con el asistente. La cookie de vínculo lo impide en el
-panel: el regreso solo vale en el navegador que empezó.
+del atacante, que lo lee con el asistente. La cookie de vínculo lo impide en la
+web: el regreso solo vale en el navegador que empezó.
 
 **Bearer (implementado).** El vínculo pasa de la cookie a la sesión de la app
 que empezó, y el código nunca se canjea en el navegador:
@@ -465,29 +466,34 @@ los cobros siguen funcionando. Arreglados los permisos, basta reiniciar.
   escritura exige la misma CLABE, titular y estado leídos (sin carreras con
   `PATCH /v1/me` ni con el worker).
 
-## D16 · WhatsApp solo para pacientes (`OPERATOR_WHATSAPP`)
+## D16 · WhatsApp solo para pacientes
 
 **Decisión.** El WhatsApp del consultorio es el canal del paciente
 (recordatorios, cobro CoDi, cómo activar CoDi, reagendar). Todo el trabajo de
-la operadora vive en la app y el dashboard (API v1). `OPERATOR_WHATSAPP`
-(api y worker, mismo valor) elige el modo:
+la operadora vive en la app y el dashboard (API v1). Hubo una bandera
+`OPERATOR_WHATSAPP=full|pointer` para la transición; ya no existe y el único
+comportamiento es el que era `pointer`:
 
-- `full` (omisión): como antes de esta decisión.
-- `pointer`: lo que una operadora mande por WhatsApp (texto, comandos, audio,
-  fotos, «Entrar») se encola sin texto ni operación y el worker contesta una
-  sola vez cada 24 h, sin LLM, dónde está la app (`BUSINESS_PUBLIC_ORIGIN` +
-  `/app/`). Un número sin cuenta ni cita abierta recibe un texto neutral
-  (puede ser un paciente) y nunca llega al agente prospecto; el alta vive en
-  la web y la app. «Entrar» no abre sesión. La reserva de «ya le contesté» es
-  atómica (`operator_chat_pointers`, TTL), así que no hay bucles ni spam.
-  «Vincular Google» se confirma por WhatsApp, así que en este modo no se
-  pregunta (las vinculaciones existentes siguen sirviendo).
+- Lo que una operadora mande por WhatsApp (texto, comandos, audio, fotos,
+  «Entrar») se encola sin texto ni operación y el worker contesta una sola vez
+  cada 24 h, sin LLM, dónde está la app (`BUSINESS_PUBLIC_ORIGIN` + `/app/`).
+- Un número sin cuenta ni cita abierta recibe un texto neutral (puede ser un
+  paciente); no hay agente prospecto por WhatsApp: el alta vive en la web y la
+  app (`/v1/signup`).
+- «Entrar» no abre sesión. La reserva de «ya le contesté» es atómica
+  (`operator_chat_pointers`, TTL), así que no hay bucles ni spam.
+- «Vincular Google» se confirmaba por WhatsApp; esa confirmación ya no existe.
+  Las vinculaciones activas siguen sirviendo para entrar con Google, pero una
+  nueva queda pendiente y vence (falta confirmarla en la app; ver
+  `docs/deuda.md`).
+- El panel viejo (`/panel`) ya no existe: el login con Google y su cookie
+  vuelven siempre al dashboard (`/app/`), que usa `/v1` con esa cookie.
 
 **Avisos a la operadora.** Todo lo que el flujo de cita le decía por texto
 libre ahora sale también como `patient.alert` (solo `chargeId`, `kind` y, si
 hay, `planId`) por SSE y push: cobro enviado, cobro no enviado (QR o pey),
 resultado desconocido, mensaje del paciente, pedido de cambio, cambio sin
-confirmar y asistencia confirmada. En `pointer` no sale ningún texto libre a la
+confirmar y asistencia confirmada. No sale ningún texto libre a la
 operadora por WhatsApp; solo quedan las plantillas que no dependen de la
 ventana de 24 h: el código de acceso (`KAPSO_TEMPLATE_OTP`) y «¡Ya cayó!»
 (`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
@@ -577,7 +583,7 @@ operadora (D16).
   como cerrada y todo `Mensaje` se rechaza al proponer.
 - `operator_chat_pointers` (D16, TTL en `purgeAt`): solo el worker, con INSERT,
   UPDATE, CREATE_INDEX y CREATE_COLLECTION. El índice se crea en la primera
-  respuesta con `OPERATOR_WHATSAPP=pointer`; el api no toca esta colección.
+  respuesta «la app está en…»; el api no toca esta colección.
 
 ## Migrar teléfonos antes de encender API_V1
 
@@ -685,17 +691,17 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `EXPO_ACCESS_TOKEN` | worker | Token de Expo (push con seguridad mejorada); opcional. |
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
-| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» fuera de la sesión de WhatsApp; opcional. |
+| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
-| `OPERATOR_WHATSAPP` | api, worker | `full` (omisión) o `pointer`: WhatsApp solo para pacientes; la operadora trabaja en la app (D16). Mismo valor en ambos. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS`, `BANK_*` y `OPERATOR_WHATSAPP`, que por
-omisión dejan el comportamiento de hoy) y se comportan igual que antes.
-`OPERATOR_WHATSAPP=pointer` tiene sentido con `API_V1=on`: sin outbox, los
-avisos a la operadora no tienen a dónde llegar.
+variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`). **Ojo:** desde D16 la
+operadora ya no trabaja por WhatsApp, así que con `API_V1` apagada no tiene
+ninguna vía: ni `/v1`, ni avisos por push/SSE (sin outbox), ni panel. Solo le
+llegaría «¡Ya cayó!» por plantilla, si está configurada. `API_V1=on` es
+obligatoria en cualquier despliegue con operadoras.
 
 ## Costuras en el código
 

@@ -24,19 +24,11 @@ export interface BusinessApiAccess {
    */
   hasOperator: (operatorId: string) => boolean;
   chat: OperatorChatStore;
-  chatPhone?: string;
   decodeOperator: (
     raw: Buffer,
     headers: Record<string, string | string[] | undefined>,
     now: Date,
   ) => OperatorMessage | null;
-  /**
-   * OPERATOR_WHATSAPP: `pointer` deja el WhatsApp solo para pacientes (lo que
-   * mande la operadora no se atiende y «Entrar» no abre sesión). Sin esto,
-   * `full`.
-   * @deprecated Deprecado: se retira al encender `pointer` (y `API_V1=on`) en producción; ver docs/deuda.md.
-   */
-  operatorWhatsApp?: "full" | "pointer";
   /** Prospectos y alta sola (ADR 0017); sin esto solo operan las fijas. */
   accounts?: { store: AccountStore; registry: OperatorRegistry };
   validDelivery?: (

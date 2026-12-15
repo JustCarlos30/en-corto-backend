@@ -67,36 +67,10 @@ export interface ApiDependencies {
       now: Date,
     ): Promise<string | null>;
   };
-  /** Panel web de pacientes y agenda. Requiere business y sesión. */
-  panel?: PanelStore;
   /**
-   * Pestaña Conexiones del panel (ADR 0018, sección Panel). Conecta con la
-   * sesión web, sin enlace de WhatsApp; desconectar solo encola: el worker
-   * revoca porque es el único que descifra el token. Requiere panel.
+   * Entrar con Google (ADR 0020): vía secundaria del dashboard en /app/, que
+   * después usa /v1 con la cookie de sesión. Requiere business.
    */
-  panelConnections?: {
-    list(): Promise<PanelConnection[]>;
-    connect(
-      provider: ConnectionProvider,
-      operatorId: string,
-      now: Date,
-    ): Promise<{ url: string; binding: string } | "connected" | null>;
-    disconnect(
-      provider: ConnectionProvider,
-      operatorId: string,
-      now: Date,
-    ): Promise<"closing" | "none">;
-  };
-  /** Memoria del negocio en el panel: ver y olvidar. Requiere panel. */
-  memory?: PanelMemoryStore;
-  /**
-   * Stores del panel según quién tiene la sesión (ADR 0020): una cuenta
-   * propia usa los de su consultorio; una operadora fija, los de la
-   * plataforma (`panel`, `panelConnections`, `memory`). null = sin acceso.
-   * Sin esto, todas las sesiones usan los de la plataforma.
-   */
-  panelTenant?: (operatorId: string) => Promise<PanelTenant | null>;
-  /** Entrar con Google (ADR 0020). Requiere panel. */
   webLogin?: {
     start(
       token: string | undefined,
@@ -121,7 +95,7 @@ export interface ApiDependencies {
   };
   /**
    * API pública v1 para la app y el dashboard (docs/api/openapi.yaml). Sin
-   * esto, /v1 no se monta. Con `business`, también acepta la cookie del panel.
+   * esto, /v1 no se monta. Con `business`, también acepta la cookie de sesión del dashboard.
    */
   v1?: V1Dependencies;
   /**
@@ -152,10 +126,29 @@ export interface ApiDependencies {
   };
 }
 
-/** Lo que ve en el panel una operadora: solo los datos de su consultorio. */
+/**
+ * Conexiones (MCP) del consultorio de una sesión, vistas desde la cookie o el
+ * bearer: conecta sin enlace de WhatsApp; desconectar solo encola (el worker
+ * revoca porque es el único que descifra el token).
+ */
+export type SessionConnections = {
+  list(): Promise<PanelConnection[]>;
+  connect(
+    provider: ConnectionProvider,
+    operatorId: string,
+    now: Date,
+  ): Promise<{ url: string; binding: string } | "connected" | null>;
+  disconnect(
+    provider: ConnectionProvider,
+    operatorId: string,
+    now: Date,
+  ): Promise<"closing" | "none">;
+};
+
+/** Lo que ve una operadora: solo los datos de su consultorio. */
 export type PanelTenant = {
   store: PanelStore;
-  connections?: NonNullable<ApiDependencies["panelConnections"]>;
+  connections?: SessionConnections;
   memory?: PanelMemoryStore;
 };
 

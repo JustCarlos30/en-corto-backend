@@ -1,7 +1,7 @@
 // /v1 · Conexiones MCP (espejo del panel, ADR 0018).
 // Contrato: docs/api/openapi.yaml. Mismos casos de uso que /panel/api/conexiones.
 // Desconectar solo encola (el worker revoca). Conectar:
-// - con la cookie del panel, como siempre: el regreso de Google se ata a este
+// - con la cookie de sesión del dashboard, como siempre: el regreso de Google se ata a este
 //   navegador con la cookie de vínculo;
 // - con bearer (app móvil y dashboard), DECISIONS.md D8: `connect` devuelve la
 //   URL y `binding`; Google vuelve a /oauth/callback, que redirige a la vuelta

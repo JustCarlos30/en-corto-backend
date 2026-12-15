@@ -20,9 +20,6 @@ export { createKapsoTemplateSender } from "./template-sender.js";
 export {
   GOOGLE_BUTTONS,
   PLAN_BUTTONS,
-  sendKapsoGoogleLink,
-  sendKapsoPlan,
   sendKapsoText,
-  sendKapsoTyping,
 } from "./text-sender.js";
 export { createKapsoYaCayoSender } from "./ya-cayo.js";

@@ -36,13 +36,13 @@ export async function openOperatorChatStore(
   const scope = { businessId, mode };
   const collection = db.collection<ChatRecord>("operator_chat_commands");
   const grants = db.collection<LoginRequest>("business_auth_requests");
-  // OPERATOR_WHATSAPP=pointer: cuándo se le contestó «la app está en…» a cada
+  // Cuándo se le contestó «la app está en…» a cada
   // remitente. Solo el id opaco y la hora; se purga sola.
   const pointers = db.collection<PointerRecord>("operator_chat_pointers");
   const key = (id: string) => JSON.stringify([businessId, mode, id]);
   await ensureChatIndexes(collection);
-  // El TTL de los avisos se crea al primer uso: solo el worker contesta en
-  // `pointer`, así que el api (que también abre este store) no necesita
+  // El TTL de los avisos se crea al primer uso: solo el worker contesta,
+  // así que el api (que también abre este store) no necesita
   // permisos sobre `operator_chat_pointers`.
   let pointerIndex: Promise<unknown> | undefined;
   const pointersReady = () => {

@@ -1,6 +1,7 @@
 # AGENTS.md · Asistente En Corto
 
-Especificación del agente conversacional que atiende a la operadora por WhatsApp.
+Especificación del agente conversacional que atiende a la operadora en el chat de la
+app y el dashboard (`/v1/chat`; por WhatsApp ya no la atiende, ver docs/api/DECISIONS.md, D16).
 Es la fuente de la persona (`ASSISTANT_PERSONA`) y del catálogo de herramientas
 (`ASSISTANT_SKILLS`) en [`src/use-cases/assistant-skills.ts`](src/use-cases/assistant-skills.ts).
 `src/agents-md.test.ts` falla si este archivo y el código dejan de coincidir.
@@ -77,9 +78,8 @@ Implementación: [`conversation.ts`](src/use-cases/conversation.ts).
 
 ### Botones
 
-Cada plan se envía con dos botones, **Sí, hazlo** y **No**. Un botón vale exactamente
-lo mismo que escribir `Sí` o `No`: el decodificador solo acepta los IDs fijos
-`plan_si` y `plan_no`. Si WhatsApp rechaza los botones, sale el mismo texto sin ellos.
+En la app y el dashboard cada plan se aprueba o rechaza con sus botones
+(`POST /v1/plans/{id}/approve` y `/reject`). Por WhatsApp ya no salen planes.
 
 ## Herramientas de consulta
 

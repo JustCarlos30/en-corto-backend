@@ -19,7 +19,7 @@ import {
   type TestMode,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
-import type { ApiDependencies } from "./http/types.js";
+import type { ApiDependencies, SessionConnections } from "./http/types.js";
 
 type Config = NonNullable<ReturnType<typeof readApiConfig>["connections"]>;
 
@@ -178,7 +178,7 @@ export function createAppConnections(d: {
 }
 
 /**
- * Pestaña Conexiones del panel. `store` es el consultorio de la sesión: el de
+ * Conexiones del consultorio de la sesión (/v1). `store` es el de
  * la plataforma para las operadoras fijas y el suyo para cada cuenta propia
  * (ADR 0020). Las solicitudes de un uso van a `requests` (plataforma), que es
  * donde las completa /oauth/callback; la conexión queda en su consultorio.
@@ -188,7 +188,7 @@ export function createPanelConnections(
   store: ConnectionStore & ConnectionCloseQueue,
   origin: string,
   requests: ConnectionStore = store,
-): NonNullable<ApiDependencies["panelConnections"]> {
+): SessionConnections {
   const providers = oauthProviders(config, origin);
   return {
     list: async () => panelConnections(await store.list()),

@@ -1,18 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
-  type ChatTask,
   completeGoogleLogin,
   connectFromSession,
-  GOOGLE_LINK_ANSWER,
   type GoogleLoginProvider,
   googleIdentity,
-  handleWebLogin,
-  isGoogleLinkPrompt,
   maskEmail,
-  processNextOperatorCommand,
   requestGoogleLink,
-  sendNextGoogleLinkPrompt,
   startGoogleLogin,
   type WebLoginStore,
 } from "./index.js";
@@ -380,109 +374,6 @@ describe("entrar con Google (ADR 0020)", () => {
     });
   });
 
-  it("vincular: el enlace de WhatsApp deja la vinculación pendiente hasta su Sí", async () => {
-    const s = memoryStore();
-    const text = await requestGoogleLink({
-      store: s.store,
-      operatorId: "op-1",
-      origin: "https://encorto.test",
-      now,
-    });
-    const token = /\/vincular#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-    expect(token).toHaveLength(43);
-    expect(text).toContain("Vence en 10 minutos");
-    expect(JSON.stringify(s.store.issueLink.mock.calls)).not.toContain(token);
-    expect(s.store.issueLink.mock.calls[0]?.[0]).toMatchObject({
-      tokenHash: sha(token),
-      operatorId: "op-1",
-      expiresAt: new Date(now.getTime() + 600_000),
-    });
-    // Login con Google desde el enlace → pendiente, sin sesión.
-    const linked = await roundTrip(s, google(), { token });
-    expect(linked).toEqual({
-      kind: "pending",
-      code: expect.stringMatching(/^\d{4}$/),
-    });
-    const code = linked?.kind === "pending" ? linked.code : "";
-    expect(s.store.propose).toHaveBeenCalledWith(
-      {
-        operatorId: "op-1",
-        sub: "1234567890",
-        email: "a***@gmail.com",
-        code,
-        expiresAt: new Date(now.getTime() + 600_000),
-      },
-      now,
-    );
-    // El enlace sirve una vez: un segundo uso (interceptado) no arranca.
-    expect(await roundTrip(s, google(), { token })).toBeNull();
-    // Mientras no confirme, entrar con esa cuenta no abre sesión.
-    expect(await roundTrip(s, google())).toEqual({ kind: "unlinked" });
-
-    // El worker le pregunta por WhatsApp con botones.
-    const send = vi.fn(async () => {});
-    expect(await sendNextGoogleLinkPrompt({ store: s.store, send, now })).toBe(
-      true,
-    );
-    const [operatorId, id, prompt] = (send.mock.calls[0] ?? []) as unknown as [
-      string,
-      string,
-      string,
-    ];
-    expect(operatorId).toBe("op-1");
-    expect(id).toMatch(/^google-/);
-    expect(prompt).toContain("a***@gmail.com");
-    // El mismo código que vio en su pantalla al volver de Google.
-    expect(prompt).toContain(`Código: *${code}*`);
-    expect(isGoogleLinkPrompt(prompt)).toBe(true);
-    expect(prompt.endsWith(GOOGLE_LINK_ANSWER)).toBe(true);
-    expect(await sendNextGoogleLinkPrompt({ store: s.store, send, now })).toBe(
-      false,
-    );
-
-    // Su «Sí vincular» la activa.
-    const reply = await handleWebLogin({
-      store: s.store,
-      operation: { kind: "googleAnswer", accept: true },
-      operatorId: "op-1",
-      origin: "https://encorto.test",
-      now,
-    });
-    expect(reply).toContain("quedó vinculada");
-    expect(reply).toContain("https://encorto.test/panel");
-    expect(await roundTrip(s, google())).toEqual({
-      kind: "session",
-      operatorId: "op-1",
-      identity: "1234567890",
-    });
-  });
-
-  it("vincular con un enlace interceptado: el No de la operadora lo deja sin efecto", async () => {
-    const s = memoryStore();
-    const text = await requestGoogleLink({
-      store: s.store,
-      operatorId: "op-1",
-      origin: "https://encorto.test",
-      now,
-    });
-    const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-    const attacker = google({ sub: "666", email: "intruso@evil.example" });
-    expect((await roundTrip(s, attacker, { token }))?.kind).toBe("pending");
-    const send = vi.fn(async () => {});
-    await sendNextGoogleLinkPrompt({ store: s.store, send, now });
-    expect(JSON.stringify(send.mock.calls)).toContain("i***@evil.example");
-    expect(
-      await handleWebLogin({
-        store: s.store,
-        operation: { kind: "googleAnswer", accept: false },
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      }),
-    ).toContain("No vinculé i***@evil.example");
-    expect(await roundTrip(s, attacker)).toEqual({ kind: "unlinked" });
-  });
-
   it("solo el último enlace de Vincular Google sirve; uno anterior ya no arranca", async () => {
     const s = memoryStore();
     const link = async () => {
@@ -500,77 +391,6 @@ describe("entrar con Google (ADR 0020)", () => {
     expect((await roundTrip(s, google(), { token: second }))?.kind).toBe(
       "pending",
     );
-  });
-
-  it("el Sí de una confirmación ya reemplazada no activa la nueva (enlace interceptado)", async () => {
-    const s = memoryStore();
-    const send = vi.fn(async () => {});
-    const link = async () => {
-      const text = await requestGoogleLink({
-        store: s.store,
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      });
-      return /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-    };
-    // Ella completa su enlace y recibe su confirmación.
-    expect((await roundTrip(s, google(), { token: await link() }))?.kind).toBe(
-      "pending",
-    );
-    await sendNextGoogleLinkPrompt({ store: s.store, send, now });
-    // Otro enlace (p. ej. del asistente) lo intercepta alguien y se cuela.
-    const attacker = google({ sub: "666", email: "a.x@gmail.com" });
-    expect((await roundTrip(s, attacker, { token: await link() }))?.kind).toBe(
-      "pending",
-    );
-    await sendNextGoogleLinkPrompt({ store: s.store, send, now });
-    const ids = send.mock.calls.map((c) =>
-      String((c as unknown[])[1]).replace(/^google-/, ""),
-    );
-    expect(ids).toHaveLength(2);
-    const answer = (prompt?: string) =>
-      handleWebLogin({
-        store: s.store,
-        operation: {
-          kind: "googleAnswer",
-          accept: true,
-          ...(prompt ? { prompt } : {}),
-        },
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      });
-    // Toca «Sí, vincular» en el PRIMER mensaje: no se activa la del intruso.
-    expect(await answer(ids[0])).toContain("Por seguridad no vinculé nada");
-    expect(await roundTrip(s, attacker)).toEqual({ kind: "unlinked" });
-    expect(await answer(ids[1])).toContain("No hay ninguna vinculación");
-  });
-
-  it("un «Sí vincular» escrito, con dos confirmaciones en la ventana, no activa nada", async () => {
-    const s = memoryStore();
-    const send = vi.fn(async () => {});
-    for (const sub of ["1234567890", "666"]) {
-      const text = await requestGoogleLink({
-        store: s.store,
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      });
-      const token = /#([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? "";
-      await roundTrip(s, google({ sub }), { token });
-      await sendNextGoogleLinkPrompt({ store: s.store, send, now });
-    }
-    const reply = await handleWebLogin({
-      store: s.store,
-      operation: { kind: "googleAnswer", accept: true },
-      operatorId: "op-1",
-      origin: "https://encorto.test",
-      now,
-    });
-    expect(reply).toContain("Por seguridad no vinculé nada");
-    expect(await s.store.activeOperator("666")).toBeNull();
-    expect(await s.store.activeOperator("1234567890")).toBeNull();
   });
 
   it("una identidad de otra operadora no se puede vincular; la propia abre sesión", async () => {
@@ -609,117 +429,6 @@ describe("entrar con Google (ADR 0020)", () => {
         hasOperator: (id) => id !== "op-3",
       }),
     ).toEqual({ kind: "rejected" });
-  });
-
-  it("desvincular y respuestas sin pendiente", async () => {
-    const s = memoryStore();
-    const run = (
-      operation: Parameters<typeof handleWebLogin>[0]["operation"],
-    ) =>
-      handleWebLogin({
-        store: s.store,
-        operation,
-        operatorId: "op-1",
-        origin: "https://encorto.test",
-        now,
-      });
-    expect(await run({ kind: "googleUnlink" })).toContain(
-      "No tienes una cuenta de Google vinculada",
-    );
-    expect(await run({ kind: "googleAnswer", accept: true })).toContain(
-      "No hay ninguna vinculación pendiente",
-    );
-    s.identities.push({
-      id: "x",
-      operatorId: "op-1",
-      sub: "1",
-      email: "a***@gmail.com",
-      status: "active",
-    });
-    expect(await run({ kind: "googleLink" })).toContain(
-      "Ya tienes vinculada a***@gmail.com",
-    );
-    expect(await run({ kind: "googleUnlink" })).toContain(
-      "desvinculé a***@gmail.com",
-    );
-    expect(await s.store.activeOperator("1")).toBeNull();
-  });
-});
-
-describe("chat: Vincular Google y la Ayuda", () => {
-  function chatFixture(task: ChatTask, authorized = true) {
-    const chat = {
-      enqueue: vi.fn(),
-      claim: vi.fn(async () => task),
-      authorized: vi.fn(async () => authorized),
-      signOut: vi.fn(),
-      finish: vi.fn(),
-    };
-    const handle = vi.fn(async () => "enlace o respuesta");
-    const operation = vi.fn(async () => "operación");
-    return {
-      deps: {
-        chat,
-        mode: "live" as const,
-        templates: {
-          insert: vi.fn(),
-          claim: vi.fn(),
-          get: vi.fn(),
-          finish: vi.fn(),
-        },
-        claimTemplate: vi.fn(),
-        sender: null,
-        hasPatient: false,
-        hasOperator: () => true,
-        usage: vi.fn(),
-        latestReply: vi.fn(async () => null),
-        reply: vi.fn(),
-        now: () => now,
-        operation,
-        webLogin: { panel: "https://encorto.test/panel", handle },
-      },
-      handle,
-      operation,
-    };
-  }
-  const task = (over: Partial<ChatTask>): ChatTask => ({
-    id: "m",
-    operatorId: "op",
-    grantId: "g",
-    command: "operacion",
-    ...over,
-  });
-
-  it("las operaciones de Google van a su manejador, con la sesión del chat", async () => {
-    const f = chatFixture(task({ operation: { kind: "googleLink" } }));
-    await processNextOperatorCommand(f.deps);
-    expect(f.handle).toHaveBeenCalledOnce();
-    expect(f.operation).not.toHaveBeenCalled();
-    expect(f.deps.reply).toHaveBeenCalledWith("op", "m", "enlace o respuesta");
-  });
-
-  it("sin sesión del chat no se vincula ni se confirma nada", async () => {
-    const f = chatFixture(
-      task({ operation: { kind: "googleAnswer", accept: true } }),
-      false,
-    );
-    await processNextOperatorCommand(f.deps);
-    expect(f.handle).not.toHaveBeenCalled();
-    expect(f.deps.reply).toHaveBeenCalledWith(
-      "op",
-      "m",
-      expect.stringContaining("Entrar"),
-    );
-  });
-
-  it("la Ayuda dice cómo entrar a la web con Google", async () => {
-    const f = chatFixture(task({ command: "ayuda" }));
-    await processNextOperatorCommand(f.deps);
-    const text = String(f.deps.reply.mock.calls[0]?.[2]);
-    expect(text).toContain("Entrar con Google");
-    expect(text).toContain("https://encorto.test/panel");
-    expect(text).toContain("Vincular Google");
-    expect(text).not.toContain("/acceso");
   });
 });
 

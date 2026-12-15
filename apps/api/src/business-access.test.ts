@@ -222,7 +222,7 @@ describe("entrar con Google (ADR 0020)", () => {
       const limitedCallback = await api.callback(`state=${state}&code=abc`);
       expect(limitedCallback.status).toBe(303);
       expect(limitedCallback.headers.get("location")).toBe(
-        "/panel#login=limite",
+        "/app/#login=limite",
       );
       expect(api.webLogin.start).not.toHaveBeenCalled();
       expect(api.webLogin.complete).not.toHaveBeenCalled();
@@ -358,7 +358,7 @@ describe("entrar con Google (ADR 0020)", () => {
     const api = await fixture();
     const response = await api.callback(`state=${state}&code=abc`);
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/panel");
+    expect(response.headers.get("location")).toBe("/app/");
     expect(response.headers.get("content-security-policy")).toContain(
       "default-src 'none'",
     );
@@ -413,7 +413,7 @@ describe("entrar con Google (ADR 0020)", () => {
         kind === "pending" ? { kind, code: "nope" } : { kind },
       );
       const response = await api.callback(`state=${state}&code=abc`);
-      expect(response.headers.get("location")).toBe(`/panel#login=${outcome}`);
+      expect(response.headers.get("location")).toBe(`/app/#login=${outcome}`);
       expect(
         response.headers
           .getSetCookie()
@@ -431,18 +431,17 @@ describe("entrar con Google (ADR 0020)", () => {
     });
     const response = await api.callback(`state=${state}&code=abc`);
     expect(response.headers.get("location")).toBe(
-      "/panel#login=revisa-whatsapp&codigo=0427",
+      "/app/#login=revisa-whatsapp&codigo=0427",
     );
     expect(api.auth.openSignupSession).not.toHaveBeenCalled();
   });
 
   describe("volver al dashboard (/app/)", () => {
     const back = "__Secure-encorto-login-return";
-    const clearBack = `${back}=; HttpOnly; SameSite=Lax; Path=/login; Max-Age=0; Secure`;
     const withBack = (value = "app") =>
       `__Host-encorto-login=${loginBinding}; ${back}=${value}`;
 
-    it("start with return=app also sets a short-lived return cookie on /login", async () => {
+    it("start with return=app is accepted and sets only the binding cookie", async () => {
       const api = await fixture();
       const started = await api.post("/login/start", { return: "app" });
       expect(started.status).toBe(200);
@@ -451,7 +450,6 @@ describe("entrar con Google (ADR 0020)", () => {
       });
       expect(started.headers.getSetCookie()).toEqual([
         `__Host-encorto-login=${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
-        `${back}=app; HttpOnly; SameSite=Lax; Path=/login; Max-Age=600; Secure`,
       ]);
       await api.post("/login/start", { token: linkToken, return: "app" });
       expect(api.webLogin.start).toHaveBeenLastCalledWith(
@@ -482,7 +480,7 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(api.webLogin.start).not.toHaveBeenCalled();
     });
 
-    it("callback with the cookie returns to /app/ and clears it", async () => {
+    it("callback returns to /app/ (an old return cookie changes nothing)", async () => {
       const api = await fixture();
       const response = await api.callback(
         `state=${state}&code=abc`,
@@ -494,13 +492,12 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(cookies.some((c) => c.startsWith("__Host-yacayo-business="))).toBe(
         true,
       );
-      expect(cookies).toContain(clearBack);
       expect(cookies).toContain(
         "__Host-encorto-login=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
       );
     });
 
-    it("callback failures with the cookie go to /app/#login=…", async () => {
+    it("callback failures go to /app/#login=…", async () => {
       const api = await fixture();
       api.webLogin.complete.mockResolvedValueOnce({
         kind: "pending",
@@ -510,7 +507,6 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(pending.headers.get("location")).toBe(
         "/app/#login=revisa-whatsapp&codigo=0427",
       );
-      expect(pending.headers.getSetCookie()).toContain(clearBack);
       api.webLogin.complete.mockResolvedValueOnce({ kind: "unlinked" });
       const unlinked = await api.callback(
         `state=${state}&code=abc`,
@@ -522,23 +518,20 @@ describe("entrar con Google (ADR 0020)", () => {
       vi.mocked(api.auth.reserveExchange).mockResolvedValueOnce(60);
       const limited = await api.callback(`state=${state}&code=abc`, withBack());
       expect(limited.headers.get("location")).toBe("/app/#login=limite");
-      expect(limited.headers.getSetCookie()).toContain(clearBack);
     });
 
-    it("without the cookie (or with another value) the callback keeps going to /panel, and still clears it", async () => {
+    it("without the cookie (or with another value) the callback also goes to /app/", async () => {
       const api = await fixture();
       const ok = await api.callback(`state=${state}&code=abc`);
-      expect(ok.headers.get("location")).toBe("/panel");
-      expect(ok.headers.getSetCookie()).toContain(clearBack);
+      expect(ok.headers.get("location")).toBe("/app/");
       const evil = await api.callback(
         `state=${state}&code=abc`,
         withBack("https://evil.example"),
       );
-      expect(evil.headers.get("location")).toBe("/panel");
+      expect(evil.headers.get("location")).toBe("/app/");
       api.webLogin.complete.mockResolvedValueOnce({ kind: "taken" });
       const taken = await api.callback(`state=${state}&code=abc`);
-      expect(taken.headers.get("location")).toBe("/panel#login=ya-vinculada");
-      expect(taken.headers.getSetCookie()).toContain(clearBack);
+      expect(taken.headers.get("location")).toBe("/app/#login=ya-vinculada");
     });
   });
 
@@ -551,7 +544,7 @@ describe("entrar con Google (ADR 0020)", () => {
     try {
       const response = await api.callback(`state=${state}&code=abc`);
       expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe("/panel#login=error");
+      expect(response.headers.get("location")).toBe("/app/#login=error");
       const cookies = response.headers.getSetCookie();
       expect(cookies.some((c) => c.includes("yacayo-business"))).toBe(false);
       expect(cookies.join()).toContain("Max-Age=0");
@@ -562,34 +555,14 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(await api.login()).toMatch(/yacayo-business=/);
   });
 
-  it("«Entrar» by WhatsApp and Entrar con Google in the same minute both open their session", async () => {
-    const api = await fixture();
-    vi.mocked(api.business.decodeOperator).mockReturnValue({
-      operatorId: "operator-1",
-      messageKey: "m-entrar",
-      sentAt: at,
-      command: "entrar",
-    });
-    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
-    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
-    const cookie = await api.login();
-    expect(
-      (await api.request("/auth/me", { headers: { cookie } })).status,
-    ).toBe(200);
-    expect(api.auth.openSignupSession).toHaveBeenCalledTimes(3);
-  });
-
   it("Desvincular Google or a new link closes the web sessions opened with the old identity", async () => {
     const api = await fixture();
     const cookie = await api.login();
     const me = () => api.request("/auth/me", { headers: { cookie } });
-    const patients = () =>
-      api.request("/panel/api/pacientes", { headers: { cookie } });
     expect((await me()).status).toBe(200);
     // Desvincular: la identidad ya no está activa.
     api.identities.delete("sub-1");
     expect((await me()).status).toBe(401);
-    expect((await patients()).status).toBe(401);
     // Volver a vincularla reabre solo si es de la misma operadora.
     api.identities.set("sub-1", "operator-2");
     expect((await me()).status).toBe(401);
@@ -640,7 +613,7 @@ describe("entrar con Google (ADR 0020)", () => {
     ];
     for (const [query, cookie, outcome] of cases) {
       const response = await api.callback(query, cookie);
-      expect(response.headers.get("location")).toBe(`/panel#login=${outcome}`);
+      expect(response.headers.get("location")).toBe(`/app/#login=${outcome}`);
       expect(response.headers.getSetCookie().join()).toContain("Max-Age=0");
     }
     expect(api.webLogin.complete).not.toHaveBeenCalled();
@@ -654,12 +627,8 @@ describe("entrar con Google (ADR 0020)", () => {
       (await api.request("/auth/me", { headers: { cookie } })).status,
     ).toBe(401);
     expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
-    expect(
-      (await api.request("/panel/api/pacientes", { headers: { cookie } }))
-        .status,
-    ).toBe(401);
     const response = await api.callback(`state=${state}&code=abc`);
-    expect(response.headers.get("location")).toBe("/panel#login=sin-vincular");
+    expect(response.headers.get("location")).toBe("/app/#login=sin-vincular");
     expect(api.auth.openSignupSession).toHaveBeenCalledOnce();
   });
 
@@ -826,51 +795,6 @@ describe("business portal", () => {
     },
   );
 
-  it("«Entrar» from WhatsApp opens the chat session and answers Ayuda, with no web link", async () => {
-    const decode = vi.fn(() => ({
-      kind: "invalid" as const,
-      status: 401 as const,
-    }));
-    const api = await fixture({
-      receiver: { scope: "scope", decode },
-      replyStore: { record: vi.fn(), latest: vi.fn() },
-    });
-    const decodeOperator = vi.mocked(api.business.decodeOperator);
-    decodeOperator.mockReturnValue({
-      operatorId: "operator-1",
-      messageKey: "message-1",
-      sentAt: at,
-      command: "entrar",
-    });
-    const response = await api.post(
-      "/webhooks/kapso",
-      { signed: "Entrar" },
-      { origin: "https://provider.example" },
-    );
-    expect(await response.json()).toEqual({ status: "queued" });
-    expect(api.auth.openSignupSession).toHaveBeenCalledWith(
-      "operator-1",
-      expect.stringMatching(/^[a-f0-9]{64}$/),
-      new Date(at),
-      new Date("2026-12-07T20:00:00.000Z"),
-    );
-    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
-      {
-        operatorId: "operator-1",
-        messageKey: "message-1",
-        sentAt: at,
-        command: "ayuda",
-      },
-      new Date(at),
-    );
-    expect(api.auth.queueLogin).not.toHaveBeenCalled();
-    expect(decode).not.toHaveBeenCalled();
-    // La sesión del chat no es una cookie web: nadie más la puede usar.
-    expect(api.sessions.size).toBe(1);
-    decodeOperator.mockReturnValue(null);
-    expect((await api.post("/webhooks/kapso", {})).status).toBe(401);
-  });
-
   it("keeps portal routes absent without business and public catalog accessible", async () => {
     const api = await fixture({}, false);
     for (const path of ["/vincular", "/panel", "/auth/me", "/empresa/uso"])
@@ -880,7 +804,7 @@ describe("business portal", () => {
       expect((await api.request(path)).status).toBe(200);
   });
 
-  it("Google login and per-account panels require the panel", () => {
+  it("Google login requires business configuration", () => {
     expect(() =>
       createApi({
         store: {} as TemplateStore,
@@ -889,58 +813,6 @@ describe("business portal", () => {
       }),
     ).toThrow();
   });
-
-  it.each([
-    "recordatorio",
-    "confirmacion",
-    "uso",
-    "ultima-respuesta",
-    "ayuda",
-    "salir",
-  ] as const)(
-    "queues authorized %s without checking a web session or registering a patient",
-    async (command) => {
-      const decode = vi.fn(() => ({ kind: "ignored" as const }));
-      const record = vi.fn();
-      const api = await fixture({
-        receiver: { scope: "scope", decode },
-        replyStore: { record, latest: vi.fn() },
-      });
-      const message = {
-        operatorId: "operator-1",
-        messageKey: "message-1",
-        sentAt: at,
-        command,
-      };
-      vi.mocked(api.business.decodeOperator).mockReturnValue(message);
-      vi.mocked(api.business.chat.enqueue)
-        .mockResolvedValueOnce("queued")
-        .mockResolvedValueOnce("duplicate");
-      for (const status of ["queued", "duplicate"]) {
-        const result = await api.post(
-          "/webhooks/kapso",
-          { command },
-          { origin: "https://provider.example" },
-        );
-        expect(result.status).toBe(200);
-        expect(await result.json()).toEqual({ status });
-      }
-      expect(api.business.chat.enqueue).toHaveBeenCalledWith(
-        message,
-        new Date(at),
-      );
-      expect(api.auth.session).not.toHaveBeenCalled();
-      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
-      expect(decode).not.toHaveBeenCalled();
-      expect(record).not.toHaveBeenCalled();
-      vi.mocked(api.business.chat.enqueue).mockRejectedValue(
-        new Error("private grant and phone"),
-      );
-      const failed = await api.post("/webhooks/kapso", {});
-      expect(failed.status).toBe(503);
-      expect(await failed.json()).toEqual({ error: "Service unavailable" });
-    },
-  );
 
   it("keeps patient classification for non-operators and rejects unverified deliveries without a patient receiver", async () => {
     const decode = vi.fn(() => ({ kind: "ignored" as const }));
@@ -1005,9 +877,7 @@ describe("business portal", () => {
         { return: "app" },
         { origin: `http://${host}:3000` },
       );
-      expect(app.headers.getSetCookie()[1]).toBe(
-        "encorto-login-return-preview=app; HttpOnly; SameSite=Lax; Path=/login; Max-Age=600",
-      );
+      expect(app.headers.getSetCookie()).toHaveLength(1);
     }
   });
 });
@@ -1092,10 +962,9 @@ describe("OAuth connections (ADR 0015)", () => {
   });
 });
 
-describe("OPERATOR_WHATSAPP=pointer (WhatsApp solo para pacientes)", () => {
+describe("WhatsApp solo para pacientes", () => {
   it("«Entrar» no abre sesión: se encola solo quién y cuándo, sin texto", async () => {
     const api = await fixture();
-    api.business.operatorWhatsApp = "pointer";
     vi.mocked(api.business.decodeOperator).mockReturnValue({
       operatorId: "operator-1",
       messageKey: "m-entrar",
@@ -1120,7 +989,6 @@ describe("OPERATOR_WHATSAPP=pointer (WhatsApp solo para pacientes)", () => {
 
   it("texto, comandos y medios de una operadora se encolan sin la operación", async () => {
     const api = await fixture();
-    api.business.operatorWhatsApp = "pointer";
     for (const message of [
       {
         operatorId: "operator-1",
@@ -1163,9 +1031,61 @@ describe("OPERATOR_WHATSAPP=pointer (WhatsApp solo para pacientes)", () => {
     expect(api.auth.openSignupSession).not.toHaveBeenCalled();
   });
 
+  it("el XML del CEP de una operadora conserva su operación; de un desconocido no", async () => {
+    const api = await fixture();
+    const operation = {
+      kind: "media" as const,
+      mediaId: "media-1",
+      mediaType: "document" as const,
+      caption: "CEP 0123456789abcdef",
+    };
+    vi.mocked(api.business.decodeOperator).mockReturnValue({
+      operatorId: "operator-1",
+      messageKey: "m-cep",
+      sentAt: at,
+      command: "operacion",
+      operation,
+    });
+    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
+    expect(api.business.chat.enqueue).toHaveBeenLastCalledWith(
+      {
+        operatorId: "operator-1",
+        messageKey: "m-cep",
+        sentAt: at,
+        command: "operacion",
+        operation,
+      },
+      new Date(at),
+    );
+    api.removeMember();
+    api.business.accounts = {
+      store: {
+        touch: vi.fn(async () => "ok" as const),
+      } as unknown as NonNullable<BusinessApiAccess["accounts"]>["store"],
+      registry: {} as NonNullable<BusinessApiAccess["accounts"]>["registry"],
+    };
+    vi.mocked(api.business.decodeOperator).mockReturnValue({
+      operatorId: "prospect-1",
+      phone: "15555550100",
+      messageKey: "m-cep-2",
+      sentAt: at,
+      command: "operacion",
+      operation,
+    });
+    expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
+    expect(api.business.chat.enqueue).toHaveBeenLastCalledWith(
+      {
+        operatorId: "prospect-1",
+        messageKey: "m-cep-2",
+        sentAt: at,
+        command: "ayuda",
+      },
+      new Date(at),
+    );
+  });
+
   it("un número desconocido no llega al agente prospecto; respeta el tope diario", async () => {
     const api = await fixture();
-    api.business.operatorWhatsApp = "pointer";
     api.removeMember();
     const touch = vi.fn(async () => "ok" as "ok" | "limit");
     api.business.accounts = {
@@ -1214,7 +1134,6 @@ describe("OPERATOR_WHATSAPP=pointer (WhatsApp solo para pacientes)", () => {
         enqueue,
       },
     });
-    api.business.operatorWhatsApp = "pointer";
     vi.mocked(api.business.decodeOperator).mockReturnValue(null);
     expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
       status: "queued",

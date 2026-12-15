@@ -1,25 +1,61 @@
 # Deuda técnica y deprecados
 
-Estado al integrar la API v1 para la app y el dashboard (PR #25). La
-profesional trabaja en la app y en el dashboard vía `/v1`; WhatsApp queda para
-el paciente. Producción todavía corre `API_V1=off` y `OPERATOR_WHATSAPP=full`,
-así que lo de abajo sigue vivo hasta que eso cambie.
+Un solo enfoque: la profesional trabaja en la app y en el dashboard (`/v1`); el
+WhatsApp del consultorio es para el paciente (D16). Ya no existen la bandera
+`OPERATOR_WHATSAPP`, el modo `full` (comandos, asistente, «Entrar» y alta por
+WhatsApp de la operadora) ni el panel viejo `/panel`. Lo que se conservó y lo
+que falta está abajo.
+
+**Requisito de despliegue.** Sin `API_V1=on` la operadora no tiene ninguna vía:
+ni `/v1`, ni avisos por push/SSE (no hay outbox), ni panel, ni chat por
+WhatsApp. Antes de desplegar estas imágenes, producción necesita `API_V1=on`,
+la migración de teléfonos (`pnpm migrate:phones`, D12) y el dashboard
+publicado en `/app/`.
+
+## Lo que queda de WhatsApp para la operadora
+
+| Qué | Por qué sigue | Se retira cuando |
+| --- | --- | --- |
+| Respuesta «la app está en…» una vez cada 24 h (`process-next-operator-command.ts`, `operator_chat_pointers`) | Es el comportamiento elegido para quien le escribe al número | No se retira |
+| Adjuntar el XML del CEP por WhatsApp (documento con pie `CEP <id>`; `kapso-webhook.ts`, `apps/worker/src/payments/flows.ts` `evidence`, `cep-evidence.ts`) | No hay subida de CEP en `/v1`; es la única vía para adjuntar esa evidencia. Exige, como antes, una sesión web vigente de la operadora (la cookie de Entrar con Google; antes también valía «Entrar») | Exista `POST /v1/charges/{id}/evidence` (o similar) en la app y el dashboard |
+| «¡Ya cayó!» por plantilla (`KAPSO_TEMPLATE_YA_CAYO`) y el código de acceso (`KAPSO_TEMPLATE_OTP`) | Plantillas aprobadas; no dependen de la ventana de 24 h | No se retiran |
 
 ## Deprecado que sigue vivo
 
 | Qué | Por qué sigue | Se retira cuando |
 | --- | --- | --- |
-| `OPERATOR_WHATSAPP` y su modo `full` (`packages/config/src/operator-whatsapp.ts`, `business.operatorWhatsApp` en el api, `pointer` en el worker) | Producción corre `full`: la operadora todavía opera por WhatsApp | Producción corre `pointer` con `API_V1=on`; entonces `pointer` es el único comportamiento y la bandera sobra |
-| Comandos y asistente de la operadora por WhatsApp (`processNextOperatorCommand`, rama no-`pointer` de `kapso-webhook.ts`, `notify` de texto libre en `apps/worker/src/payments`) | Es la vía de trabajo de producción hoy | Igual que arriba |
-| «Entrar» por WhatsApp (abre la sesión del chat, `kapso-webhook.ts`) | Lo necesitan los comandos en `full` | Igual que arriba |
-| Alta conversando por WhatsApp (`answerProspect`, ADR 0017) | Prospectos que escriben al número en `full` | Igual que arriba; el alta vive en `/v1/signup` |
-| Confirmar «Vincular Google» por WhatsApp (`sendNextGoogleLinkPrompt`, `handleWebLogin`) | Única forma de ligar una cuenta de Google; con `pointer` ya no se pregunta | Haya confirmación del vínculo en la app o el dashboard (ver deuda) y se encienda `pointer` |
-| Panel viejo `/panel` (`panel-page.ts`, `http/routes/panel.ts`, `panel-tenants.ts`, casos de uso `panel*`) | Sin `API_V1=on`, el dashboard en `/app/` no tiene `/v1` y el panel es lo único web | Producción tiene `API_V1=on` y el dashboard publicado |
-| Login con Google y cookie del panel (`/login/*`, `/auth/logout`, `businessSessions`) | El dashboard publicado los usa como vía secundaria (cookie en el mismo origen) | No se retira mientras el dashboard los use; solo cambia el regreso por omisión de `/panel` a `/app/` cuando se quite el panel |
-| `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada | Encenderla en producción; después `/v1` puede montarse siempre |
+| `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada; quitarla obliga a montar `/v1` siempre (ver abajo) | Producción corre `API_V1=on` de forma estable |
+| Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
+| `GET /auth/me` | Lo usan como sonda de la cookie las pruebas del api y el e2e del repo padre (`testing/e2e/business-access.mjs`); el dashboard no lo llama | El e2e del padre deje de usarlo |
+| A nivel de adaptador, sin uso en producción: `OperatorChatStore.signOut`, `templateUsage`/`usage` de la conexión, decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `GOOGLE_BUTTONS`, `PLAN_BUTTONS`) | La suite de seguridad de Mongo (`operator-chat.test.ts`, CybOps) y el decodificador los cubren; el webhook sigue decodificando para saber quién escribe | Se reescriba el decodificador para devolver solo remitente y CEP |
+| Ramas de medios (audio, imagen) del intérprete (`apps/worker/src/payments/interpret.ts`) | El chat de la app solo manda texto; esas ramas venían del WhatsApp | El chat de la app acepte adjuntos, o se borren |
 
-`/acceso` (enlace de un uso) ya no existe: responde 404 y hay pruebas que lo
-fijan.
+`/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
+pruebas que lo fijan.
+
+## Colecciones y variables que quedan huérfanas
+
+No se borró ningún dato ni hay migraciones destructivas.
+
+| Qué | Estado |
+| --- | --- |
+| `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…» y CEP) y la cola del chat de la app (`channel: "app"`). Los documentos viejos con texto u operación se purgan solos (`purgeAt`) |
+| `business_auth_requests` | Sigue en uso: sesiones de cookie de Entrar con Google. Ya no se crean sesiones por «Entrar» de WhatsApp |
+| `web_login_requests` | Se siguen creando solicitudes de vínculo de Google, pero nadie las confirma (ver deuda): vencen solas |
+| Variable `OPERATOR_WHATSAPP` | Ya no se lee (no estaba en `en-corto-infra`) |
+| Variable `BUSINESS_CHAT_PHONE` | Ya no se lee; la sigue pasando `en-corto-infra/aws/runtime/environment.tf` y el `compose.yaml` del padre. Se puede quitar de ahí |
+
+## Qué implicaría quitar `API_V1`
+
+- `/v1` se montaría siempre: el api leería `readApiV1Config` en cada arranque
+  (`APP_OTP_SECRET`, `API_CORS_ORIGINS`, `KAPSO_TEMPLATE_OTP` en live, etc.) y el
+  worker `readWorkerV1Config` (outbox, push). Sin esas variables no arrancaría.
+- El arranque tolerante (`v1Unavailable`/`v1StartupFailure`) dejaría de ser
+  opcional: un fallo de Mongo en las colecciones de v1 tumbaría el api.
+- Exige haber corrido antes la migración de teléfonos canónicos (D12,
+  `pnpm migrate:phones`).
+- Los avisos a la operadora (`payment.verified`, `patient.alert`) dependen del
+  outbox, que solo existe con v1.
 
 ## Deuda conocida
 
@@ -28,17 +64,19 @@ Severidad: **alta** (puede fallarle a alguien en producción), **media**
 
 | Qué | Dónde | Severidad | Arreglo sugerido |
 | --- | --- | --- | --- |
-| Con `pointer` no hay forma de confirmar un vínculo nuevo de Google: el aviso por WhatsApp no sale y el «Sí vincular» no se atiende; el dashboard sigue mostrando «Te escribimos por WhatsApp» | `apps/worker/src/main.ts` (`processWebLogin` solo sin `pointer`), `packages/application/src/use-cases/web-login.ts` | alta (al encender `pointer`) | Confirmar el vínculo en `/v1` (evento + aprobar desde la app) antes de encender `pointer` |
+| No hay forma de confirmar un vínculo nuevo de Google: la confirmación era por WhatsApp. Solo entran con Google las identidades ya vinculadas; el dashboard sigue mostrando «Te escribimos por WhatsApp» (`revisa-whatsapp`) | `packages/application/src/use-cases/web-login.ts`, `apps/api/src/login-page.ts`, dashboard `src/auth/google.ts` | alta | Confirmar el vínculo en `/v1` (evento + aprobar desde la app con sesión OTP) |
+| Adjuntar CEP solo por WhatsApp y solo con cookie de Google vigente; con sesión de la app (OTP) no basta | `apps/api/src/http/routes/kapso-webhook.ts`, `packages/application/src/use-cases/process-next-operator-command.ts` | media | Endpoint de evidencia en `/v1` |
+| El e2e del repo padre (`node scripts/e2e/run.mjs --all`) usa «Entrar», «Salir», «Recordatorio», «Confirmación», «Uso» y cobros por el chat de WhatsApp; `testing/e2e/business-access.mjs` lleva la única cobertura e2e de pagos, webhook de pey, conciliación, «¡Ya cayó!» y BAJA | `en-corto/testing/e2e/business-access.mjs`, `support/operator-chat.mjs`, `scripts/e2e/run.mjs` | alta (bloquea el merge) | Reescribir esos flujos sobre `/v1` (planes `chargeNew`, `move`, `message`) y probar la respuesta «la app está en…» |
 | Los `timeoutMS` de las colecciones no hacen nada: el driver `mongodb@7` avisa «timeoutMS is a deprecated option: timeoutMS has no effect» | `packages/adapters/mongo/src/**` (unas 110 apariciones, p. ej. `app/limiter.ts:30`, `chat/history.ts:34`) | media | Quitar la opción o pasar a `maxTimeMS`/timeouts del cliente, y probar que las consultas lentas sí se cortan |
-| Al mover una cita no se borra el evento viejo del calendario; solo se crea el nuevo y se le pide a la operadora que borre el anterior | `packages/application/src/use-cases/operator-move.ts:134`, `apps/worker/src/payments/flows.ts` (`agenda`), puerto `CalendarWriter` sin borrar | media | Guardar el id del evento al crearlo y añadir `deleteEvent` al MCP de Calendar |
+| Al mover una cita no se borra el evento viejo del calendario; solo se crea el nuevo y se le pide a la operadora que borre el anterior | `packages/application/src/use-cases/operator-move.ts:134`, puerto `CalendarWriter` sin borrar | media | Guardar el id del evento al crearlo y añadir `deleteEvent` al MCP de Calendar |
 | Fuera de la ventana de 24 h no hay plantilla para avisar al paciente de un cambio de cita: el aviso no sale | `packages/application/src/use-cases/operator-move.ts:151` | media | Plantilla aprobada de «cambio de cita» en Kapso y usarla cuando la ventana esté cerrada |
-| La ventana de 24 h solo se registra si el paciente tiene una cita abierta: un paciente sin flujo activo nunca abre ventana, así que `Mensaje` y el aviso al mover fallan aunque haya escrito | `apps/api/src/http/routes/kapso-webhook.ts:30`, `packages/adapters/mongo/src/connect.ts:245` (`flow.step` abierto) | media | Registrar el último entrante de cualquier número conocido del consultorio, aunque no se enrute al flujo |
-| El paso de recordatorio no expone la hora programada en la API: `AppPlanStep` solo trae `summary` | `packages/application/src/use-cases/app-plans.ts:52`, `docs/api/openapi.yaml` (`PlanStep`) | baja | Campo opcional `at` en el paso (`remind`, `move`) en el contrato y en `toAppPlan` |
-| Crear el QR de CoDi usa el mismo tope de 8 s que todo pey; si pey tarda más, el cobro queda `unknown` | `packages/adapters/pey/src/client.ts:29` (y `/codi/qr` en la línea ~108) | baja | Medir la latencia real de `/codi/qr` y separar su tope si hace falta |
-| E2E (repo padre) no cubre modo `pointer`, ni los pasos `Mensaje` ni `Mover`: solo `chargeNew` desde `/v1/plans`, y corre con `OPERATOR_WHATSAPP` por omisión (`full`) | `en-corto/testing/e2e/app-v1.mjs`, `en-corto/scripts/e2e/run.mjs` | media | Flujo e2e con `OPERATOR_WHATSAPP=pointer` y planes `move`/`message` |
+| La ventana de 24 h solo se registra si el paciente tiene una cita abierta: un paciente sin flujo activo nunca abre ventana, así que `Mensaje` y el aviso al mover fallan aunque haya escrito | `apps/api/src/http/routes/kapso-webhook.ts:30`, `packages/adapters/mongo/src/connect.ts` (`flow.step` abierto) | media | Registrar el último entrante de cualquier número conocido del consultorio, aunque no se enrute al flujo |
+| El paso de recordatorio no expone la hora programada en la API: `AppPlanStep` solo trae `summary` | `packages/application/src/use-cases/app-plans.ts:55`, `docs/api/openapi.yaml` (`PlanStep`) | baja | Campo opcional `at` en el paso (`remind`, `move`) en el contrato y en `toAppPlan` |
+| Crear el QR de CoDi usa el mismo tope de 8 s que todo pey; si pey tarda más, el cobro queda `unknown` | `packages/adapters/pey/src/client.ts:29` | baja | Medir la latencia real de `/codi/qr` y separar su tope si hace falta |
 | Las pruebas de Mongo se saltan sin `MONGO_AUTH_TEST_URI`; la CI de PR (`pr.yml`) no la define y CybOps solo corre tres suites | `packages/adapters/mongo/src/*.test.ts`, `.github/workflows/pr.yml`, `.github/workflows/cybops.yml` | media | Servicio `mongo` en `pr.yml` y correr toda la suite del adaptador |
 | Dos nombres de variable para el Mongo de pruebas: `MONGO_AUTH_TEST_URI` (casi todas) y `MONGO_TEST_URI` (`patient-flow.live`, `payment-webhook.live`, `migrate-phones`); con solo una, esas suites se saltan en silencio | `packages/adapters/mongo/src/patient-flow.live.test.ts:6`, `payment-webhook.live.test.ts:10`, `migrate-phones.test.ts:107` | baja | Una sola variable |
-| Lógica duplicada entre api y worker: `openOptionalWebLogin` idéntica en los dos; directorio de operadoras y `phoneOf` armados igual en ambos `main.ts` | `apps/api/src/web-login.ts:55`, `apps/worker/src/business-access.ts:87`, `apps/api/src/main.ts`, `apps/worker/src/main.ts` | baja | Moverlas a `@encorto/application` o a un módulo de composición compartido |
-| Parámetro sin usar en un puerto (`slots(charge)`) y cinco avisos `useOptionalChain` de Biome | `apps/worker/src/payments/flows.ts:67`, `kapso-webhook.ts`, `live-mongo.ts`, `cep-evidence.ts`, `testing/memory-auth.ts`, `index.test.ts` | baja | `biome check --write` y `_charge` |
+| Lógica duplicada entre api y worker: `openOptionalWebLogin` idéntica en los dos; directorio de operadoras y `phoneOf` armados igual en ambos `main.ts` | `apps/api/src/web-login.ts:55`, `apps/worker/src/business-access.ts:57`, `apps/api/src/main.ts`, `apps/worker/src/main.ts` | baja | Moverlas a `@encorto/application` o a un módulo de composición compartido |
+| Parámetro sin usar en un puerto (`slots(charge)`) y avisos `useOptionalChain` de Biome | `apps/worker/src/payments/flows.ts:66`, `live-mongo.ts`, `cep-evidence.ts`, `testing/memory-auth.ts`, `index.test.ts` | baja | `biome check --write` y `_charge` |
 | Cast `as unknown as PaymentStore` en el doble de pruebas | `packages/application/src/testing/memory.ts:625` | baja | Tipar el doble con `satisfies` |
+| Textos al paciente o a la operadora que todavía dicen «Escribe Entrar» en ramas a las que ya solo llega el chat de la app | `apps/worker/src/payments/interpret.ts:23`, `cep-evidence.ts:49` | baja | Cambiar el texto a «vuelve a entrar en la app» |
 | `LLM_AUDIO_MODEL` se pasa en `compose.yaml` del repo padre pero el backend no la lee | `en-corto/compose.yaml:95` | baja | Quitarla del compose del padre |

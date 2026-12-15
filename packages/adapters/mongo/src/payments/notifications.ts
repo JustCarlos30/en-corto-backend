@@ -4,7 +4,7 @@ import type { PaymentContext } from "./indexes.js";
 
 // «¡Ya cayó!» a la operadora (DECISIONS.md, D7). El aviso recién verificado
 // se reclama siempre (el evento y el push no dependen de WhatsApp); el que
-// quedó `pending` se reclama cuando su operadora tiene sesión «Entrar» vigente.
+// quedó `pending` se reclama cuando su operadora tiene una sesión vigente.
 export function notificationOperations({
   scope,
   charges,
@@ -12,7 +12,7 @@ export function notificationOperations({
   key,
 }: PaymentContext): Pick<
   PaymentStore,
-  "canNotify" | "notification" | "pendingNotification" | "finishNotification"
+  "notification" | "pendingNotification" | "finishNotification"
 > {
   const session = (now: Date) => ({
     ...scope,
@@ -20,11 +20,6 @@ export function notificationOperations({
     sessionExpiresAt: { $gt: now },
     purgeAt: { $gt: now },
   });
-  const canNotify: PaymentStore["canNotify"] = async (operatorId, now) =>
-    !!(await grants.findOne(
-      { ...session(now), operatorId },
-      { projection: { _id: 1 } },
-    ));
   const claim = (filter: Record<string, unknown>) =>
     charges.findOneAndUpdate(
       { ...scope, status: "verified", ...filter },
@@ -32,7 +27,6 @@ export function notificationOperations({
       { ...options, returnDocument: "after", includeResultMetadata: false },
     );
   return {
-    canNotify,
     async notification() {
       return claim({ notification: "queued" });
     },

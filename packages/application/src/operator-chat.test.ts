@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { type ChatTask, processNextOperatorCommand } from "./index.js";
+import {
+  CEP_NEEDS_SESSION,
+  type ChatTask,
+  processNextOperatorCommand,
+} from "./index.js";
 
-function fixture(command: ChatTask["command"]) {
+// El WhatsApp del consultorio es solo para pacientes: a una operadora (o a un
+// número sin cita) se le contesta una vez por ventana dónde está la app.
+function fixture(
+  command: ChatTask["command"],
+  options: { operator?: boolean; reserved?: boolean[] } = {},
+) {
   const task: ChatTask = {
     command,
     operatorId: "op",
@@ -10,120 +19,24 @@ function fixture(command: ChatTask["command"]) {
   };
   const chat = {
     enqueue: vi.fn(),
-    claim: vi.fn(async () => task),
+    claim: vi.fn(async (): Promise<ChatTask | null> => task),
     authorized: vi.fn(async () => true),
     signOut: vi.fn(),
     finish: vi.fn(),
   };
-  const deps = {
+  const reserved = [...(options.reserved ?? [true])];
+  return {
     chat,
-    mode: "live" as const,
-    templates: {
-      insert: vi.fn(),
-      claim: vi.fn(),
-      get: vi.fn(),
-      finish: vi.fn(),
-    },
-    claimTemplate: vi.fn(async () => ({
-      id: task.id,
-      operatorId: "op",
-      template: "recordatorio" as const,
-      mode: "live" as const,
-      status: "processing" as const,
-      createdAt: "date",
-      updatedAt: "date",
-    })),
-    sender: {
-      send: vi.fn(async () => ({
-        status: "accepted" as const,
-        providerMessageId: "private",
-      })),
-    },
-    hasPatient: true,
-    hasOperator: () => true,
-    usage: vi.fn(async () => ({
-      templateRequests: 7,
-      acceptedTemplates: 4,
-      replies: 1,
-    })),
-    latestReply: vi.fn(async () => null),
+    hasOperator: () => options.operator ?? true,
     reply: vi.fn(),
     now: () => new Date("2026-12-07T12:00:00Z"),
+    reserve: vi.fn(async () => reserved.shift() ?? false),
+    operator: "La app está en https://empresa.example/app/",
+    stranger: "Este número solo envía avisos de citas.",
   };
-  return deps;
 }
 
-describe("órdenes de una operadora", () => {
-  it("no divulga los contadores si se cerró sesión mientras se consultaban", async () => {
-    const deps = fixture("uso");
-    deps.chat.authorized.mockResolvedValueOnce(true).mockResolvedValue(false);
-    await processNextOperatorCommand(deps);
-    expect(deps.usage).toHaveBeenCalledOnce();
-    expect(deps.reply).toHaveBeenCalledWith(
-      "op",
-      "message",
-      expect.stringContaining("Entrar"),
-    );
-    expect(deps.reply).toHaveBeenCalledTimes(1);
-    expect(deps.chat.finish).toHaveBeenCalledWith(
-      "message",
-      "denied",
-      expect.any(Date),
-    );
-  });
-  it("no envía al paciente si se revoca la autorización entre la solicitud y el envío", async () => {
-    const deps = fixture("recordatorio");
-    deps.chat.authorized.mockResolvedValueOnce(true).mockResolvedValue(false);
-    await processNextOperatorCommand(deps);
-    expect(deps.sender.send).not.toHaveBeenCalled();
-    expect(deps.templates.finish).toHaveBeenCalledWith(
-      "message",
-      { status: "failed" },
-      expect.any(String),
-    );
-  });
-  it("un fallo del acuse a la operadora no repite una plantilla ya aceptada", async () => {
-    const deps = fixture("recordatorio");
-    deps.reply.mockRejectedValueOnce(new Error("transport"));
-    await expect(processNextOperatorCommand(deps)).rejects.toThrow("comando");
-    expect(deps.sender.send).toHaveBeenCalledTimes(1);
-    expect(deps.templates.finish).toHaveBeenCalledWith(
-      "message",
-      { status: "accepted", providerMessageId: "private" },
-      expect.any(String),
-    );
-    expect(deps.chat.finish).toHaveBeenCalledWith(
-      "message",
-      "unknown",
-      expect.any(Date),
-    );
-  });
-});
-
-describe("OPERATOR_WHATSAPP=pointer", () => {
-  const pointerDeps = (
-    command: ChatTask["command"],
-    options: { operator?: boolean; reserved?: boolean[] } = {},
-  ) => {
-    const deps = fixture(command);
-    const reserved = [...(options.reserved ?? [true])];
-    const operation = vi.fn(async () => "no debería correr");
-    const prospect = vi.fn(async () => "no debería correr");
-    const typing = vi.fn(async () => {});
-    return {
-      ...deps,
-      hasOperator: () => options.operator ?? true,
-      operation,
-      prospect,
-      typing,
-      pointer: {
-        reserve: vi.fn(async () => reserved.shift() ?? false),
-        operator: "La app está en https://empresa.example/app/",
-        stranger: "Este número solo envía avisos de citas.",
-      },
-    };
-  };
-
+describe("WhatsApp de la operadora: solo «la app está en…»", () => {
   it("una operadora recibe una vez dónde está la app; nada se interpreta", async () => {
     for (const command of [
       "operacion",
@@ -132,7 +45,7 @@ describe("OPERATOR_WHATSAPP=pointer", () => {
       "uso",
       "recordatorio",
     ] as const) {
-      const deps = pointerDeps(command);
+      const deps = fixture(command);
       expect(await processNextOperatorCommand(deps)).toBe(true);
       expect(deps.reply).toHaveBeenCalledTimes(1);
       expect(deps.reply).toHaveBeenCalledWith(
@@ -140,14 +53,8 @@ describe("OPERATOR_WHATSAPP=pointer", () => {
         "message",
         "La app está en https://empresa.example/app/",
       );
-      expect(deps.operation).not.toHaveBeenCalled();
-      expect(deps.prospect).not.toHaveBeenCalled();
-      expect(deps.typing).not.toHaveBeenCalled();
       expect(deps.chat.authorized).not.toHaveBeenCalled();
       expect(deps.chat.signOut).not.toHaveBeenCalled();
-      expect(deps.claimTemplate).not.toHaveBeenCalled();
-      expect(deps.sender.send).not.toHaveBeenCalled();
-      expect(deps.usage).not.toHaveBeenCalled();
       expect(deps.chat.finish).toHaveBeenCalledWith(
         "message",
         "done",
@@ -156,20 +63,26 @@ describe("OPERATOR_WHATSAPP=pointer", () => {
     }
   });
 
+  it("sin nada en la cola no hace nada", async () => {
+    const deps = fixture("ayuda");
+    deps.chat.claim.mockResolvedValueOnce(null);
+    expect(await processNextOperatorCommand(deps)).toBe(false);
+    expect(deps.reply).not.toHaveBeenCalled();
+  });
+
   it("dentro de la ventana no contesta otra vez (sin bucles ni spam)", async () => {
-    const deps = pointerDeps("operacion", { reserved: [true, false, false] });
+    const deps = fixture("operacion", { reserved: [true, false, false] });
     await processNextOperatorCommand(deps);
     await processNextOperatorCommand(deps);
     await processNextOperatorCommand(deps);
-    expect(deps.pointer.reserve).toHaveBeenCalledTimes(3);
+    expect(deps.reserve).toHaveBeenCalledTimes(3);
     expect(deps.reply).toHaveBeenCalledTimes(1);
     expect(deps.chat.finish).toHaveBeenCalledTimes(3);
   });
 
-  it("un número sin cuenta recibe un texto neutral, nunca al agente prospecto", async () => {
-    const deps = pointerDeps("operacion", { operator: false });
+  it("un número sin cuenta recibe un texto neutral", async () => {
+    const deps = fixture("operacion", { operator: false });
     await processNextOperatorCommand(deps);
-    expect(deps.prospect).not.toHaveBeenCalled();
     expect(deps.reply).toHaveBeenCalledWith(
       "op",
       "message",
@@ -178,7 +91,7 @@ describe("OPERATOR_WHATSAPP=pointer", () => {
   });
 
   it("si la respuesta falla, el comando no se vuelve a reclamar", async () => {
-    const deps = pointerDeps("ayuda");
+    const deps = fixture("ayuda");
     deps.reply.mockRejectedValueOnce(new Error("kapso"));
     await expect(processNextOperatorCommand(deps)).rejects.toThrow();
     expect(deps.chat.finish).toHaveBeenCalledWith(
@@ -196,5 +109,53 @@ describe("OPERATOR_WHATSAPP=pointer", () => {
     expect(operatorPointer()).not.toContain("undefined");
     expect(strangerPointer).toContain("BAJA");
     expect(strangerPointer).not.toMatch(/cuenta|prueba|precio/i);
+  });
+});
+
+describe("XML del CEP: lo único que todavía se procesa por WhatsApp", () => {
+  const cep = {
+    kind: "media" as const,
+    mediaId: "media-1",
+    mediaType: "document" as const,
+    caption: "CEP 0123456789abcdef",
+  };
+  const withCep = (options: { operator?: boolean } = {}) => {
+    const deps = fixture("operacion", options);
+    deps.chat.claim.mockResolvedValue({
+      command: "operacion",
+      operatorId: "op",
+      id: "message",
+      grantId: "bound",
+      operation: cep,
+    });
+    const evidence = vi.fn(async () => "CEP validado");
+    return { ...deps, evidence };
+  };
+
+  it("con sesión web vigente lo adjunta y contesta el resultado", async () => {
+    const deps = withCep();
+    await processNextOperatorCommand(deps);
+    expect(deps.evidence).toHaveBeenCalledTimes(1);
+    expect(deps.reply).toHaveBeenCalledWith("op", "message", "CEP validado");
+    expect(deps.reserve).not.toHaveBeenCalled();
+  });
+
+  it("sin sesión no lo procesa y dice cómo entrar", async () => {
+    const deps = withCep();
+    deps.chat.authorized.mockResolvedValue(false);
+    await processNextOperatorCommand(deps);
+    expect(deps.evidence).not.toHaveBeenCalled();
+    expect(deps.reply).toHaveBeenCalledWith("op", "message", CEP_NEEDS_SESSION);
+  });
+
+  it("de un número sin cuenta es solo un mensaje más", async () => {
+    const deps = withCep({ operator: false });
+    await processNextOperatorCommand(deps);
+    expect(deps.evidence).not.toHaveBeenCalled();
+    expect(deps.reply).toHaveBeenCalledWith(
+      "op",
+      "message",
+      "Este número solo envía avisos de citas.",
+    );
   });
 });
