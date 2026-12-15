@@ -14,6 +14,7 @@ import type { AppSessionStore } from "../ports/app-session-store.js";
 import type { DeviceStore } from "../ports/device-store.js";
 import type { OtpStore } from "../ports/otp-store.js";
 import type { WebLoginStore } from "../ports/web-login.js";
+import { normalizeTestEmail, verifyTestPassword } from "./test-login.js";
 import {
   clientChallengeOf,
   exchangeCodeDigest,
@@ -282,6 +283,75 @@ export async function exchangeGoogleCode(
   await deps.sessions.open({
     operatorId: taken.operatorId,
     // Alta con Google: sin teléfono verificado.
+    phone: found?.phone ?? "",
+    scope,
+    ...(label ? { label } : {}),
+    ...hashes,
+    now,
+  });
+  return { status: "ok", pair: view(tokens, scope) };
+}
+
+// ── Entrar con correo (solo usuarios de prueba, D23) ────────────────────────
+
+export type TestLoginUser = { email: string; hash: string };
+
+export type PasswordLoginDeps = {
+  /** TEST_LOGIN_USERS (al menos uno; correos en minúsculas). */
+  users: readonly TestLoginUser[];
+  /** Cuentas (BUSINESS_SIGNUP=on): el prospecto y la cuenta activa. */
+  accounts: AccountStore;
+  sessions: AppSessionStore;
+  /** `passwordAccountId(BUSINESS_ID, correo)`. */
+  accountId: (email: string) => string;
+  /** Operadora activa → su teléfono ("" sin teléfono); null si no. */
+  resolve: (operatorId: string) => Promise<{ phone: string } | null>;
+};
+
+/**
+ * Correo + contraseña de un usuario de prueba → par de tokens, con el mismo
+ * alcance que Entrar con Google: cuenta activa → `operator`; si no, prospecto
+ * (mismo tope diario que el alta) → `signup`. Un correo desconocido corre el
+ * mismo scrypt que uno conocido y responde igual (`invalid`). La cuenta es
+ * propia del usuario de prueba (`passwordAccountId`): nunca la operadora fija
+ * de BUSINESS_OPERATOR_EMAILS ni una cuenta de Google.
+ */
+export async function passwordLogin(
+  deps: PasswordLoginDeps,
+  input: { email: string; password: string; label?: string },
+  now: Date,
+): Promise<
+  | { status: "ok"; pair: TokenPair }
+  | { status: "invalid" }
+  | { status: "limit" }
+> {
+  const [first] = deps.users;
+  if (!first) return { status: "invalid" };
+  const email = normalizeTestEmail(input.email);
+  const user = deps.users.find((u) => u.email === email);
+  // Siempre un scrypt con los parámetros de un hash real.
+  const matches = await verifyTestPassword(
+    (user ?? first).hash,
+    input.password,
+  );
+  if (!user || !matches) return { status: "invalid" };
+  const operatorId = deps.accountId(user.email);
+  let found = await deps.resolve(operatorId);
+  if (!found) {
+    const account = await deps.accounts.get(operatorId);
+    // Activa pero sin consultorio resoluble: no entra.
+    if (account?.status === "activa") return { status: "invalid" };
+    // Sin teléfono: el usuario de prueba es la identidad (como Google).
+    if ((await deps.accounts.touch(operatorId, "", now)) === "limit")
+      return { status: "limit" };
+    // Un alta que se confirmó en paralelo ya es operadora.
+    found = await deps.resolve(operatorId);
+  }
+  const scope: AppSessionScope = found ? "operator" : "signup";
+  const { tokens, hashes } = nextPair(now);
+  const label = input.label?.trim().slice(0, 60);
+  await deps.sessions.open({
+    operatorId,
     phone: found?.phone ?? "",
     scope,
     ...(label ? { label } : {}),

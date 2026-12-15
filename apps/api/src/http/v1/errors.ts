@@ -16,7 +16,9 @@ type V1ErrorCode =
   | "unprocessable"
   | "rate_limited"
   | "not_implemented"
-  | "unavailable";
+  | "unavailable"
+  | "invalid_credentials"
+  | "password_login_disabled";
 
 const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   bad_request: [400, "Solicitud inválida."],
@@ -38,6 +40,10 @@ const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   rate_limited: [429, "Demasiados intentos; espera un momento."],
   not_implemented: [501, "Aún no disponible."],
   unavailable: [503, "Servicio no disponible."],
+  // Entrar con correo (D23). Van al final: `codeForStatus` toma el primero
+  // de cada status, así que 401 y 404 siguen siendo `unauthorized` y `not_found`.
+  invalid_credentials: [401, "Correo o contraseña incorrectos."],
+  password_login_disabled: [404, "Entra con Google."],
 };
 
 export class V1Error extends Error {

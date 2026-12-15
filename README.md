@@ -53,6 +53,7 @@ pnpm check         # lint + typecheck + build + pruebas
 | `pnpm lint` · `pnpm typecheck` · `pnpm build` · `pnpm test` | Cada paso de `check` por separado (Turborepo). |
 | `pnpm format` | Formatea con Biome. |
 | `pnpm oauth:keys` | Genera el par de llaves para sellar los tokens OAuth. |
+| `pnpm test-login:hash` | Pide una contraseña (sin mostrarla) e imprime el hash `scrypt$…` para `TEST_LOGIN_USERS` (D23). También lee de stdin. |
 | `pnpm migrate:phones` | Migración de teléfonos canónicos (D12); va antes de encender `API_V1`. |
 | `pnpm secrets:scan` | Corre gitleaks sobre el repo. |
 | `pnpm --filter @encorto/api start` · `pnpm --filter @encorto/worker start` | Arrancan api y worker ya compilados (`pnpm build` antes) con las variables de abajo. |
@@ -77,7 +78,7 @@ Algunas suites `*.live` y la migración de teléfonos leen `MONGO_TEST_URI` en l
 | `packages/config` | Lectura y validación de variables de entorno. |
 | `packages/adapters/*` | `cipher`, `google`, `kapso`, `mongo`, `pey` (compartidos) · `llm`, `mcp`, `expo` (worker). |
 | `docs/api/openapi.yaml` | Contrato de la API v1; el dashboard y la app móvil llevan una copia. |
-| `docs/api/DECISIONS.md` | Por qué la API es como es (D1–D22). |
+| `docs/api/DECISIONS.md` | Por qué la API es como es (D1–D23). |
 | `docs/deuda.md` | Deprecados y deuda conocida. |
 | `scripts/` | Utilidades (llaves OAuth, migración de teléfonos, gitleaks) y `scripts/aws/` (publicar imágenes). |
 

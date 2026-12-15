@@ -290,11 +290,14 @@ export {
   newAppToken,
   newOtpCode,
   otpDigest,
+  type PasswordLoginDeps,
+  passwordLogin,
   type RequestOtpDeps,
   type RequestOtpResult,
   refreshAppSession,
   requestAppOtp,
   revokeAppSession,
+  type TestLoginUser,
   type TokenPair,
   type VerifyOtpDeps,
   type VerifyOtpResult,
@@ -574,6 +577,20 @@ export {
   soulForPrompt,
   soulWire,
 } from "./use-cases/soul.js";
+// Entrar con correo: solo usuarios de prueba (TEST_LOGIN_USERS, D23).
+export {
+  hashTestPassword,
+  normalizeTestEmail,
+  parseScryptHash,
+  passwordAccountId,
+  type ScryptHash,
+  TEST_PASSWORD_MAX,
+  TEST_PASSWORD_MIN,
+  TEST_SCRYPT_DEFAULTS,
+  validTestEmail,
+  validTestPassword,
+  verifyTestPassword,
+} from "./use-cases/test-login.js";
 export {
   type CompleteGoogleLoginDeps,
   clientChallengeOf,

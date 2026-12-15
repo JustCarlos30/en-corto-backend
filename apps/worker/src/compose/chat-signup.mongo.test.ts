@@ -6,6 +6,9 @@ import {
   createOperatorRegistry,
   exchangeGoogleCode,
   googleAccountId,
+  hashTestPassword,
+  passwordAccountId,
+  passwordLogin,
   saveSignupDraft,
   sendAppChatMessage,
   startGoogleLogin,
@@ -18,7 +21,8 @@ import { composeAppChat, registryAccess } from "./chat.js";
 // dos conexiones distintas (dos procesos en producción): cuenta de Google sin
 // operadora → sesión `signup` → borrador → confirmar → POST del chat → el
 // worker lo atiende. El registro del worker ya se había refrescado antes del
-// alta, como en producción (refresca cada 5 s). Se salta sin
+// alta, como en producción (refresca cada 5 s). Lo mismo con un usuario de
+// prueba que entra con correo y contraseña (D23). Se salta sin
 // MONGO_AUTH_TEST_URI; cada corrida usa una base nueva.
 const uri = process.env.MONGO_AUTH_TEST_URI;
 // En el futuro a propósito: los índices TTL no purgan nada a media prueba.
@@ -175,5 +179,127 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
       ["operadora", "done"],
     ]);
     expect(page.messages.find((m) => m.id === sent.id)?.status).toBe("done");
+  });
+
+  it("usuario de prueba con correo (D23): signup → confirmar → el worker contesta su primer mensaje", async () => {
+    const workerAccounts = await worker.openAccountStore();
+    const registry = createOperatorRegistry(
+      new Map([["fija", "5215550000001"]]),
+      workerAccounts,
+    );
+    await registry.refresh();
+
+    // Api: POST /v1/auth/password de un usuario de prueba sin cuenta.
+    const accounts = await api.openAccountStore();
+    const sessions = await api.openAppSessionStore();
+    const password = "clave-de-jurado-1";
+    const email = "jurado@example.com";
+    const login = await passwordLogin(
+      {
+        users: [
+          {
+            email,
+            hash: await hashTestPassword(password, {
+              N: 2 ** 14,
+              r: 8,
+              p: 1,
+            }),
+          },
+        ],
+        accounts,
+        sessions,
+        accountId: (e) => passwordAccountId(PLATFORM, e),
+        resolve: async () => null,
+      },
+      { email, password },
+      NOW,
+    );
+    expect(login).toMatchObject({ status: "ok", pair: { scope: "signup" } });
+    const operatorId = passwordAccountId(PLATFORM, email);
+    expect(await accounts.get(operatorId)).toMatchObject({
+      status: "prospecto",
+      phone: "",
+    });
+
+    const draft = await saveSignupDraft(accounts, operatorId, {
+      name: "Jurado Prueba",
+      clinic: "Consultorio Demo",
+      priceMinor: 50_000,
+      clabe: clabe("00218000000000002"),
+      holder: "Jurado Prueba",
+    });
+    expect(draft.status).toBe("saved");
+    const me = await confirmAppSignup({ accounts, sessions }, operatorId, NOW);
+    const businessId = me !== "clabe_taken" ? me?.businessId : undefined;
+    expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
+    const [session] = await sessions.list(operatorId, NOW);
+    expect(session?.scope).toBe("operator");
+
+    const apiChat = await api.openAppChat();
+    const sent = await sendAppChatMessage({
+      history: apiChat.history,
+      queue: apiChat.queue,
+      events: await api.openEventOutbox(),
+      caller: {
+        businessId: businessId as string,
+        operatorId,
+        sessionId: session?.id as string,
+      },
+      text: "hola",
+      clientId: "cliente-correo",
+      now: NOW,
+    });
+
+    expect(registry.has(operatorId)).toBe(false);
+    const lines: string[] = [];
+    const seen: string[] = [];
+    const chat = composeAppChat({
+      stores: await worker.openAppChat(),
+      events: await worker.openEventOutbox(),
+      appSessions: await worker.openAppSessionStore(),
+      ...registryAccess(registry, PLATFORM),
+      operation: async (task) => {
+        seen.push((await registry.lookup(task.operatorId))?.businessId ?? "");
+        return "Hola, aquí estoy.";
+      },
+      now: () => NOW,
+      log: (line) => lines.push(line),
+    });
+    expect(await chat.processAppChat()).toBe(true);
+    expect(lines).toEqual([]);
+    expect(seen).toEqual([businessId]);
+    const page = await apiChat.history.page(businessId as string, operatorId, {
+      limit: 10,
+    });
+    expect(page.messages.find((m) => m.id === sent.id)?.status).toBe("done");
+
+    // Segunda vez: la cuenta ya es activa → sesión operator.
+    const again = await passwordLogin(
+      {
+        users: [
+          {
+            email,
+            hash: await hashTestPassword(password, {
+              N: 2 ** 14,
+              r: 8,
+              p: 1,
+            }),
+          },
+        ],
+        accounts,
+        sessions,
+        accountId: (e) => passwordAccountId(PLATFORM, e),
+        resolve: async (id) => {
+          const account = await accounts.get(id);
+          return account?.status === "activa" ? { phone: "" } : null;
+        },
+      },
+      { email, password },
+      NOW,
+    );
+    expect(again).toMatchObject({
+      status: "ok",
+      pair: { scope: "operator" },
+    });
   });
 });
