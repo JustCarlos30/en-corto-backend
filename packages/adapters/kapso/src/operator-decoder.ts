@@ -3,7 +3,12 @@ import {
   parseOperation,
   WA_MESSAGE_ID,
 } from "@encorto/application";
-import { type Headers, type InboundPayload, strictJson } from "./http.js";
+import {
+  type Headers,
+  type InboundPayload,
+  mexicanForms,
+  strictJson,
+} from "./http.js";
 import { operatorDirectory } from "./operator-directory.js";
 import { createKapsoReceiver } from "./receiver.js";
 import {
@@ -54,6 +59,12 @@ export function createOperatorDecoder(options: {
   open?: boolean;
   /** operatorId sobre el número canónico (API_V1=on; ver operatorDirectory). */
   canonical?: boolean;
+  /**
+   * ¿Este operatorId ya es una cuenta? Con un celular de México que llega
+   * como `52…` pero se dio de alta como `521…` (o al revés), se usa la forma
+   * que ya tiene cuenta para no tratarla como un número desconocido.
+   */
+  known?: (operatorId: string) => boolean;
 }): (raw: Buffer, headers: Headers, now: Date) => OperatorMessage | null {
   const canonical = { canonical: options.canonical === true };
   // Build once and snapshot the entire allowlist, never identities from the payload.
@@ -83,20 +94,29 @@ export function createOperatorDecoder(options: {
       const payload = strictJson(raw) as InboundPayload;
       const from = String(payload.message?.from ?? "").replace(/^\+/, "");
       if (!/^[1-9]\d{6,14}$/.test(from)) return [];
-      const [entry] = operatorDirectory(
-        options.businessId,
-        options.phoneNumberId,
-        [from],
-        canonical,
+      // 52… y 521… del mismo celular: la forma con cuenta gana; si ninguna
+      // la tiene, la que llegó. Una operadora fija la atiende su receptor.
+      const entries = mexicanForms(from).flatMap((form) =>
+        [
+          ...operatorDirectory(
+            options.businessId,
+            options.phoneNumberId,
+            [form],
+            canonical,
+          ).keys(),
+        ].map((id) => ({ id, form })),
       );
-      if (!entry || fixed.has(entry[0])) return [];
+      if (entries.length === 0 || entries.some((e) => fixed.has(e.id)))
+        return [];
+      const entry = entries.find((e) => options.known?.(e.id)) ?? entries[0];
+      if (!entry) return [];
       return [
         {
-          operatorId: entry[0],
-          phone: from,
+          operatorId: entry.id,
+          phone: entry.form,
           receiver: createKapsoReceiver({
             ...options,
-            recipient: from,
+            recipient: entry.form,
             acceptMedia: true,
           }),
         },

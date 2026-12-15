@@ -20,6 +20,10 @@ export type Operation =
   | { kind: "history"; query: string }
   | { kind: "remind"; id: string; at: string }
   | { kind: "attendance"; id: string; value: Attendance }
+  /** Cambio de horario desde un formulario; solo como paso de un plan. */
+  | { kind: "move"; id: string; at: string }
+  /** Mensaje de la operadora a un paciente; solo como paso de un plan. */
+  | { kind: "message"; phone: string; text: string }
   | { kind: "proposal"; text: string }
   | {
       kind: "media";
@@ -78,6 +82,13 @@ export const MAX_EVENT_MS = 12 * 3_600_000;
 export const MAX_DRAFTS = 15;
 /** Máximo de pasos numerados en un plan del asistente. */
 export const MAX_PLAN_STEPS = 20;
+
+/** Largo máximo del texto de un `Mensaje` a un paciente. */
+export const MAX_MESSAGE_CHARS = 250;
+/** Máximo de pasos `Mensaje` por plan: nada de envíos masivos. */
+export const MAX_MESSAGE_STEPS = 3;
+/** Ventana de atención de WhatsApp: texto libre solo si el paciente escribió en este lapso. */
+export const WHATSAPP_WINDOW_MS = 24 * 3_600_000;
 
 /** Operación de un tipo concreto. */
 export type OperationOf<K extends Operation["kind"]> = Extract<

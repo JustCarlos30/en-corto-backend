@@ -94,7 +94,9 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
       now,
     );
     expect(await s.reschedule(id, "2026-12-12T10:00-06:00", now)).toBeNull();
+    expect(await s.movingFlows(now)).toEqual([]);
     await s.advanceFlow(id, "reschedule", { step: "moving" }, now);
+    expect((await s.movingFlows(now)).map((c) => c.id)).toEqual([id]);
     const moved = await s.reschedule(id, "2026-12-12T10:00-06:00", now);
     expect(moved).toMatchObject({
       appointmentAt: "2026-12-12T10:00-06:00",
@@ -105,6 +107,116 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     await mongo.optOutEverywhere("5500000001", now);
     // BAJA solo retira el permiso; el worker cierra la conversación.
     expect((await s.patients("5500000001"))[0]?.consent).toBe(false);
+  });
+
+  it("moveByOperator: only the date and the flow step change, never the charge (D17)", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const at = "2026-12-20T12:00:00-06:00";
+    const seq = Date.now().toString(16).padStart(12, "0").slice(-12);
+    const seed = async (
+      tag: string,
+      extra: Partial<Charge>,
+    ): Promise<string> => {
+      const id = `${tag}${seq}`.padEnd(16, "0").slice(0, 16);
+      await s.draft({ ...draft(id, "5500000002"), ...extra });
+      return id;
+    };
+    const flow = (step: NonNullable<Charge["flow"]>["step"], more = {}) => ({
+      flow: { step, updatedAt: now.toISOString(), ...more },
+    });
+    const cases: [string, Partial<Charge>, string | undefined][] = [
+      // Pagada y confirmada: vuelve a esperar el recordatorio de la fecha nueva.
+      [
+        "c1",
+        {
+          status: "verified",
+          ...flow("closed", { confirmed: "yes", reminded: true }),
+        },
+        "paid",
+      ],
+      // Pagada que pidió cambio: el cambio lo resolvió la operadora.
+      [
+        "c2",
+        {
+          status: "verified",
+          ...flow("moving", { confirmed: "reschedule", reminded: true }),
+        },
+        "paid",
+      ],
+      // Pagada sin comprobante aún: el worker lo manda con la fecha nueva.
+      ["c3", { status: "verified", ...flow("waiting") }, "waiting"],
+      // Pagada cerrada por BAJA: no se reabre la conversación.
+      ["c4", { status: "verified", ...flow("closed") }, "closed"],
+      // Oferta sin pagar: conserva la oferta (o el paso en que iba).
+      ["c5", { status: "offered", ...flow("codi") }, "codi"],
+      [
+        "c6",
+        {
+          status: "offered",
+          ...flow("reschedule", { slots: ["2026-12-12T10:00-06:00"] }),
+        },
+        "offer",
+      ],
+      // Cobro emitido: sigue esperando el mismo pago.
+      [
+        "c7",
+        {
+          status: "pending",
+          transactionId: "01M3QR8H0RH0XBCKYYD242YXNV",
+          codiId: "codi-1",
+          ...flow("waiting"),
+        },
+        "waiting",
+      ],
+      ["c8", { status: "expired", ...flow("handoff") }, "waiting"],
+      // Sin flujo de cita: solo la fecha.
+      ["c9", { status: "pending" }, undefined],
+    ];
+    for (const [tag, extra, step] of cases) {
+      const id = await seed(tag, extra);
+      const moved = await s.moveByOperator(id, "op", at, now);
+      expect(moved, tag).toMatchObject({
+        appointmentAt: at,
+        status: extra.status,
+        attendance: "scheduled",
+        amountMinor: 55000,
+      });
+      expect(moved?.transactionId, tag).toBe(extra.transactionId);
+      expect(moved?.codiId, tag).toBe(extra.codiId);
+      expect(moved?.flow?.step, tag).toBe(step);
+      if (step) {
+        expect(moved?.flow?.reminded, tag).toBe(false);
+        expect(moved?.flow?.slots, tag).toBeUndefined();
+        expect(moved?.flow?.confirmed, tag).toBeUndefined();
+      } else expect(moved?.flow, tag).toBeUndefined();
+    }
+    // Lo que no se mueve: queda igual.
+    for (const [tag, extra, operator] of [
+      ["d1", { status: "draft" }, "op"],
+      ["d2", { status: "sending", ...flow("waiting") }, "op"],
+      ["d3", { status: "unknown", ...flow("waiting") }, "op"],
+      ["d4", { status: "cancelled", attendance: "cancelled" }, "op"],
+      ["d5", { status: "verified", attendance: "attended" }, "op"],
+      ["d6", { status: "verified", ...flow("paid") }, "otra"],
+    ] as const) {
+      const id = await seed(tag, extra as Partial<Charge>);
+      expect(await s.moveByOperator(id, operator, at, now), tag).toBeNull();
+      expect((await s.get(id))?.appointmentAt, tag).toBe(
+        "2026-12-11T17:00-06:00",
+      );
+    }
+    // El recordatorio del día anterior usa la fecha nueva.
+    const reminded = await seed("e1", {
+      status: "verified",
+      ...flow("closed", { confirmed: "yes", reminded: true }),
+    });
+    await s.moveByOperator(reminded, "op", at, now);
+    const dayBefore = new Date(Date.parse(at) - 20 * 3_600_000);
+    expect((await s.confirmations(dayBefore)).map((c) => c.id)).toContain(
+      reminded,
+    );
+    expect(await s.claimConfirmation(reminded, dayBefore)).toBe(true);
   });
 
   it("the inbox deduplicates and hands each message out once", async () => {

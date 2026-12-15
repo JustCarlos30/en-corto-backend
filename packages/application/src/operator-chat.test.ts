@@ -99,3 +99,102 @@ describe("órdenes de una operadora", () => {
     );
   });
 });
+
+describe("OPERATOR_WHATSAPP=pointer", () => {
+  const pointerDeps = (
+    command: ChatTask["command"],
+    options: { operator?: boolean; reserved?: boolean[] } = {},
+  ) => {
+    const deps = fixture(command);
+    const reserved = [...(options.reserved ?? [true])];
+    const operation = vi.fn(async () => "no debería correr");
+    const prospect = vi.fn(async () => "no debería correr");
+    const typing = vi.fn(async () => {});
+    return {
+      ...deps,
+      hasOperator: () => options.operator ?? true,
+      operation,
+      prospect,
+      typing,
+      pointer: {
+        reserve: vi.fn(async () => reserved.shift() ?? false),
+        operator: "La app está en https://empresa.example/app/",
+        stranger: "Este número solo envía avisos de citas.",
+      },
+    };
+  };
+
+  it("una operadora recibe una vez dónde está la app; nada se interpreta", async () => {
+    for (const command of [
+      "operacion",
+      "ayuda",
+      "salir",
+      "uso",
+      "recordatorio",
+    ] as const) {
+      const deps = pointerDeps(command);
+      expect(await processNextOperatorCommand(deps)).toBe(true);
+      expect(deps.reply).toHaveBeenCalledTimes(1);
+      expect(deps.reply).toHaveBeenCalledWith(
+        "op",
+        "message",
+        "La app está en https://empresa.example/app/",
+      );
+      expect(deps.operation).not.toHaveBeenCalled();
+      expect(deps.prospect).not.toHaveBeenCalled();
+      expect(deps.typing).not.toHaveBeenCalled();
+      expect(deps.chat.authorized).not.toHaveBeenCalled();
+      expect(deps.chat.signOut).not.toHaveBeenCalled();
+      expect(deps.claimTemplate).not.toHaveBeenCalled();
+      expect(deps.sender.send).not.toHaveBeenCalled();
+      expect(deps.usage).not.toHaveBeenCalled();
+      expect(deps.chat.finish).toHaveBeenCalledWith(
+        "message",
+        "done",
+        deps.now(),
+      );
+    }
+  });
+
+  it("dentro de la ventana no contesta otra vez (sin bucles ni spam)", async () => {
+    const deps = pointerDeps("operacion", { reserved: [true, false, false] });
+    await processNextOperatorCommand(deps);
+    await processNextOperatorCommand(deps);
+    await processNextOperatorCommand(deps);
+    expect(deps.pointer.reserve).toHaveBeenCalledTimes(3);
+    expect(deps.reply).toHaveBeenCalledTimes(1);
+    expect(deps.chat.finish).toHaveBeenCalledTimes(3);
+  });
+
+  it("un número sin cuenta recibe un texto neutral, nunca al agente prospecto", async () => {
+    const deps = pointerDeps("operacion", { operator: false });
+    await processNextOperatorCommand(deps);
+    expect(deps.prospect).not.toHaveBeenCalled();
+    expect(deps.reply).toHaveBeenCalledWith(
+      "op",
+      "message",
+      "Este número solo envía avisos de citas.",
+    );
+  });
+
+  it("si la respuesta falla, el comando no se vuelve a reclamar", async () => {
+    const deps = pointerDeps("ayuda");
+    deps.reply.mockRejectedValueOnce(new Error("kapso"));
+    await expect(processNextOperatorCommand(deps)).rejects.toThrow();
+    expect(deps.chat.finish).toHaveBeenCalledWith(
+      "message",
+      "unknown",
+      deps.now(),
+    );
+  });
+
+  it("los textos apuntan a la app y no venden nada a un desconocido", async () => {
+    const { operatorPointer, strangerPointer } = await import("./index.js");
+    expect(operatorPointer("https://empresa.example")).toContain(
+      "https://empresa.example/app/",
+    );
+    expect(operatorPointer()).not.toContain("undefined");
+    expect(strangerPointer).toContain("BAJA");
+    expect(strangerPointer).not.toMatch(/cuenta|prueba|precio/i);
+  });
+});

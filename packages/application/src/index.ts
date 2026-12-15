@@ -35,7 +35,9 @@ export {
   OTP_MAX_ATTEMPTS,
   OTP_MS,
   OTP_RESEND_MS,
+  PATIENT_ALERT_KINDS,
   type Patient,
+  type PatientAlertKind,
   type PaymentEvent,
   type PaymentStatus,
   type PaymentTransaction,
@@ -63,12 +65,17 @@ export {
   type ConnectionOperation,
   isWebLoginOperation,
   MAX_DRAFTS,
+  MAX_MESSAGE_CHARS,
+  MAX_MESSAGE_STEPS,
   MAX_PLAN_STEPS,
   type Operation,
   type WebLoginOperation,
 } from "./operations/operation.js";
 export { parseOperation } from "./operations/parse.js";
-export type { AccountProfileWriter } from "./ports/account-profile.js";
+export type {
+  AccountProfileWriter,
+  BankRetryWriter,
+} from "./ports/account-profile.js";
 export type {
   Account,
   AccountBank,
@@ -142,15 +149,20 @@ export {
 } from "./ports/chat-history-store.js";
 // Conexiones OAuth de solo lectura (ADR 0015).
 export {
+  APP_CONNECT_RETURNS,
+  type AppConnectReturn,
   CONNECTION_LINK_MS,
   CONNECTION_PROVIDERS,
   type ConnectionCloseQueue,
   type ConnectionProvider,
+  type ConnectionReturnStore,
   type ConnectionStatus,
   type ConnectionStore,
   type ConnectionSummary,
+  isAppConnectReturn,
   providerLabel,
   type Sealed,
+  type SealedCode,
   type StoredConnection,
   type TokenCipher,
 } from "./ports/connection-store.js";
@@ -206,6 +218,7 @@ export type {
   PatientSender,
   PatientTemplate,
 } from "./ports/patient-sender.js";
+export type { PatientWindow } from "./ports/patient-window.js";
 export type {
   CreationResult,
   PaymentGateway,
@@ -244,6 +257,7 @@ export {
   memoryAssistantStore,
   memoryChargeRequests,
   memoryChatHistory,
+  memoryConnectionStore,
   memoryEventOutbox,
   memoryPayments,
 } from "./testing/memory.js";
@@ -301,6 +315,16 @@ export {
   sendAppChatMessage,
   withChatHistory,
 } from "./use-cases/app-chat.js";
+// Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8).
+export {
+  APP_CONNECT_RETURN_MS,
+  type AppReturnResult,
+  captureAppReturn,
+  completeFromApp,
+  connectFromApp,
+  openCode,
+  sealCode,
+} from "./use-cases/app-connections.js";
 export {
   appDevice,
   parseNotificationPatch,
@@ -343,9 +367,11 @@ export {
 } from "./use-cases/app-plans.js";
 export {
   type AppProfileStore,
+  appBank,
   appMe,
   maskClabe,
   patchProfile,
+  retryBankRegistration,
   updateAppProfile,
 } from "./use-cases/app-profile.js";
 export {
@@ -382,6 +408,7 @@ export {
   connectionAad,
   describeConnections,
   disconnect,
+  finishConnection,
   hashSecret,
   isLinkSecret,
   requestConnection,
@@ -394,6 +421,7 @@ export {
 } from "./use-cases/conversation.js";
 export {
   createPushDelivery,
+  PATIENT_ALERT_PUSH,
   type PushData,
   type PushDeliveryDeps,
   pushContent,
@@ -413,6 +441,18 @@ export {
   mcpCalendarWriter,
   mcpSkills,
 } from "./use-cases/mcp-skills.js";
+export {
+  operatorPointer,
+  POINTER_WINDOW_MS,
+  strangerPointer,
+} from "./use-cases/operator-chat-replies.js";
+export {
+  moveByOperator,
+  OPERATOR_MOVE_STATUSES,
+  type OperatorMoveDeps,
+  operatorMoveProblem,
+  stepAfterOperatorMove,
+} from "./use-cases/operator-move.js";
 export {
   createOperatorRegistry,
   type OperatorEntry,
@@ -446,15 +486,23 @@ export {
   decide,
   freeSlots,
   handlePatientMessage,
+  MOVE_STALE_MS,
   moveAppointment,
   offerToPatient,
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
   promptFor,
+  releaseStaleMoves,
   sendConfirmation,
   sendReceipt,
+  stepBeforeMove,
 } from "./use-cases/patient-flow.js";
+export {
+  messageRecipient,
+  type PatientMessageDeps,
+  sendPatientMessage,
+} from "./use-cases/patient-message.js";
 export {
   deliverPaymentNotices,
   type PaymentEvents,

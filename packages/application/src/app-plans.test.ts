@@ -527,3 +527,109 @@ describe("plan.updated: la app ve aprobar, rechazar y vencer sin recargar", () =
     ]);
   });
 });
+
+describe("carriles: el «Mover cita» de un paciente no reemplaza el plan de la operadora", () => {
+  const move = (id: string, chargeId: string, at: Date) => ({
+    id,
+    operatorId: "op-1",
+    createdAt: at.toISOString(),
+    expiresAt: new Date(at.getTime() + 2 * 3_600_000).toISOString(),
+    source: "patient" as const,
+    steps: [
+      {
+        n: 1,
+        kind: "move" as const,
+        chargeId,
+        at: "2026-12-16T10:00:00-06:00",
+        summary: "Mover la cita",
+      },
+    ],
+  });
+  const later = (ms: number) => new Date(NOW.getTime() + ms);
+
+  it("ambos quedan pendientes y cada uno se aprueba por id", async () => {
+    const { propose, assistant } = setup();
+    const mine = await propose([COBRO]);
+    if (mine.kind !== "created") throw new Error();
+    await assistant.savePlan(move("move-a", "charge-a", later(1_000)));
+    await assistant.savePlan(move("move-b", "charge-b", later(2_000)));
+    const now = later(3_000);
+    const d = { assistant, operatorId: "op-1", now };
+    for (const id of [mine.plan.id, "move-a", "move-b"]) {
+      const plan = await assistant.getPlan(id);
+      if (!plan) throw new Error(id);
+      expect(appPlanStatus(plan, now)).toBe("pending");
+    }
+    expect(
+      await approveAppPlan({ ...d, planId: "move-a", selection: "all" }),
+    ).toMatchObject({ kind: "ok" });
+    expect(
+      await approveAppPlan({ ...d, planId: mine.plan.id, selection: "all" }),
+    ).toMatchObject({ kind: "ok" });
+    expect(await rejectAppPlan({ ...d, planId: "move-b" })).toMatchObject({
+      kind: "ok",
+    });
+    // Ya decididos: otra vez da 409.
+    expect(
+      await approveAppPlan({ ...d, planId: "move-a", selection: "all" }),
+    ).toMatchObject({ kind: "conflict" });
+  });
+
+  it("un plan nuevo de la operadora tampoco tira el «Mover cita» pendiente", async () => {
+    const { propose, assistant } = setup(later(2_000));
+    await assistant.savePlan(move("move-a", "charge-a", NOW));
+    const first = await propose([COBRO]);
+    const second = await propose(["Recuerda Ana | tardes"]);
+    if (first.kind !== "created" || second.kind !== "created")
+      throw new Error();
+    const now = later(3_000);
+    const status = async (id: string) => {
+      const plan = await assistant.getPlan(id);
+      if (!plan) throw new Error(id);
+      return appPlanStatus(plan, now);
+    };
+    expect(await status("move-a")).toBe("pending");
+    // Dentro del carril de la operadora, el nuevo sigue reemplazando al viejo.
+    expect(await status(first.plan.id)).toBe("expired");
+    expect(await status(second.plan.id)).toBe("pending");
+  });
+
+  it("dos pedidos del mismo cobro: el nuevo reemplaza al anterior", async () => {
+    const assistant = memoryAssistantStore();
+    await assistant.savePlan(move("move-1", "charge-a", NOW));
+    await assistant.savePlan(move("move-2", "charge-a", later(1_000)));
+    const now = later(2_000);
+    expect(
+      await approveAppPlan({
+        assistant,
+        operatorId: "op-1",
+        now,
+        planId: "move-1",
+        selection: "all",
+      }),
+    ).toMatchObject({ kind: "conflict" });
+    expect(
+      await approveAppPlan({
+        assistant,
+        operatorId: "op-1",
+        now,
+        planId: "move-2",
+        selection: "all",
+      }),
+    ).toMatchObject({ kind: "ok" });
+  });
+
+  it("el «Sí» de WhatsApp sin id sigue yendo al plan vigente más reciente", async () => {
+    const { propose, assistant } = setup();
+    const mine = await propose([COBRO]);
+    if (mine.kind !== "created") throw new Error();
+    await assistant.savePlan(move("move-a", "charge-a", later(1_000)));
+    const now = later(2_000);
+    const claimed = await assistant.claimPlanSteps("op-1", "all", now);
+    expect(claimed).toEqual([expect.objectContaining({ kind: "move" })]);
+    expect(await assistant.claimPlanSteps("op-1", "all", now)).toEqual([]);
+    const plan = await assistant.getPlan(mine.plan.id);
+    if (!plan) throw new Error();
+    expect(appPlanStatus(plan, now)).toBe("pending");
+  });
+});

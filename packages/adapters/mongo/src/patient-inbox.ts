@@ -1,6 +1,7 @@
 import type {
   PatientInbox,
   PatientInboxMessage,
+  PatientWindow,
   TestMode,
 } from "@encorto/application";
 import type { Db } from "mongodb";
@@ -17,6 +18,30 @@ type InboxDoc = Omit<PatientInboxMessage, "receivedAt"> & {
 };
 
 export const INBOX_TTL_S = 7 * 24 * 3600;
+
+/**
+ * Ventana de WhatsApp con los pacientes de un consultorio: el último mensaje
+ * entrante que la API guardó para ese teléfono y consultorio (pasos `Mensaje`
+ * de un plan). Solo lectura; el TTL de 7 días cubre de sobra las 24 h.
+ */
+export async function openPatientWindow(
+  db: Db,
+  mode: TestMode,
+  businessId: string,
+): Promise<PatientWindow> {
+  const inbox = db.collection<InboxDoc>("patient_inbox");
+  await inbox.createIndex({ mode: 1, businessId: 1, phone: 1, receivedAt: -1 });
+  return {
+    async lastInbound(phone) {
+      if (!/^\d{10}$/.test(phone)) return null;
+      const doc = await inbox.findOne(
+        { mode, businessId, phone },
+        { sort: { receivedAt: -1 }, projection: { _id: 0, receivedAt: 1 } },
+      );
+      return doc?.receivedAt ?? null;
+    },
+  };
+}
 
 export async function openPatientInbox(
   db: Db,

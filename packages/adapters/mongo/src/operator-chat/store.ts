@@ -16,6 +16,14 @@ import {
   writeOptions,
 } from "./records.js";
 
+type PointerRecord = {
+  _id: string;
+  businessId: string;
+  mode: TestMode;
+  sentAt: Date;
+  purgeAt: Date;
+};
+
 // Cola de comandos del operador autorizada por el grant de sesión vigente.
 export async function openOperatorChatStore(
   db: Db,
@@ -28,8 +36,29 @@ export async function openOperatorChatStore(
   const scope = { businessId, mode };
   const collection = db.collection<ChatRecord>("operator_chat_commands");
   const grants = db.collection<LoginRequest>("business_auth_requests");
+  // OPERATOR_WHATSAPP=pointer: cuándo se le contestó «la app está en…» a cada
+  // remitente. Solo el id opaco y la hora; se purga sola.
+  const pointers = db.collection<PointerRecord>("operator_chat_pointers");
   const key = (id: string) => JSON.stringify([businessId, mode, id]);
   await ensureChatIndexes(collection);
+  // El TTL de los avisos se crea al primer uso: solo el worker contesta en
+  // `pointer`, así que el api (que también abre este store) no necesita
+  // permisos sobre `operator_chat_pointers`.
+  let pointerIndex: Promise<unknown> | undefined;
+  const pointersReady = () => {
+    pointerIndex ??= Promise.resolve()
+      .then(() =>
+        pointers.createIndex(
+          { purgeAt: 1 },
+          { expireAfterSeconds: 0, timeoutMS },
+        ),
+      )
+      .catch((error: unknown) => {
+        pointerIndex = undefined;
+        throw error;
+      });
+    return pointerIndex;
+  };
 
   const store: OperatorChatStore = {
     async enqueue(message, now) {
@@ -168,6 +197,34 @@ export async function openOperatorChatStore(
         },
         writeOptions,
       );
+    },
+    async reservePointer(operatorId, now, windowMs) {
+      if (!operatorId || !Number.isFinite(now.getTime()) || !(windowMs > 0))
+        throw new Error("Invalid pointer reservation");
+      await pointersReady();
+      try {
+        // Sin documento, o con uno viejo: se toma. Con uno reciente el filtro
+        // no casa, el upsert choca con el _id y no se contesta otra vez.
+        const result = await pointers.updateOne(
+          {
+            _id: key(`pointer:${operatorId}`),
+            sentAt: { $lte: new Date(now.getTime() - windowMs) },
+          },
+          {
+            $set: {
+              ...scope,
+              sentAt: now,
+              purgeAt: new Date(now.getTime() + windowMs),
+            },
+          },
+          { ...writeOptions, upsert: true },
+        );
+        return result.modifiedCount === 1 || result.upsertedCount === 1;
+      } catch (error) {
+        if (error instanceof MongoServerError && error.code === 11000)
+          return false;
+        throw error;
+      }
     },
     async finish(id, status, now) {
       await collection.updateOne(

@@ -507,6 +507,7 @@ describe("v1 devices y preferencias", () => {
       planCreated: true,
       chatMessage: true,
       chargeUpdated: true,
+      patientAlert: true,
     });
     expect(
       (

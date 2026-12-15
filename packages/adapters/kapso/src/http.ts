@@ -28,6 +28,29 @@ export function phone(value: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * Un celular de México llega de WhatsApp como `52…` o como `521…` (forma
+ * vieja, aún presente en cuentas y en algunos envíos de Kapso). Para comparar
+ * remitentes, ambas son el mismo número: `52` + los 10 dígitos. Otros países
+ * quedan tal cual.
+ */
+export function mexicanKey(value: string): string {
+  const match = /^521?(\d{10})$/.exec(value);
+  return match ? `52${match[1]}` : value;
+}
+
+/** ¿Es el mismo remitente? (`52…` y `521…` del mismo celular lo son). */
+export const sameSender = (a: string, b: string) =>
+  mexicanKey(a) === mexicanKey(b);
+
+/** Las dos formas (`52…` y `521…`) de un celular de México; si no, solo él. */
+export function mexicanForms(value: string): string[] {
+  const match = /^521?(\d{10})$/.exec(value);
+  if (!match) return [value];
+  const forms = [`52${match[1]}`, `521${match[1]}`];
+  return [value, ...forms.filter((f) => f !== value)];
+}
+
 /** Decodifica UTF-8 estricto y parsea JSON; lanza si hay bytes inválidos. */
 export function strictJson(raw: Buffer): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));

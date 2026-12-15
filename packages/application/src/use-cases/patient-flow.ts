@@ -1,9 +1,18 @@
 // Flujo del paciente por WhatsApp: apartar la cita, elegir monto y forma de
 // pago CoDi, recibir el comprobante, confirmar asistencia o reagendar.
 // El paciente solo elige entre opciones que fijó la operadora (monto total o
-// anticipo, horarios libres); mover una cita siempre lo aprueba ella con «Sí».
-import { type Charge, type FlowStep, formatPesos } from "@encorto/domain";
+// anticipo, horarios libres); mover una cita siempre lo aprueba ella (plan
+// «Mover cita» en la app, o su «Sí» por WhatsApp con OPERATOR_WHATSAPP=full).
+// Lo que la operadora debe saber sale como `patient.alert` (app: SSE y push)
+// y, solo con OPERATOR_WHATSAPP=full, también como texto por WhatsApp.
+import {
+  type Charge,
+  type FlowStep,
+  formatPesos,
+  type PatientAlertKind,
+} from "@encorto/domain";
 import { formatPhone, formatWhen } from "../operations/handlers/drafts.js";
+import type { AssistantStore } from "../ports/assistant-store.js";
 import type {
   PatientInboxMessage,
   PatientInput,
@@ -113,6 +122,16 @@ export function promptFor(
         text: "Escríbeme los 10 dígitos del celular que registraste en CoDi.",
       };
     case "waiting":
+      // Sin reintento automático: un cobro vencido aún puede pagarse tarde y
+      // uno con resultado desconocido pudo llegar a pey. No se cobra dos veces.
+      if (c.status === "expired")
+        return {
+          text: "Tu cobro venció sin pagarse. Para no cobrarte dos veces, el consultorio te contactará para mandarte uno nuevo.",
+        };
+      if (c.status === "rejected" || c.status === "unknown")
+        return {
+          text: "Tu cobro no salió. No se te cobró nada; el consultorio te contactará para cobrarte.",
+        };
       return {
         text: "Ya te mandé tu cobro. Cuando el banco lo confirme te aviso por aquí.",
       };
@@ -271,11 +290,36 @@ export type PatientFlowDeps = {
   /** Nombre del consultorio que ve el paciente. */
   clinic: (c: Charge) => Promise<string>;
   notify: (operatorId: string, id: string, text: string) => Promise<void>;
+  /**
+   * Aviso a la app (`patient.alert` en el outbox: SSE y push). Si falla no
+   * frena la conversación del paciente.
+   */
+  alert?: (c: Charge, kind: PatientAlertKind, planId?: string) => Promise<void>;
+  /**
+   * false (OPERATOR_WHATSAPP=pointer): no se le manda texto libre a la
+   * operadora por WhatsApp; los avisos llegan solo por la app. Sin esto, true.
+   */
+  whatsappNotices?: boolean;
   /** Hasta 3 horarios libres del calendario conectado; vacío si no hay. */
   slots?: (c: Charge) => Promise<string[]>;
-  /** Deja a la operadora un plan «Mover cita» para que lo apruebe con «Sí». */
-  proposeMove?: (c: Charge, at: string) => Promise<boolean>;
+  /**
+   * Deja a la operadora un plan «Mover cita» por aprobar. Devuelve el id del
+   * plan (o true) si quedó guardado; false si no se pudo.
+   */
+  proposeMove?: (c: Charge, at: string) => Promise<boolean | string>;
 };
+
+/** Avisa a la operadora: app siempre (si hay outbox), WhatsApp solo en `full`. */
+async function tell(
+  d: Pick<PatientFlowDeps, "alert" | "notify" | "whatsappNotices">,
+  c: Charge,
+  kind: PatientAlertKind,
+  text: string,
+  planId?: string,
+): Promise<void> {
+  await d.alert?.(c, kind, planId).catch(() => undefined);
+  if (d.whatsappNotices !== false) await d.notify(c.operatorId, c.id, text);
+}
 
 /** ¿El paciente sigue aceptando mensajes? (BAJA lo retira en todos los consultorios). */
 async function hasConsent(store: PaymentStore, c: Charge): Promise<boolean> {
@@ -380,28 +424,46 @@ async function act(
       return reply(promptFor("reschedule", c, clinic));
     case "move": {
       const proposed = (await d.proposeMove?.(c, action.at)) ?? false;
-      if (proposed)
+      if (proposed) {
+        // El plan ya avisa por sí mismo (plan.created y, en `full`, su «Sí»
+        // por WhatsApp); aquí solo el aviso al cobro, para la app.
+        await d
+          .alert?.(
+            c,
+            "move_requested",
+            typeof proposed === "string" ? proposed : undefined,
+          )
+          .catch(() => undefined);
         return reply({
           text: `Le pedí al consultorio que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
         });
-      await d.notify(
-        c.operatorId,
-        c.id,
+      }
+      // Sin plan no hay nada que esperar: la conversación pasa al
+      // consultorio y el cobro no se queda en `moving`.
+      await d.store
+        .advanceFlow(c.id, "moving", { step: "handoff" }, d.now())
+        .catch(() => false);
+      await tell(
+        d,
+        c,
+        "move_requested",
         `📅 ${who} quiere cambiar su cita del ${when} al ${formatWhen(action.at)}. Escríbele para confirmarlo.`,
       );
       return reply(promptFor("handoff", c, clinic));
     }
     case "handoff":
-      await d.notify(
-        c.operatorId,
-        c.id,
+      await tell(
+        d,
+        c,
+        "patient_message",
         `💬 ${who} (cita del ${when}) escribió: «${action.text}». Respóndele directo a su WhatsApp.`,
       );
       return reply(promptFor("handoff", c, clinic));
     case "confirmed":
-      await d.notify(
-        c.operatorId,
-        c.id,
+      await tell(
+        d,
+        c,
+        "attendance_confirmed",
         `✅ ${who} confirmó que viene a su cita del ${when}.`,
       );
       return reply({ text: `¡Perfecto, ${firstName(c)}! Te esperamos. 🙌` });
@@ -445,9 +507,10 @@ async function pay(
         await reply({
           text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo al consultorio o elige notificación.`,
         });
-      await d.notify(
-        charge.operatorId,
-        charge.id,
+      await tell(
+        d,
+        charge,
+        "payment_sent",
         `📲 ${who} eligió pagar ${amount} con QR; ya se lo mandé. Te aviso cuando caiga.`,
       );
       return;
@@ -455,9 +518,10 @@ async function pay(
     await reply({
       text: "No pude generar tu QR. El consultorio te contactará para cobrarte.",
     });
-    await d.notify(
-      charge.operatorId,
-      charge.id,
+    await tell(
+      d,
+      charge,
+      "payment_failed",
       `⚠️ No pude generar el QR de ${amount} para ${who}. No se cobró nada.`,
     );
     return;
@@ -480,9 +544,10 @@ async function pay(
     await reply({
       text: `Te mandé tu cobro CoDi de *${amount}*. Ábrelo en tu banco y toca *Pagar*. Vence en 10 min.`,
     });
-    await d.notify(
-      charge.operatorId,
-      charge.id,
+    await tell(
+      d,
+      charge,
+      "payment_sent",
       `📲 ${who} eligió pagar ${amount} con notificación al ${to}; ya se la mandé. Te aviso cuando caiga.`,
     );
     return;
@@ -490,9 +555,10 @@ async function pay(
   await reply({
     text: "No pude mandarte el cobro. El consultorio te contactará.",
   });
-  await d.notify(
-    charge.operatorId,
-    charge.id,
+  await tell(
+    d,
+    charge,
+    result.status === "rejected" ? "payment_failed" : "payment_unknown",
     result.status === "rejected"
       ? `⚠️ pey rechazó el cobro de ${amount} a ${who}${result.reason ? ` (${result.reason})` : ""}. No se cobró nada.`
       : `⚠️ No sé si el cobro de ${amount} a ${who} llegó a pey. No lo repitas; revísalo con Estado.`,
@@ -544,6 +610,7 @@ export async function moveAppointment(
   step: { chargeId: string; at: string },
   calendar?: (c: Charge) => Promise<string>,
 ): Promise<string> {
+  const previous = await d.store.get(step.chargeId).catch(() => null);
   const charge = await d.store.reschedule(step.chargeId, step.at, d.now());
   if (!charge) return "⚠️ Esa cita ya no se puede mover.";
   const when = formatWhen(step.at);
@@ -553,8 +620,90 @@ export async function moveAppointment(
         text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
       })
       .catch(() => undefined);
-  const agenda = calendar ? `\n${await calendar(charge)}` : "";
+  // El calendario conectado solo acepta crear eventos (no se guarda el id del
+  // anterior ni hay herramienta para borrarlo): se agenda el nuevo y se le
+  // pide a la operadora quitar el viejo si lo tenía.
+  const agenda = calendar
+    ? `\n${await calendar(charge)}\nSi tenías la cita anterior${previous ? ` (${formatWhen(previous.appointmentAt)})` : ""} en tu calendario, bórrala: no puedo quitarla por ti.`
+    : "";
   return `📅 Moví la cita de *${charge.patient.alias}* al ${when} y le avisé.${agenda}`;
+}
+
+/**
+ * Un cambio sin plan que lo respalde se suelta después de esto (el plan
+ * «Mover cita» vence a las 2 h; aquí un margen para que el worker lo vea).
+ */
+export const MOVE_STALE_MS = 2 * 3_600_000 + 10 * 60_000;
+
+/** A qué paso vuelve una cita cuyo cambio no se hizo. */
+export function stepBeforeMove(c: Charge): FlowStep {
+  if (c.status !== "verified") return "offer";
+  return c.flow?.confirmed === "reschedule" ? "remind" : "paid";
+}
+
+/**
+ * Worker: saca de `moving` las citas cuyo «Mover cita» venció o se rechazó (o
+ * que nunca tuvieron plan) y le dice al paciente que el cambio no se hizo y
+ * qué puede hacer. Un plan aprobado no se toca: lo ejecuta `runQueuedPlan` o
+ * el «Sí». Devuelve cuántas soltó.
+ */
+export async function releaseStaleMoves(
+  d: Pick<
+    PatientFlowDeps,
+    "store" | "send" | "clinic" | "simulated" | "now" | "alert"
+  > & { plans?: Pick<AssistantStore, "listPlans"> },
+): Promise<number> {
+  const now = d.now();
+  let released = 0;
+  for (const c of await d.store.movingFlows(now)) {
+    if (c.flow?.step !== "moving") continue;
+    const since = Date.parse(c.flow.updatedAt);
+    const plan = d.plans
+      ? (
+          await d.plans
+            .listPlans(c.operatorId, { limit: 50 }, now)
+            .catch(() => null)
+        )?.find(
+          (p) =>
+            p.source === "patient" &&
+            Date.parse(p.createdAt) >= since - 60_000 &&
+            p.steps.some((s) => s.kind === "move" && s.chargeId === c.id),
+        )
+      : undefined;
+    if (plan === null) continue;
+    if (plan) {
+      // Aprobado: el cambio lo hace quien ejecuta el plan.
+      if (plan.approved.length > 0) continue;
+      const open =
+        !plan.rejectedAt &&
+        !plan.supersededAt &&
+        Date.parse(plan.expiresAt) > now.getTime() &&
+        plan.pending.length > 0;
+      if (open) continue;
+    } else if (!(now.getTime() - since >= MOVE_STALE_MS)) continue;
+    const back = stepBeforeMove(c);
+    if (!(await d.store.advanceFlow(c.id, "moving", { step: back }, now)))
+      continue;
+    released++;
+    await d.alert?.(c, "move_released").catch(() => undefined);
+    if (d.simulated) continue;
+    const next: Charge = {
+      ...c,
+      flow: { ...c.flow, step: back, updatedAt: now.toISOString() },
+    };
+    const prompt = promptFor(back, next, await d.clinic(c));
+    await d.send
+      .send(c.patient.phone, {
+        text: `No se hizo el cambio de tu cita: ${
+          plan?.rejectedAt
+            ? "el consultorio no pudo confirmarlo"
+            : "el consultorio no alcanzó a confirmarlo"
+        }. Sigue el *${formatWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
+        ...(prompt.buttons ? { buttons: prompt.buttons } : {}),
+      })
+      .catch(() => undefined);
+  }
+  return released;
 }
 
 /** Hasta `count` horarios libres en horario de consultorio a partir de mañana. */

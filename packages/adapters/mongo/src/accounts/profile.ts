@@ -1,6 +1,7 @@
 import type {
   Account,
   AccountProfileWriter,
+  BankRetryWriter,
   TestMode,
 } from "@encorto/application";
 import type { Db } from "mongodb";
@@ -11,7 +12,7 @@ export function accountProfileWriter(
   mode: TestMode,
   /** Lectura de la cuenta ya escrita (la del AccountStore). */
   get: (operatorId: string) => Promise<Account | null>,
-): AccountProfileWriter {
+): AccountProfileWriter & BankRetryWriter {
   const accounts = db.collection<{ _id: string; mode: TestMode }>("accounts");
   return {
     async updateProfile(operatorId, expected, profile, resetBank, now) {
@@ -47,6 +48,26 @@ export function accountProfileWriter(
               }
             : {}),
         },
+        { writeConcern: { w: "majority" }, timeoutMS: 2000 },
+      );
+      if (result.matchedCount !== 1) return null;
+      return get(operatorId);
+    },
+    async retryBank(operatorId, expected, next, now) {
+      // Reintento pedido desde la app: solo cambia el estado; el worker es
+      // quien habla con pey. `$set: { bank }` borra reclamo, motivo e intentos.
+      const result = await accounts.updateOne(
+        {
+          _id: operatorId,
+          mode,
+          status: "activa",
+          "profile.clabe": expected.clabe,
+          "profile.holder": expected.holder,
+          ...(expected.status === null
+            ? { bank: { $exists: false } }
+            : { "bank.status": expected.status }),
+        },
+        { $set: { bank: next, updatedAt: now } },
         { writeConcern: { w: "majority" }, timeoutMS: 2000 },
       );
       if (result.matchedCount !== 1) return null;

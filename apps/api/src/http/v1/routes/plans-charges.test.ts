@@ -8,9 +8,12 @@ import {
   memoryChargeRequests,
   memoryEventOutbox,
   memoryPayments,
+  type PatientSender,
+  type PatientWindow,
   type PaymentStore,
   runChargeRequests,
   runQueuedPlan,
+  sendPatientMessage,
   type TemplateStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -73,7 +76,19 @@ const draft = (
   ...extra,
 });
 
-async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
+async function fixture(
+  options: {
+    wait?: number;
+    charges?: Charge[];
+    /** Último mensaje entrante por teléfono (ventana de WhatsApp). */
+    inbound?: Record<string, Date>;
+    /**
+     * `patient_inbox` de cada consultorio, por la composición real
+     * (`composePlansCharges({ patientWindow })`, como main.ts).
+     */
+    window?: Map<string, Map<string, Date>>;
+  } = {},
+) {
   const appSessions = memoryAppSessions();
   for (const [token, operatorId, phone] of [
     [ACCESS, "op-1", "5512345678"],
@@ -144,6 +159,14 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
     platformBusinessId: "biz-1",
     events,
     approvalWaitMs: options.wait ?? 0,
+    ...(options.window
+      ? {
+          patientWindow: (businessId: string) => ({
+            lastInbound: async (phone: string) =>
+              options.window?.get(businessId)?.get(phone) ?? null,
+          }),
+        }
+      : {}),
   });
   const limiter = vi.fn(async () => 0);
   const v1: V1Dependencies = {
@@ -159,7 +182,20 @@ async function fixture(options: { wait?: number; charges?: Charge[] } = {}) {
     },
     limiter,
     ...composed,
-    plans: { ...composed.plans, approvalPollMs: 10 },
+    plans: {
+      ...composed.plans,
+      approvalPollMs: 10,
+      ...(options.inbound
+        ? {
+            messages: async (businessId: string) => ({
+              lastInbound: async (phone: string) =>
+                businessId === "biz-1"
+                  ? (options.inbound?.[phone] ?? null)
+                  : null,
+            }),
+          }
+        : {}),
+    },
     charges: { ...composed.charges, pollMs: 10 },
   };
   const server = createApi({
@@ -360,6 +396,239 @@ describe("/v1/plans", () => {
         steps: [expect.objectContaining({ state: "pending" })],
       }),
     });
+  });
+});
+
+describe("/v1/plans: Mover y Mensaje desde formularios", () => {
+  const moving = () =>
+    draft("a000000000000001", "2026-12-15T10:00:00-06:00", {
+      status: "offered",
+      flow: { step: "moving", updatedAt: NOW.toISOString() },
+    });
+  const propose =
+    (call: (p: string, i?: object) => Promise<Response>) =>
+    async (steps: string[]) => {
+      const res = await call("/v1/plans", { method: "POST", body: { steps } });
+      return { status: res.status, body: await json(res) };
+    };
+
+  it("Mover con el Charge.id de GET /v1/charges; 422 si no es suya o la fecha pasó", async () => {
+    const { call, writes, store } = await fixture({ charges: [moving()] });
+    const listed = await json(await call("/v1/charges"));
+    const [first] = listed.items as { id: string }[];
+    const id = first?.id ?? "";
+    const post = propose(call);
+    const created = await post([`Mover ${id} | 2026-12-17T12:00:00-06:00`]);
+    expect(created.status).toBe(201);
+    expect(created.body.steps).toEqual([
+      expect.objectContaining({
+        kind: "move",
+        state: "pending",
+        summary: expect.stringContaining("Mover la cita de *Ana López*"),
+      }),
+    ]);
+    // Cobro de otro consultorio (b000…): no existe para esta operadora.
+    for (const [step, message] of [
+      [
+        "Mover b000000000000001 | 2026-12-17T12:00:00-06:00",
+        "Paso 1: esa cita no existe o no es tuya.",
+      ],
+      [
+        `Mover ${id} | 2026-12-01T12:00:00-06:00`,
+        "Paso 1: la nueva fecha de la cita ya pasó.",
+      ],
+    ] as const) {
+      const bad = await post([step]);
+      expect(bad.status).toBe(422);
+      expect(bad.body.error).toEqual({ code: "unprocessable", message });
+    }
+    expect(store.charges[0]?.appointmentAt).toBe("2026-12-15T10:00:00-06:00");
+    expect(writes).toEqual([]);
+  });
+
+  it("Mensaje: 422 sin activar o con la ventana cerrada; 201 con texto exacto", async () => {
+    const MSG = "Mensaje 5512345678 | Hola Ana, te espero mañana";
+    const off = await fixture();
+    expect((await propose(off.call)([MSG])).body.error).toEqual({
+      code: "unprocessable",
+      message:
+        "Paso 1: los mensajes a pacientes no están activados en este consultorio.",
+    });
+    const closed = await fixture({ inbound: {} });
+    const shut = await propose(closed.call)([MSG]);
+    expect(shut.status).toBe(422);
+    expect(shut.body.error?.message).toContain(
+      "la ventana de 24 h de WhatsApp con *Ana López* está cerrada",
+    );
+    const open = await fixture({
+      inbound: { "5512345678": new Date(NOW.getTime() - 60_000) },
+    });
+    const created = await propose(open.call)([MSG]);
+    expect(created.status).toBe(201);
+    expect(created.body.steps).toEqual([
+      expect.objectContaining({
+        kind: "message",
+        summary:
+          "💬 Mensaje a *Ana López* · 55 1234 5678: «Hola Ana, te espero mañana»",
+      }),
+    ]);
+    expect(open.writes).toEqual([]);
+  });
+});
+
+describe("/v1/plans: Mensaje de punta a punta (api propone, worker envía)", () => {
+  const MSG = "Mensaje 5512345678 | Hola Ana, ¿te queda a las 5?";
+  const inbox = (last?: Date) =>
+    new Map([
+      ["biz-1", new Map(last ? [[ana.phone, last]] : [])],
+      // El mismo teléfono escribió en otro consultorio: no abre la ventana aquí.
+      ["biz-2", new Map([[ana.phone, NOW]])],
+    ]);
+  /** Lo que arma el worker (flows.ts) con el flujo de cita y la ventana. */
+  function worker(
+    f: Awaited<ReturnType<typeof fixture>>,
+    window: Map<string, Map<string, Date>>,
+  ) {
+    const sent: { phone: string; text: string }[] = [];
+    const patient: PatientSender = {
+      send: vi.fn(async (phone, m) => {
+        sent.push({ phone, text: m.text });
+      }),
+      sendImage: vi.fn(async () => {}),
+      sendTemplate: vi.fn(async () => true),
+    };
+    const inbound: PatientWindow = {
+      lastInbound: async (phone) => window.get("biz-1")?.get(phone) ?? null,
+    };
+    const run = () =>
+      runQueuedPlan({
+        store: f.store,
+        assistant: f.assistant,
+        gateway: { create: vi.fn(), get: async () => null },
+        now: () => NOW,
+        simulated: false,
+        hasOperator: () => true,
+        events: f.events,
+        businessId: "biz-1",
+        message: (step) =>
+          sendPatientMessage(
+            {
+              store: f.store,
+              window: inbound,
+              now: () => NOW,
+              send: patient,
+              simulated: false,
+            },
+            step,
+          ),
+      });
+    return { sent, patient, run };
+  }
+  type Step = { kind: string; state: string; result?: string };
+
+  it("propone, aprueba y el simulador de WhatsApp recibe el texto exacto", async () => {
+    const window = inbox(new Date(NOW.getTime() - 3_600_000));
+    const f = await fixture({ window, wait: 2000 });
+    const w = worker(f, window);
+    const created = await f.call("/v1/plans", {
+      method: "POST",
+      body: { steps: [MSG] },
+    });
+    expect(created.status).toBe(201);
+    const plan = await json(created);
+    expect(plan.source).toBe("app");
+    // Proponer no manda nada.
+    expect(w.sent).toEqual([]);
+    const timer = setTimeout(() => void w.run(), 30);
+    const approved = await f.call(`/v1/plans/${plan.id}/approve`, {
+      method: "POST",
+    });
+    clearTimeout(timer);
+    expect(approved.status).toBe(200);
+    const steps = ((await json(approved)).plan as { steps: Step[] }).steps;
+    expect(steps).toEqual([
+      expect.objectContaining({
+        kind: "message",
+        state: "done",
+        result: "💬 Le escribí a *Ana López*: «Hola Ana, ¿te queda a las 5?»",
+      }),
+    ]);
+    expect(w.sent).toEqual([
+      { phone: ana.phone, text: "Hola Ana, ¿te queda a las 5?" },
+    ]);
+    expect(w.patient.sendTemplate).not.toHaveBeenCalled();
+    // El api no escribió cobros en ningún momento.
+    expect(f.writes).toEqual([]);
+  });
+
+  it("ventana cerrada al proponer: 422 y no queda plan", async () => {
+    for (const window of [
+      inbox(),
+      inbox(new Date(NOW.getTime() - 24 * 3_600_000)),
+    ]) {
+      const f = await fixture({ window });
+      const res = await f.call("/v1/plans", {
+        method: "POST",
+        body: { steps: [MSG] },
+      });
+      expect(res.status).toBe(422);
+      expect((await json(res)).error).toEqual({
+        code: "unprocessable",
+        message:
+          "Paso 1: la ventana de 24 h de WhatsApp con *Ana López* está cerrada: solo se le puede escribir si te escribió en las últimas 24 horas.",
+      });
+      expect(f.assistant.plans).toEqual([]);
+      expect(f.events.events).toEqual([]);
+    }
+  });
+
+  it("la ventana se cierra entre proponer y aprobar: el paso falla y no se envía nada", async () => {
+    const window = inbox(new Date(NOW.getTime() - 3_600_000));
+    const f = await fixture({ window, wait: 2000 });
+    const w = worker(f, window);
+    const plan = await json(
+      await f.call("/v1/plans", { method: "POST", body: { steps: [MSG] } }),
+    );
+    // Ya no hay mensaje del paciente en las últimas 24 h (p. ej. expiró).
+    window.get("biz-1")?.delete(ana.phone);
+    const timer = setTimeout(() => void w.run(), 30);
+    const approved = await f.call(`/v1/plans/${plan.id}/approve`, {
+      method: "POST",
+    });
+    clearTimeout(timer);
+    const steps = ((await json(approved)).plan as { steps: Step[] }).steps;
+    expect(steps).toEqual([
+      expect.objectContaining({
+        kind: "message",
+        state: "failed",
+        result:
+          "⚠️ No le escribí a *Ana López*: la ventana de 24 h de WhatsApp con *Ana López* está cerrada: solo se le puede escribir si te escribió en las últimas 24 horas.",
+      }),
+    ]);
+    expect(w.sent).toEqual([]);
+    expect(w.patient.send).not.toHaveBeenCalled();
+    expect(w.patient.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("BAJA entre proponer y aprobar: el paso falla y no se envía nada", async () => {
+    const window = inbox(new Date(NOW.getTime() - 3_600_000));
+    const f = await fixture({ window, wait: 2000 });
+    const w = worker(f, window);
+    const plan = await json(
+      await f.call("/v1/plans", { method: "POST", body: { steps: [MSG] } }),
+    );
+    await f.store.optOut(ana.phone, NOW);
+    const timer = setTimeout(() => void w.run(), 30);
+    const approved = await f.call(`/v1/plans/${plan.id}/approve`, {
+      method: "POST",
+    });
+    clearTimeout(timer);
+    const steps = ((await json(approved)).plan as { steps: Step[] }).steps;
+    expect(steps[0]).toMatchObject({
+      state: "failed",
+      result: expect.stringContaining("pidió BAJA"),
+    });
+    expect(w.sent).toEqual([]);
   });
 });
 

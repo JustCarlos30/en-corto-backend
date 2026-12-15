@@ -161,6 +161,24 @@ export type AssistantDeps = {
   offer?: (charge: Charge) => Promise<boolean>;
   /** Ejecuta un «Mover cita» que pidió el paciente y aprobó la operadora. */
   move?: (step: { chargeId: string; at: string }) => Promise<string>;
+  /**
+   * Ejecuta un `move` que propuso la operadora por su cuenta (`by:
+   * "operator"`, ver `moveByOperator`). Sin él se usa `move`, que solo mueve
+   * citas cuyo paciente pidió el cambio.
+   */
+  moveByOperator?: (
+    step: { chargeId: string; at: string },
+    operatorId: string,
+  ) => Promise<string>;
+  /**
+   * Manda un paso `message` aprobado (ver `sendPatientMessage`). Sin él, el
+   * paso queda fallido con el motivo y no se envía nada.
+   */
+  message?: (step: {
+    phone: string;
+    alias: string;
+    text: string;
+  }) => Promise<string>;
 };
 
 const hexId = /^[a-f0-9]{16}$/;

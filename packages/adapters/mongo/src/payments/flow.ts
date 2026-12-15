@@ -1,4 +1,7 @@
-import type { PaymentStore } from "@encorto/application";
+import {
+  OPERATOR_MOVE_STATUSES,
+  type PaymentStore,
+} from "@encorto/application";
 import { options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
@@ -24,9 +27,11 @@ export function flowOperations({
   | "advanceFlow"
   | "startPayment"
   | "reschedule"
+  | "moveByOperator"
   | "confirmations"
   | "claimConfirmation"
   | "receipts"
+  | "movingFlows"
 > {
   return {
     async offer(id, operatorId, now) {
@@ -118,6 +123,91 @@ export function flowOperations({
         ],
         after,
       );
+    },
+    async moveByOperator(id, operatorId, at, now) {
+      // Una sola escritura: el paso nuevo se calcula del documento actual
+      // (igual que `stepAfterOperatorMove`); el cobro (estado, montos, ids de
+      // pey) no se toca.
+      const talk = ["reschedule", "moving", "handoff"];
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          operatorId,
+          attendance: "scheduled",
+          status: { $in: [...OPERATOR_MOVE_STATUSES] },
+        },
+        [
+          {
+            $set: {
+              appointmentAt: at,
+              flow: {
+                $cond: [
+                  { $eq: [{ $type: "$flow" }, "object"] },
+                  {
+                    $mergeObjects: [
+                      "$flow",
+                      {
+                        // $cond en forma de arreglo: pagada → waiting (sin
+                        // comprobante), closed (BAJA) o paid; sin pagar y
+                        // hablando del cambio → offer o waiting; si no, igual.
+                        step: {
+                          $cond: [
+                            { $eq: ["$status", "verified"] },
+                            {
+                              $cond: [
+                                { $eq: ["$flow.step", "waiting"] },
+                                "waiting",
+                                {
+                                  $cond: [
+                                    {
+                                      $and: [
+                                        { $eq: ["$flow.step", "closed"] },
+                                        { $ne: ["$flow.confirmed", "yes"] },
+                                      ],
+                                    },
+                                    "closed",
+                                    "paid",
+                                  ],
+                                },
+                              ],
+                            },
+                            {
+                              $cond: [
+                                { $in: ["$flow.step", talk] },
+                                {
+                                  $cond: [
+                                    { $eq: ["$status", "offered"] },
+                                    "offer",
+                                    "waiting",
+                                  ],
+                                },
+                                "$flow.step",
+                              ],
+                            },
+                          ],
+                        },
+                        updatedAt: now.toISOString(),
+                        reminded: false,
+                      },
+                    ],
+                  },
+                  "$$REMOVE",
+                ],
+              },
+            },
+          },
+          { $unset: ["flow.slots", "flow.confirmed"] },
+        ],
+        after,
+      );
+    },
+    async movingFlows() {
+      return charges
+        .find({ ...scope, "flow.step": "moving" })
+        .sort({ "flow.updatedAt": 1 })
+        .limit(20)
+        .toArray();
     },
     async receipts() {
       return charges

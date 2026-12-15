@@ -55,14 +55,28 @@ export interface ConnectionStore {
     },
     now: Date,
   ): Promise<void>;
-  /** issued → started, solo para la misma operadora y antes de vencer. */
+  /**
+   * issued → started, solo para la misma operadora y antes de vencer. Con
+   * `sessionId` y `returnTo` es una solicitud de la app o el dashboard con
+   * bearer (DECISIONS.md, D8): no se completa con cookie, sino con
+   * `ConnectionReturnStore`.
+   */
   start(
     tokenHash: string,
     operatorId: string,
-    pending: { stateHash: string; bindingHash: string; verifier: string },
+    pending: {
+      stateHash: string;
+      bindingHash: string;
+      verifier: string;
+      sessionId?: string;
+      returnTo?: AppConnectReturn;
+    },
     now: Date,
   ): Promise<{ provider: ConnectionProvider } | null>;
-  /** started → done con state + cookie de vínculo; devuelve el verificador PKCE. */
+  /**
+   * started → done con state + cookie de vínculo; devuelve el verificador
+   * PKCE. Nunca completa una solicitud con `returnTo` (las de bearer).
+   */
   complete(
     stateHash: string,
     bindingHash: string,
@@ -87,6 +101,63 @@ export interface ConnectionStore {
     outcome?: { revokeConfirmed: boolean },
   ): Promise<boolean>;
   list(): Promise<ConnectionSummary[]>;
+}
+
+// ---------- Conectar con bearer (app móvil y dashboard), DECISIONS.md D8
+
+/**
+ * Adónde vuelve el navegador después de Google. Lista fija: el cliente elige
+ * una llave, nunca una URL (sin redirección abierta).
+ */
+export const APP_CONNECT_RETURNS = ["web", "app", "app-link"] as const;
+export type AppConnectReturn = (typeof APP_CONNECT_RETURNS)[number];
+export const isAppConnectReturn = (v: unknown): v is AppConnectReturn =>
+  typeof v === "string" &&
+  (APP_CONNECT_RETURNS as readonly string[]).includes(v);
+
+/** Código de Google cifrado con una llave que solo deriva quien tiene el ticket. */
+export type SealedCode = { iv: string; data: string; tag: string };
+
+/**
+ * Regreso sin cookie de una solicitud con bearer. El código no se canjea en
+ * el navegador: se guarda sellado hasta que la misma sesión que empezó lo
+ * reclama con `binding` (que solo tiene esa sesión) y `ticket` (que solo
+ * recibió el navegador que autorizó).
+ */
+export interface ConnectionReturnStore {
+  /**
+   * started (con `returnTo`, vigente) → `returned` con el código sellado y
+   * una vigencia nueva, o → `done` si Google no dio código. Una sola vez.
+   * Si la solicitud existe pero ya venció o se usó: `expired` (sin cambios).
+   * null si el `state` no es de una solicitud con bearer.
+   */
+  capture(
+    stateHash: string,
+    outcome:
+      | { ticketHash: string; code: SealedCode; expiresAt: Date }
+      | "denied",
+    now: Date,
+  ): Promise<{
+    provider: ConnectionProvider;
+    returnTo: AppConnectReturn;
+    result: "captured" | "denied" | "expired";
+  } | null>;
+  /**
+   * returned → done, solo con el mismo state, ticket, binding, operadora,
+   * sesión y proveedor, antes de vencer. Devuelve el verificador PKCE y el
+   * código sellado, y los borra.
+   */
+  redeem(
+    request: {
+      stateHash: string;
+      ticketHash: string;
+      bindingHash: string;
+      operatorId: string;
+      sessionId: string;
+      provider: ConnectionProvider;
+    },
+    now: Date,
+  ): Promise<{ verifier: string; code: SealedCode } | null>;
 }
 
 /**

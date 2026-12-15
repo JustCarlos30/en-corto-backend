@@ -207,4 +207,57 @@ describe.skipIf(!uri)("cola de registro de CLABE contra Mongo real", () => {
       next = await banks.claimBank(later(LEASE * 20), LEASE);
     expect(next?.account.profile?.clabe).toBe("002010077777777788");
   });
+
+  it("reintento desde la app: solo una rechazada, y el worker la vuelve a reclamar", async () => {
+    const accounts = await signup("b6");
+    const banks = await openBankRegistrationStore(db, "live");
+    const writer = accountProfileWriter(db, "live", accounts.get);
+    await accounts.setBank("b6", {
+      status: "rechazada",
+      reason: "INVALID_REQUEST",
+      attempts: 2,
+    });
+    const expected = { ...REG, status: "rechazada" as const };
+    // Con otro estado esperado (cambió a la vez) no escribe.
+    expect(
+      await writer.retryBank(
+        "b6",
+        { ...REG, status: "activa" },
+        { status: "por-registrar" },
+        now,
+      ),
+    ).toBeNull();
+    const queued = await writer.retryBank(
+      "b6",
+      expected,
+      { status: "por-registrar", updatedAt: now.toISOString() },
+      now,
+    );
+    // Se fueron el motivo y los intentos.
+    expect(queued?.bank).toEqual({
+      status: "por-registrar",
+      updatedAt: now.toISOString(),
+    });
+    expect(
+      await writer.retryBank("b6", expected, { status: "por-registrar" }, now),
+    ).toBeNull();
+    let claimed = await banks.claimBank(later(1000), LEASE);
+    for (let i = 0; i < 5 && claimed?.account.operatorId !== "b6"; i++)
+      claimed = await banks.claimBank(later(1000), LEASE);
+    expect(claimed?.account.bank.status).toBe("registrando");
+    // Sin `bank` (cuenta anterior al registro) también.
+    await db
+      .collection<{ _id: string }>("accounts")
+      .updateOne({ _id: "b6" }, { $unset: { bank: "" } });
+    expect(
+      (
+        await writer.retryBank(
+          "b6",
+          { ...REG, status: null },
+          { status: "por-registrar" },
+          now,
+        )
+      )?.bank,
+    ).toEqual({ status: "por-registrar" });
+  });
 });

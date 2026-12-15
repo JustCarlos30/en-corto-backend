@@ -14,9 +14,12 @@ import {
   type PaymentGateway,
   type PaymentStore,
   type PaymentTransaction,
+  type PlanRecord,
   parseOperation,
   paymentMatches,
   promptFor,
+  releaseStaleMoves,
+  stepBeforeMove,
 } from "./index.js";
 
 const now = new Date("2026-12-10T18:00:00Z");
@@ -173,6 +176,10 @@ function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
   const sent: unknown[] = [];
   const notes: string[] = [];
   const store = {
+    get: vi.fn(async () => current),
+    movingFlows: vi.fn(async () =>
+      current.flow?.step === "moving" ? [current] : [],
+    ),
     activeFlow: vi.fn(async () => current),
     patients: vi.fn(async () => [base.patient]),
     advanceFlow: vi.fn(
@@ -457,5 +464,289 @@ describe("BAJA", () => {
     ).toBe(true);
     expect(h.get().flow?.step).toBe("closed");
     expect(h.sent).toEqual([]);
+  });
+});
+
+describe("operator alerts off WhatsApp (patient.alert)", () => {
+  const withAlerts = (
+    charge: Charge,
+    gateway: Partial<PaymentGateway> = {},
+  ) => {
+    const h = harness(charge, gateway);
+    const alerts: [string, string, string | undefined][] = [];
+    h.deps.alert = vi.fn(async (c: Charge, kind, planId) => {
+      alerts.push([c.id, kind, planId]);
+    });
+    return { ...h, alerts };
+  };
+
+  it("every operator notice also becomes an alert; full mode keeps the WhatsApp text", async () => {
+    const h = withAlerts(at("phone", { amountMinor: 55000 }));
+    await handlePatientMessage(h.deps, h.message(button(B.telSi)));
+    expect(h.alerts).toEqual([[base.id, "payment_sent", undefined]]);
+    expect(h.notes).toHaveLength(1);
+  });
+
+  it("pointer mode: alerts only, no free text to the operator", async () => {
+    const cases: [Charge, Partial<PaymentGateway>, PatientInputLike, string][] =
+      [
+        [at("phone"), {}, button(B.telSi), "payment_sent"],
+        [
+          at("phone"),
+          {
+            create: vi.fn(async () => ({
+              status: "rejected" as const,
+              reason: "cuenta",
+            })),
+          },
+          button(B.telSi),
+          "payment_failed",
+        ],
+        [
+          at("phone"),
+          { create: vi.fn(async () => ({ status: "unknown" as const })) },
+          button(B.telSi),
+          "payment_unknown",
+        ],
+        [
+          at("method"),
+          { createQr: vi.fn(async () => ({ status: "unknown" as const })) },
+          button(B.qr),
+          "payment_failed",
+        ],
+        [
+          at("handoff"),
+          {},
+          text("¿puedo llevar a mi hija?"),
+          "patient_message",
+        ],
+        [
+          at("remind", { status: "verified" }),
+          {},
+          button(B.vengo),
+          "attendance_confirmed",
+        ],
+      ];
+    for (const [charge, gateway, input, kind] of cases) {
+      const h = withAlerts(charge, gateway);
+      h.deps.whatsappNotices = false;
+      await handlePatientMessage(h.deps, h.message(input));
+      expect(h.alerts.map((a) => a[1])).toEqual([kind]);
+      expect(h.deps.notify).not.toHaveBeenCalled();
+      // El paciente sigue recibiendo su respuesta como siempre.
+      expect(h.sent.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("a failing outbox never blocks the patient conversation", async () => {
+    const h = harness(at("handoff"));
+    h.deps.alert = vi.fn(async () => {
+      throw new Error("outbox down");
+    });
+    await handlePatientMessage(h.deps, h.message(text("hola")));
+    expect(h.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("Ya le pasé"),
+    });
+  });
+
+  it("a move with a plan alerts with its id and sends no WhatsApp «Sí» text from the flow", async () => {
+    const h = withAlerts(
+      at("reschedule", {
+        status: "verified",
+        flow: {
+          step: "reschedule",
+          updatedAt: now.toISOString(),
+          slots: ["2026-12-14T09:00-06:00"],
+        },
+      }),
+    );
+    h.deps.whatsappNotices = false;
+    h.deps.proposeMove = vi.fn(async () => "abcdef0123456789-plan");
+    await handlePatientMessage(h.deps, h.message(button("pac_slot_0")));
+    expect(h.alerts).toEqual([
+      [base.id, "move_requested", "abcdef0123456789-plan"],
+    ]);
+    expect(h.deps.notify).not.toHaveBeenCalled();
+    expect(h.get().flow?.step).toBe("moving");
+  });
+
+  it("a move without a plan hands off instead of staying in `moving`", async () => {
+    const h = withAlerts(
+      at("reschedule", {
+        status: "verified",
+        flow: {
+          step: "reschedule",
+          updatedAt: now.toISOString(),
+          slots: ["2026-12-14T09:00-06:00"],
+        },
+      }),
+    );
+    await handlePatientMessage(h.deps, h.message(button("pac_slot_0")));
+    expect(h.get().flow?.step).toBe("handoff");
+    expect(h.alerts).toEqual([[base.id, "move_requested", undefined]]);
+    expect(h.notes.at(-1)).toContain("quiere cambiar su cita");
+  });
+});
+
+type PatientInputLike =
+  | { kind: "button"; id: string }
+  | { kind: "text"; text: string };
+
+describe("releaseStaleMoves: a move that was not approved does not stay in `moving`", () => {
+  const planFor = (over: Partial<PlanRecord> = {}): PlanRecord => ({
+    id: `${base.id}-p`,
+    operatorId: "op",
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 2 * 3_600_000).toISOString(),
+    source: "patient",
+    steps: [
+      {
+        n: 1,
+        kind: "move",
+        chargeId: base.id,
+        at: "2026-12-14T09:00-06:00",
+        summary: "Mover",
+      },
+    ],
+    pending: [1],
+    approved: [],
+    results: [],
+    queued: [],
+    ...over,
+  });
+  const run = async (
+    charge: Charge,
+    plans: PlanRecord[],
+    at = new Date(now.getTime() + 60_000),
+  ) => {
+    const h = harness(charge);
+    const alert = vi.fn(async () => {});
+    const released = await releaseStaleMoves({
+      ...h.deps,
+      now: () => at,
+      alert,
+      plans: { listPlans: vi.fn(async () => plans) },
+    });
+    return { ...h, released, alert };
+  };
+
+  it("keeps a pending or approved plan waiting", async () => {
+    for (const plan of [planFor(), planFor({ pending: [], approved: [1] })]) {
+      const r = await run(at("moving", { status: "verified" }), [plan]);
+      expect(r.released).toBe(0);
+      expect(r.get().flow?.step).toBe("moving");
+      expect(r.sent).toEqual([]);
+    }
+  });
+
+  it("rejected: back to where it was and the patient is told clearly", async () => {
+    const r = await run(at("moving", { status: "verified" }), [
+      planFor({ pending: [], rejectedAt: now.toISOString() }),
+    ]);
+    expect(r.released).toBe(1);
+    expect(r.get().flow?.step).toBe("paid");
+    expect(r.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("No se hizo el cambio"),
+      buttons: [{ id: B.cambiar }],
+    });
+    expect(r.alert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: base.id }),
+      "move_released",
+    );
+  });
+
+  it("expired without an answer: an unpaid appointment goes back to the offer", async () => {
+    const r = await run(
+      at("moving"),
+      [planFor()],
+      new Date(now.getTime() + 2 * 3_600_000 + 1),
+    );
+    expect(r.get().flow?.step).toBe("offer");
+    expect(r.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("no alcanzó a confirmarlo"),
+      buttons: [{ id: B.pagar }, { id: B.cambiar }],
+    });
+  });
+
+  it("no plan at all: released only after the plan would have expired", async () => {
+    const early = await run(at("moving", { status: "verified" }), []);
+    expect(early.released).toBe(0);
+    const late = await run(
+      at("moving", { status: "verified" }),
+      [],
+      new Date(now.getTime() + 3 * 3_600_000),
+    );
+    expect(late.released).toBe(1);
+    // Un plan de otro cobro no cuenta.
+    const other = await run(
+      at("moving", { status: "verified" }),
+      [
+        planFor({
+          steps: [
+            {
+              n: 1,
+              kind: "move",
+              chargeId: "otro",
+              at: "2026-12-14T09:00-06:00",
+              summary: "Mover",
+            },
+          ],
+        }),
+      ],
+      new Date(now.getTime() + 3 * 3_600_000),
+    );
+    expect(other.released).toBe(1);
+  });
+
+  it("returns to the reminder when the patient asked from the day-before reminder", () => {
+    expect(
+      stepBeforeMove(
+        at("moving", {
+          status: "verified",
+          flow: {
+            step: "moving",
+            updatedAt: now.toISOString(),
+            confirmed: "reschedule",
+          },
+        }),
+      ),
+    ).toBe("remind");
+    expect(stepBeforeMove(at("moving", { status: "verified" }))).toBe("paid");
+    expect(stepBeforeMove(at("moving"))).toBe("offer");
+  });
+});
+
+describe("moving with a connected calendar", () => {
+  it("creates the new event and asks the operator to remove the old one", async () => {
+    const h = harness(at("moving", { status: "verified" }));
+    const reply = await moveAppointment(
+      h.deps,
+      { chargeId: base.id, at: "2026-12-12T10:00-06:00" },
+      async () => "📅 Agendé la cita.",
+    );
+    expect(reply).toContain("Agendé");
+    expect(reply).toContain("bórrala");
+  });
+});
+
+describe("waiting after the charge did not go through", () => {
+  it("tells the truth instead of «ya te mandé tu cobro», without charging again", async () => {
+    for (const [status, words] of [
+      ["expired", "venció"],
+      ["rejected", "no salió"],
+      ["unknown", "no salió"],
+    ] as const) {
+      const h = harness(at("waiting", { status, payMethod: "push" }));
+      await handlePatientMessage(h.deps, h.message(text("¿ya?")));
+      expect(h.sent.at(-1)).toMatchObject({
+        text: expect.stringContaining(words),
+      });
+      expect(h.deps.gateway.create).not.toHaveBeenCalled();
+    }
+    const pending = harness(at("waiting", { status: "pending" }));
+    await handlePatientMessage(pending.deps, pending.message(text("¿ya?")));
+    expect(pending.sent.at(-1)).toMatchObject({
+      text: expect.stringContaining("Ya te mandé"),
+    });
   });
 });

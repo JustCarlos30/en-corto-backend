@@ -111,9 +111,37 @@ export async function completeConnection(d: {
     ? await d.tenant(pending.operatorId)
     : { store: d.store, businessId: d.businessId };
   if (!target) return "rejected";
+  return finishConnection({
+    provider,
+    target,
+    cipher: d.cipher,
+    mode: d.mode,
+    operatorId: pending.operatorId,
+    verifier: pending.verifier,
+    code: d.code,
+    now: d.now,
+  });
+}
+
+/**
+ * Canjea el código (PKCE), exige exactamente los scopes pedidos y guarda la
+ * conexión con el refresh token cifrado en el consultorio `target`. Lo usan el
+ * regreso con cookie (`completeConnection`) y el de la app (`completeFromApp`).
+ */
+export async function finishConnection(d: {
+  provider: OAuthProvider;
+  target: ConnectionTenant;
+  cipher: TokenCipher;
+  mode: string;
+  operatorId: string;
+  verifier: string;
+  code: string;
+  now: Date;
+}): Promise<"connected" | "rejected" | "failed"> {
+  const { provider, target } = d;
   let tokens: Awaited<ReturnType<OAuthProvider["exchange"]>>;
   try {
-    tokens = await provider.exchange(d.code, pending.verifier);
+    tokens = await provider.exchange(d.code, d.verifier);
   } catch {
     return "failed";
   }
@@ -137,7 +165,7 @@ export async function completeConnection(d: {
       account: account.slice(0, 254),
       scopes: [...provider.scopes],
       status: "active",
-      connectedBy: pending.operatorId,
+      connectedBy: d.operatorId,
       connectedAt: d.now.toISOString(),
       refreshToken,
     });

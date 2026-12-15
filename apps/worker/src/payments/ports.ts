@@ -8,6 +8,7 @@ import type {
   ChatTask,
   Operation,
   PatientSender,
+  PatientWindow,
   PaymentEvents,
   PaymentGateway,
   PaymentStore,
@@ -61,6 +62,14 @@ export interface PaymentPorts {
   // Pedidos de la app sobre cobros (cancelar) que el api encola y el worker
   // ejecuta: el api nunca escribe `payment_charges` (API v1). Opcional.
   chargeRequests?: ChargeRequestWorker;
+  // OPERATOR_WHATSAPP=pointer: nada de texto libre a la operadora por
+  // WhatsApp; los avisos van a la app (outbox) y «¡Ya cayó!» por push y, si
+  // hay, por plantilla. Sin esto, como siempre.
+  pointer?: boolean;
+  // Ventana de 24 h de WhatsApp con los pacientes de este consultorio
+  // (último mensaje entrante en `patient_inbox`). La revisan los pasos
+  // `Mensaje` y el aviso al paciente cuando la operadora mueve una cita.
+  patientWindow?: PatientWindow;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

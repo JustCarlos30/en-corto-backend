@@ -12,6 +12,7 @@ import type {
 } from "../ports/assistant-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { ChatTask } from "../ports/operator-chat-store.js";
+import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 import { runPlanSteps } from "./assistant-commands.js";
 import type { AssistantDeps } from "./assistant-skills.js";
@@ -27,7 +28,10 @@ export function planStatus(plan: PlanRecord, now: Date): PlanStatus {
   return planClaimable(plan, now) ? "pending" : "expired";
 }
 
-/** Todavía se pueden aprobar o rechazar pasos (el plan vigente más reciente). */
+/**
+ * Todavía se pueden aprobar o rechazar pasos: vigente y sin reemplazar. Puede
+ * haber varios a la vez (el de la operadora y cada «Mover cita» de paciente).
+ */
 export const planClaimable = (plan: PlanRecord, now: Date) =>
   !plan.rejectedAt &&
   !plan.supersededAt &&
@@ -200,6 +204,8 @@ export async function proposeAppPlan(d: {
   steps: readonly string[];
   /** Hay un calendario conectado que acepta citas. */
   calendar: boolean;
+  /** Ventana de WhatsApp por paciente; sin ella, `Mensaje` se rechaza. */
+  messages?: PatientWindow;
   now: () => Date;
   id?: () => string;
 }): Promise<ProposeResult> {
@@ -226,6 +232,7 @@ export async function proposeAppPlan(d: {
       origin: "text",
       calendar: d.calendar,
       deferDrafts: true,
+      ...(d.messages ? { messages: d.messages } : {}),
     },
     d.steps,
   );
@@ -297,7 +304,8 @@ const GONE = "El plan venció, ya se aprobó o fue reemplazado.";
 
 /**
  * `POST /v1/plans/{id}/approve`: el toque en «Aprobar» es el «Sí». Reclama los
- * pasos de forma atómica (solo si es el plan vigente más reciente) y los deja
+ * pasos de forma atómica (solo si ese plan sigue vigente: sin vencer, sin
+ * decidir y sin que otro de su carril lo reemplazara) y los deja
  * en cola para que el worker los ejecute con `runPlanSteps`, el mismo código
  * del «Sí» de WhatsApp: el api no tiene credenciales de pey ni de WhatsApp.
  */

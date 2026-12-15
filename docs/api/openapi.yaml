@@ -27,6 +27,9 @@ info:
     - Listas paginadas por cursor: `?cursor=&limit=` → `{ items, nextCursor }`.
     - Errores: `{ "error": { "code": "...", "message": "..." } }`; `message` es
       apto para mostrar, `code` es estable para el cliente.
+    - Si el servidor no pudo abrir sus datos de la API v1 al arrancar,
+      cualquier ruta responde 503 `unavailable` con `Retry-After: 60`
+      (reintentar más tarde; no es un error de la app).
 servers:
   - url: /v1
 security:
@@ -277,7 +280,8 @@ paths:
       summary: Cambia datos del perfil.
       description: |
         Cambiar `clabe` o `holder` vuelve a registrar la cuenta en pey
-        (`bank.status: por-registrar`) y se avisa por WhatsApp a la operadora.
+        (`bank.status: por-registrar`). Cada cambio de estado que haga el
+        worker llega como evento `bank.updated` (y la app recarga `GET /me`).
         El teléfono no se cambia aquí: es la cuenta.
       requestBody:
         required: true
@@ -304,6 +308,33 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/SignupRequired" }
         "422": { $ref: "#/components/responses/Unprocessable" }
+  /me/bank/retry:
+    post:
+      operationId: retryBankRegistration
+      tags: [me]
+      summary: Vuelve a registrar una CLABE rechazada.
+      description: |
+        Solo cambia el estado; el registro con pey lo hace el worker. Con
+        `bank.canRetry: true` (estado `rechazada`) la pone en fila; si pey ya
+        tenía la cuenta, se vuelve a consultar su estado en vez de registrarla
+        otra vez. En fila o en curso (`por-registrar`, `registrando`,
+        `pendiente`) responde 202 sin cambiar nada. Si la CLABE está mal, se
+        corrige con `PATCH /me`, que ya la vuelve a registrar. Sin cuerpo.
+      responses:
+        "202":
+          description: En fila (o ya en curso). `bank` trae el estado nuevo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SignupRequired" }
+        "409":
+          description: |
+            Activa, en revisión manual (`pendiente-manual`: reintentar podría
+            duplicar la cuenta en pey), sin perfil propio, o cambió a la vez.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /charges:
     get:
@@ -418,10 +449,50 @@ paths:
         Cada paso es una línea con el mismo formato que los `steps` del
         asistente y pasa por el mismo `parseOperation` y la misma lista
         permitida; los pasos inválidos se rechazan con 422 (no se descartan en
-        silencio). Reemplaza al plan pendiente anterior, igual que en WhatsApp.
+        silencio). Reemplaza al plan pendiente anterior de la operadora, igual que
+        en WhatsApp (no a los «Mover cita» de pacientes).
         Queda pendiente hasta POST /plans/{id}/approve. Solo escribe el plan:
         cada cobro queda como paso `chargeNew` y el borrador se crea al
         ejecutar el paso aprobado (el api no escribe cobros).
+
+        Pasos de formulario (además de `Cobrar`, `Paciente`, `Recuerda`,
+        `Evento`):
+        - `Recordar <chargeId> | <fecha ISO con zona>` y
+          `Asistencia <chargeId> | asistio|falto|cancelada`.
+        - `Mover <chargeId> | <fecha ISO con zona>` (paso `move`): la operadora
+          reagenda la cita por su cuenta (no hace falta que el paciente lo pida).
+          Solo una cita suya, con fecha nueva futura, sin asistencia registrada
+          y con el cobro en `offered`, `pending`, `expired`, `rejected` o
+          `verified` (DECISIONS.md D17). Si no, 422 con uno de: «Paso N: la
+          nueva fecha de la cita ya pasó.», «Paso N: esa cita no existe o no es
+          tuya.», «Paso N: esa cita está cancelada.», «Paso N: esa cita ya se
+          cerró (se registró si asistió o faltó); no se puede mover.», «Paso N:
+          esa cita todavía es un borrador sin aprobar; no se puede mover.»,
+          «Paso N: el cobro CoDi de esa cita se está enviando a pey en este
+          momento; espera unos minutos para moverla.», «Paso N: no se sabe si el
+          cobro CoDi de esa cita llegó a pey; revísalo antes de moverla para no
+          cobrar dos veces.», «Paso N: esa cita ya está en esa fecha y hora.» o
+          «Paso N: esa cita ya se mueve en este plan.». Al aprobar se revisa
+          todo de nuevo (si ya no se cumple, el paso queda `failed` con «⚠️ No
+          moví la cita: …»); se cambia solo la fecha (el cobro CoDi no se crea,
+          cancela ni repite; una cita pagada sigue pagada y su recordatorio usa
+          la fecha nueva), se agenda en el calendario conectado y se le avisa al
+          paciente solo si está dentro de la ventana de 24 h de WhatsApp. Si no
+          se le pudo avisar, el paso queda `done` y su `result` lo dice con una
+          línea «⚠️ No le avisé a *Alias*: …».
+        - `Mensaje <teléfono de 10 dígitos> | <texto>` (paso `message`): texto
+          libre a un paciente del consultorio, de 1 a 250 caracteres, hasta 3
+          por plan y uno por paciente. Solo con consentimiento, sin BAJA y con
+          la ventana de 24 h de WhatsApp abierta (el paciente escribió en las
+          últimas 24 h); nunca sale como plantilla. Si no se cumple, 422 con el
+          motivo (p. ej. «Paso N: la ventana de 24 h de WhatsApp con *Ana* está
+          cerrada: …»). Si el consultorio no tiene activados los mensajes a
+          pacientes, 422 con «Paso N: los mensajes a pacientes no están
+          activados en este consultorio.». Al ejecutar se revisa todo de nuevo:
+          si ya no se puede, el paso queda `failed` con el motivo y no se envía.
+
+        `chargeId` es el `id` de `Charge` tal cual (GET /charges, /agenda):
+        16 caracteres hexadecimales en minúsculas.
       requestBody:
         required: true
         content:
@@ -440,6 +511,8 @@ paths:
                     maxLength: 300
                     examples:
                       - "Cobrar Ana López | 650 | 2026-12-15T10:00:00-06:00 | Consulta"
+                      - "Mover a1b2c3d4e5f60718 | 2026-12-17T12:00:00-06:00"
+                      - "Mensaje 5500000000 | Hola, ¿te queda bien a las 5?"
       responses:
         "201":
           description: Plan pendiente.
@@ -471,7 +544,11 @@ paths:
       description: |
         Mismo caso de uso que `Sí` / `Aprobar 1,3` en WhatsApp: reclama los pasos
         de forma atómica y los ejecuta. Un paso ya reclamado no se repite.
-        Solo vale para el plan pendiente vigente; otro id → 409.
+        Vale para cualquier plan `pending` (vigente y sin reemplazar); uno
+        vencido, decidido o reemplazado → 409. Puede haber varios pendientes a
+        la vez: el último de la operadora (asistente o app) y cada «Mover cita»
+        que pidió un paciente (`source: patient`, uno por cobro). Un plan nuevo
+        solo reemplaza a los de su mismo carril.
       parameters:
         - $ref: "#/components/parameters/Id"
       requestBody:
@@ -770,13 +847,41 @@ paths:
     post:
       operationId: connectProvider
       tags: [connections]
-      summary: Empieza la autorización; la app abre `url` en el navegador.
+      summary: Empieza la autorización; el cliente abre `url` en el navegador.
       description: |
-        Hoy solo con la cookie del panel: la respuesta pone la cookie de vínculo
-        que exige `/oauth/callback`. Con bearer (app móvil) responde 501 hasta
-        que exista el regreso sin cookie (DECISIONS.md, D8).
+        **Con la cookie del panel** (sin cambios): sin cuerpo; la respuesta pone
+        la cookie de vínculo que exige `/oauth/callback` y trae solo `url`.
+
+        **Con bearer** (app móvil y dashboard, DECISIONS.md D8): cuerpo
+        `{ "return": "web" | "app" | "app-link" }` (obligatorio; solo esa llave).
+        La respuesta trae `url`, `binding` y `expiresAt`. El cliente guarda
+        `binding` (en memoria o `sessionStorage`; nunca en la URL ni en logs),
+        abre `url` y espera la vuelta fija de `return`:
+
+        - `web` → `https://<origen>/app/#conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+        - `app` → `encorto://conexion?conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+        - `app-link` → `https://<origen>/app/conexion#conexion=<resultado>&proveedor=<p>[&state=…&ticket=…]`
+
+        `resultado`: `autorizado` (trae `state` y `ticket`: llamar a
+        `/connections/{provider}/complete`), `cancelado` (la operadora no
+        autorizó) o `vencido` (pasaron los 10 min o ya se usó). La solicitud
+        queda ligada a la operadora y a la sesión de la app que la pidió.
       parameters:
         - $ref: "#/components/parameters/Provider"
+      requestBody:
+        required: false
+        description: Solo con bearer (obligatorio ahí). Con la cookie no se manda.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [return]
+              properties:
+                return:
+                  type: string
+                  enum: [web, app, app-link]
+                  description: Llave de la vuelta fija; nunca una URL.
       responses:
         "200":
           description: URL de autorización de un solo uso (10 min).
@@ -787,6 +892,14 @@ paths:
                 required: [url]
                 properties:
                   url: { type: string, format: uri }
+                  binding:
+                    type: string
+                    description: Solo con bearer. Secreto de 43 caracteres que se manda a `complete`.
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    description: Solo con bearer. Vence la solicitud (10 min).
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
@@ -795,7 +908,67 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "501":
-          description: Con bearer (app móvil); conectar desde el panel web.
+          description: Con bearer, solo si el servidor no tiene conexiones configuradas.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /connections/{provider}/complete:
+    post:
+      operationId: completeProvider
+      tags: [connections]
+      summary: Termina la conexión con bearer después de la vuelta `autorizado`.
+      description: |
+        Solo con bearer y desde la misma sesión que llamó a `connect`
+        (DECISIONS.md, D8). `state` y `ticket` vienen en la vuelta; `binding`,
+        de la respuesta de `connect`. El servidor canjea el código con Google
+        (PKCE) y guarda el token cifrado; el cliente nunca ve tokens. Un solo
+        uso: 5 min desde que Google regresó.
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, ticket, binding]
+              properties:
+                state: { type: string, minLength: 43, maxLength: 43 }
+                ticket: { type: string, minLength: 43, maxLength: 43 }
+                binding: { type: string, minLength: 43, maxLength: 43 }
+      responses:
+        "200":
+          description: Conectada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection: { $ref: "#/components/schemas/Connection" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Ya estaba conectada, o la sesión es la cookie del panel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            La autorización venció, ya se usó, o no es de esta sesión u
+            operadora. Volver a empezar con `connect`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: El servidor no tiene conexiones configuradas.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: Google no confirmó el canje; volver a empezar.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1112,9 +1285,15 @@ components:
               enum: [PENDING, PROCESSING, ACTIVE, ERROR]
             reason:
               type: string
-              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales.
+              description: Código corto (p. ej. INVALID_CLABE, CODI_ERROR, INCIERTO, MANUAL); sin datos personales. Solo con `rechazada` o `pendiente-manual`.
               examples: [INVALID_CLABE]
             updatedAt: { type: string, format: date-time }
+            message:
+              type: string
+              description: Frase para mostrar (por qué se rechazó, qué sigue); sin datos personales.
+            canRetry:
+              type: boolean
+              description: true solo con `rechazada`; habilita `POST /me/bank/retry`.
         channel: { type: string, enum: [en-corto, propio] }
     PaymentStatus:
       type: string
@@ -1177,7 +1356,12 @@ components:
         n: { type: integer, minimum: 1 }
         kind:
           type: string
-          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event]
+          enum: [charge, chargeNew, move, remind, attendance, patient, remember, event, message]
+          description: |
+            `message`: texto de la operadora a un paciente; `summary` lleva el
+            nombre del paciente y el texto exacto que se enviará.
+            `move`: cambio de horario, pedido por el paciente (planes `patient`)
+            o decidido por la operadora (planes `app`/`assistant`).
         summary:
           type: string
           description: Texto que la operadora aprueba; mismo que en WhatsApp.
@@ -1279,21 +1463,43 @@ components:
           type: boolean
           default: false
           description: Reservada; `charge.updated` hoy llega solo por /events (sin push).
+        patientAlert:
+          type: boolean
+          default: true
+          description: Push de `patient.alert` (avisos del flujo de cita del paciente).
+    PatientAlertKind:
+      type: string
+      description: |
+        Qué pasó en el flujo de cita del paciente (antes solo llegaba como texto
+        por WhatsApp a la operadora). `payment_sent`: eligió cómo pagar y ya se
+        le mandó el cobro CoDi. `payment_failed`: no se pudo generar el QR o pey
+        rechazó el cobro (no se cobró nada). `payment_unknown`: no se sabe si el
+        cobro llegó a pey (no repetirlo). `patient_message`: escribió algo que
+        el bot no atiende; hay que contestarle. `move_requested`: quiere cambiar
+        su cita (con `planId` si quedó un plan «Mover cita» por aprobar; sin
+        él, hay que escribirle). `move_released`: el cambio venció o se
+        rechazó; la cita sigue igual y el paciente ya lo sabe.
+        `attendance_confirmed`: confirmó que viene. Los clientes deben ignorar
+        valores que no conozcan.
+      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed]
     PushData:
       description: |
         `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).
         Cada tipo respeta su preferencia: `payment.verified` →
         `paymentVerified` («¡Ya cayó!» · «<alias> pagó $X»), `plan.created` →
         `planCreated` («Tienes un plan por aprobar»), `chat.message` →
-        `chatMessage` (solo respuestas del asistente).
+        `chatMessage` (solo respuestas del asistente), `patient.alert` →
+        `patientAlert` (avisos del flujo de cita; el `move_requested` con
+        `planId` no manda push porque ya avisa su `plan.created`).
       type: object
       required: [type]
       additionalProperties: false
       properties:
-        type: { type: string, enum: [payment.verified, plan.created, chat.message] }
-        chargeId: { type: string, description: "Con payment.verified." }
-        planId: { type: string, description: "Con plan.created." }
+        type: { type: string, enum: [payment.verified, plan.created, chat.message, patient.alert] }
+        chargeId: { type: string, description: "Con payment.verified y patient.alert." }
+        planId: { type: string, description: "Con plan.created; con patient.alert si hay plan." }
         messageId: { type: string, description: "Con chat.message." }
+        kind: { $ref: "#/components/schemas/PatientAlertKind" }
     AppEvent:
       type: object
       required: [id, type, at, data]
@@ -1301,7 +1507,7 @@ components:
         id: { type: string, description: "Cursor (Last-Event-ID)." }
         type:
           type: string
-          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message]
+          enum: [charge.updated, payment.verified, plan.created, plan.updated, chat.message, bank.updated, patient.alert]
         at: { type: string, format: date-time }
         data:
           oneOf:
@@ -1340,3 +1546,22 @@ components:
               properties:
                 messageId: { type: string }
                 role: { type: string, enum: [operadora, asistente] }
+            # bank.updated: registro de la CLABE (worker). Sin CLABE ni motivo:
+            # la app recarga GET /me para `message` y `canRetry`.
+            - title: bank.updated
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [por-registrar, registrando, pendiente, activa, rechazada, pendiente-manual]
+            - title: patient.alert
+              description: |
+                Aviso del flujo de cita del paciente. Solo ids y el tipo: nombre,
+                importe y estado se leen con GET /charges/{id}.
+              type: object
+              required: [chargeId, kind]
+              properties:
+                chargeId: { type: string }
+                kind: { $ref: "#/components/schemas/PatientAlertKind" }
+                planId: { type: string, description: "Plan «Mover cita» por aprobar, si lo hay." }

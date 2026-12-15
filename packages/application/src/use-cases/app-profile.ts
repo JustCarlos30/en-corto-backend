@@ -1,15 +1,66 @@
 // API v1: perfil de la operadora. Misma validación que el alta (`parseSignup`,
 // con dígito verificador de la CLABE). La CLABE nunca sale completa.
-import type { AccountProfileWriter } from "../ports/account-profile.js";
+import type {
+  AccountProfileWriter,
+  BankRetryWriter,
+} from "../ports/account-profile.js";
 import type {
   Account,
+  AccountBank,
   AccountProfile,
   AccountStore,
 } from "../ports/account-store.js";
 import { parseSignup } from "./accounts.js";
 import { normalizePhone } from "./panel.js";
 
-export type AppProfileStore = Pick<AccountStore, "get"> & AccountProfileWriter;
+/** `retryBank` es opcional: sin él, `POST /v1/me/bank/retry` responde 501. */
+export type AppProfileStore = Pick<AccountStore, "get"> &
+  AccountProfileWriter &
+  Partial<BankRetryWriter>;
+
+/** Motivo de rechazo en palabras de la operadora; el código queda en `reason`. */
+function rejectedMessage(reason: string | undefined): string {
+  if (reason === "SIN_CLABE" || reason === "INVALID_CLABE")
+    return "La CLABE no es válida. Revísala en tu perfil y guárdala de nuevo.";
+  if (reason === "CODI_ERROR")
+    return "Banxico no activó CoDi en esta cuenta. Revisa que la CLABE y el titular coincidan con tu banco y vuelve a intentar.";
+  return "pey no aceptó el registro de tu CLABE. Revisa la CLABE y el titular, o vuelve a intentar.";
+}
+
+const BANK_MESSAGES: Record<
+  Exclude<AccountBank["status"], "rechazada">,
+  string
+> = {
+  "por-registrar": "Tu CLABE está en fila para registrarse con pey.",
+  registrando: "Estamos registrando tu CLABE con pey.",
+  pendiente:
+    "pey ya registró tu CLABE; Banxico la activa en hasta 5 días hábiles. Mientras, tus cobros llegan a la cuenta de En Corto.",
+  activa: "Tu CLABE está activa: los cobros CoDi te llegan directo.",
+  "pendiente-manual":
+    "Estamos revisando tu registro a mano; te avisamos cuando quede. Mientras, tus cobros llegan a la cuenta de En Corto.",
+};
+
+/**
+ * `Me.bank`: estado, motivo (código y frase para mostrar) y si se puede
+ * reintentar desde la app (`POST /v1/me/bank/retry`). Nunca CLABE ni nombres.
+ */
+export function appBank(bank: AccountBank | undefined) {
+  const status = bank?.status ?? "por-registrar";
+  return {
+    status,
+    ...(bank?.codiStatus ? { codiStatus: bank.codiStatus } : {}),
+    ...(bank?.reason &&
+    (status === "rechazada" || status === "pendiente-manual")
+      ? { reason: bank.reason }
+      : {}),
+    ...(bank?.updatedAt ? { updatedAt: bank.updatedAt } : {}),
+    message:
+      status === "rechazada"
+        ? rejectedMessage(bank?.reason)
+        : BANK_MESSAGES[status],
+    canRetry: status === "rechazada",
+  };
+}
 
 /** «•••• 1234»: solo los últimos 4 dígitos. */
 export const maskClabe = (clabe: string) => `•••• ${clabe.slice(-4)}`;
@@ -38,7 +89,7 @@ export function appMe(
             clabeMasked: maskClabe(profile.clabe),
             holder: profile.holder,
           },
-          bank: { status: account?.bank?.status ?? "por-registrar" },
+          bank: appBank(account?.bank),
         }
       : {}),
     channel: account?.channel ?? "en-corto",
@@ -122,4 +173,51 @@ export async function updateAppProfile(
     now,
   );
   return saved ? { account: saved } : "conflict";
+}
+
+/**
+ * `POST /v1/me/bank/retry`: vuelve a poner en fila una CLABE rechazada. El
+ * api solo cambia el estado; el registro con pey lo hace el worker
+ * (`processNextBankRegistration`). Si pey ya tiene la cuenta (`peyId`), no se
+ * registra otra vez (podría duplicarla): se vuelve a consultar su estado.
+ * - `queued`: quedó en fila (o ya estaba en fila o en curso: idempotente).
+ * - `not_retryable`: activa o en revisión manual (reintentar podría duplicar).
+ */
+export async function retryBankRegistration(
+  store: Pick<AccountStore, "get"> & BankRetryWriter,
+  operatorId: string,
+  now: Date,
+): Promise<
+  | { status: "queued"; account: Account }
+  | { status: "not_retryable"; account: Account }
+  | "no_profile"
+  | "conflict"
+> {
+  const account = await store.get(operatorId);
+  const profile = account?.status === "activa" ? account.profile : undefined;
+  if (!account || !profile) return "no_profile";
+  const current = account.bank?.status ?? null;
+  if (current === "activa" || current === "pendiente-manual")
+    return { status: "not_retryable", account };
+  // Sin `bank` (cuenta anterior al registro) también se pone en fila.
+  if (current !== null && current !== "rechazada")
+    return { status: "queued", account };
+  const stamp = now.toISOString();
+  const peyId = account.bank?.peyId;
+  const next: AccountBank = peyId
+    ? {
+        peyId,
+        status: "pendiente",
+        registeredAt: stamp,
+        nextAt: stamp,
+        updatedAt: stamp,
+      }
+    : { status: "por-registrar", updatedAt: stamp };
+  const saved = await store.retryBank(
+    operatorId,
+    { clabe: profile.clabe, holder: profile.holder, status: current },
+    next,
+    now,
+  );
+  return saved ? { status: "queued", account: saved } : "conflict";
 }

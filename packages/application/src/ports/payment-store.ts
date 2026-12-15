@@ -60,6 +60,24 @@ export interface PaymentStore {
   startPayment(id: string, now: Date): Promise<Charge | null>;
   /** Nueva fecha aprobada por la operadora; cierra el flujo. */
   reschedule(id: string, at: string, now: Date): Promise<Charge | null>;
+  /**
+   * La operadora mueve su cita por su cuenta (DECISIONS.md, D17): solo de esa
+   * operadora, con asistencia `scheduled` y estado en
+   * `OPERATOR_MOVE_STATUSES`. Cambia la fecha y deja el flujo en el paso que
+   * corresponde al pago (`stepAfterOperatorMove`), con el recordatorio del día
+   * anterior por mandar. Nunca toca el cobro. null si ya no se cumple.
+   */
+  moveByOperator(
+    id: string,
+    operatorId: string,
+    at: string,
+    now: Date,
+  ): Promise<Charge | null>;
+  /**
+   * Citas esperando que se apruebe su cambio de horario (`moving`), las más
+   * viejas primero (hasta 20). Para soltar las que vencieron.
+   */
+  movingFlows(now: Date): Promise<Charge[]>;
   /** Cobros del flujo de cita ya pagados cuyo comprobante falta mandar. */
   receipts(now: Date): Promise<Charge[]>;
   /** Citas pagadas de las próximas 24 h sin recordatorio de asistencia. */

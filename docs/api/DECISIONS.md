@@ -169,6 +169,7 @@ token ni texto. Solo live habla con la Expo Push API.
 | `payment.verified` | `paymentVerified` (sí) | «¡Ya cayó!» · «<alias> pagó $X» | `{type, chargeId}` |
 | `plan.created` | `planCreated` (sí) | «En Corto» · «Tienes un plan por aprobar» | `{type, planId}` |
 | `chat.message` (solo respuestas del asistente) | `chatMessage` (sí) | «En Corto» · inicio de la respuesta | `{type, messageId}` |
+| `patient.alert` (flujo de cita, D16) | `patientAlert` (sí) | según el tipo, p. ej. «Mensaje de un paciente» · «Un paciente escribió y necesita respuesta del consultorio.» | `{type, chargeId, kind, planId?}` |
 
 `charge.updated` y `plan.updated` no mandan push (la app abierta los recibe por
 SSE); `chargeUpdated` queda reservada. El esquema `PushData` del spec fija el
@@ -228,50 +229,86 @@ la ventana de 24 h de WhatsApp. Con la app:
    (`KAPSO_TEMPLATE_YA_CAYO`, variables {{1}} alias y {{2}} importe) si está
    configurada; si no, el aviso queda `pending` en el cobro y sale en su
    próximo «Entrar». Nunca se descarta en silencio, y un cobro sin verificar
-   nunca avisa. El evento sale del ciclo de mantenimiento que reclama el aviso
+   nunca avisa. Con `OPERATOR_WHATSAPP=pointer` (D16) no hay texto libre ni
+   «Entrar»: llega por push/SSE y, si está configurada, también por la
+   plantilla; el cobro queda `accepted` aunque WhatsApp rechace la plantilla
+   (ya llegó por la app) y nunca se queda `pending` esperando un «Entrar». El evento sale del ciclo de mantenimiento que reclama el aviso
    (`queued`), no del webhook: si el outbox falla, vuelve a la cola.
 
 ## D8 · Conectar desde la app sin cookie de vínculo
 
-**Hoy.** `POST /v1/connections/{provider}/connect` funciona con la cookie del
-panel (mismo flujo que `/panel/api/conexiones/conectar`: `state` + PKCE + cookie
-de vínculo `__Host-encorto-oauth`). Con bearer responde **501** con el mensaje
-«Conecta tu calendario desde el panel web por ahora.» Listar y desconectar
-funcionan con ambos.
+**Cookie (sin cambios).** `POST /v1/connections/{provider}/connect` con la
+cookie del panel sigue el flujo de `/panel/api/conexiones/conectar`: `state` +
+PKCE + cookie de vínculo `__Host-encorto-oauth`, y `/oauth/callback` canjea en
+el navegador.
 
 **Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
 comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
 Eso abre el ataque de «conecta tu calendario en mi cuenta»: cualquiera con una
 cuenta (el alta es abierta) pide un enlace y se lo manda a otra persona; si la
 víctima autoriza, el calendario de la víctima queda conectado al consultorio
-del atacante, que lo lee con el asistente. La cookie de vínculo lo impide hoy:
-el regreso solo vale en el navegador que empezó.
+del atacante, que lo lee con el asistente. La cookie de vínculo lo impide en el
+panel: el regreso solo vale en el navegador que empezó.
 
-**Diseño (pendiente).** El vínculo pasa de la cookie a la sesión de la app que
-empezó, y el código nunca se completa en el navegador:
+**Bearer (implementado).** El vínculo pasa de la cookie a la sesión de la app
+que empezó, y el código nunca se canjea en el navegador:
 
-1. `connect` con bearer emite la solicitud de un uso (10 min) ligada a la
-   operadora **y** a su `sessionId`, y devuelve `url` + `binding` (32 bytes,
-   solo su digest en Mongo). La app guarda `binding` en memoria.
-2. `/oauth/callback` sin cookie y con un `state` de solicitud «app» no canjea
-   el código: lo guarda cifrado junto a la solicitud y redirige a un enlace
-   universal (`https://<origen>/app/oauth?state=…`, App Links / Universal Links;
-   no un esquema propio, que otra app podría registrar).
+1. `connect` con bearer y cuerpo `{ "return": "web" | "app" | "app-link" }`
+   emite la solicitud de un uso (10 min) en `oauth_requests`, ligada a la
+   operadora **y** a su `sessionId`, con la llave de vuelta (`returnTo`).
+   Devuelve `url`, `binding` (32 bytes; solo su digest en Mongo) y
+   `expiresAt`. No pone cookie.
+2. Google vuelve al mismo `/oauth/callback` de siempre (no hay redirect URI
+   nueva). Si el `state` es de una solicitud con `returnTo`, el api **no
+   canjea**: genera un `ticket` (32 bytes), sella el código con AES-256-GCM
+   con una llave derivada del ticket (HKDF; AAD = digest del `state`), guarda
+   el sellado y el digest del ticket, da 5 min más y responde 303 a la vuelta
+   fija con `conexion=autorizado&proveedor=…&state=…&ticket=…`. Con error de
+   Google: `conexion=cancelado` (la solicitud queda usada). Vencida o ya
+   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, sigue
+   el flujo con cookie sin cambios (y ese flujo nunca completa una solicitud
+   con `returnTo`).
 3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
-   `state` y `binding`. El servidor exige: la misma sesión que empezó,
-   `binding` correcto, solicitud vigente y sin usar; entonces canjea el código
-   (PKCE) y publica el evento de conexión.
+   `state`, `ticket` y `binding`. Un `findOneAndUpdate` atómico exige: mismo
+   `state`, `ticket` y `binding`, misma operadora, misma sesión, mismo
+   proveedor, estado `returned` y vigente; la pasa a `done` y borra el
+   verificador y el código. Se abre el código, se canjea con PKCE y se guarda
+   la conexión cifrada en el consultorio de la operadora (misma AAD que lee el
+   worker). Una conexión vigente no se reemplaza (409).
 
-Con esto, si la víctima autoriza un enlace ajeno, el regreso llega a *su*
-teléfono, cuya sesión no es la que empezó, y su app no tiene el `binding`: el
-código expira sin canjearse. Robar `state` del enlace universal no basta sin
-`binding` y la sesión. Riesgo residual: que la víctima le reenvíe a la
-atacante la URL de regreso y esta la abra en su propia app; se mitiga con la
-pantalla de Google (muestra la cuenta) y la vigencia de 10 min.
+**Vueltas fijas** (el cliente elige la llave, nunca la URL; no hay
+redirección abierta):
 
-Requiere: ruta nueva en el contrato (`complete`), almacenamiento del código
-cifrado con la llave pública (el api ya puede cifrar, no descifrar) y
-configurar los enlaces universales en la app. Por eso queda fuera de esta fase.
+| `return` | Vuelta |
+| --- | --- |
+| `web` | `https://<origen>/app/#conexion=…` (fragmento: no llega a logs ni a Referer) |
+| `app` | `encorto://conexion?conexion=…` |
+| `app-link` | `https://<origen>/app/conexion#conexion=…` (enlace universal / App Link) |
+
+**Por qué no exactamente el diseño anterior.**
+
+- *`state` no basta como prueba del regreso.* El diseño pedía `state` +
+  `binding` en `complete`, pero `state` va dentro de la URL de Google que
+  recibe quien empezó: la atacante tiene `state`, `binding` y su sesión, así
+  que podría completar con el calendario de la víctima. Por eso el regreso
+  emite un `ticket` nuevo que solo llega al navegador que autorizó; sin él no
+  hay canje.
+- *El código no se cifra con la llave pública.* El api solo tiene la pública
+  y no podría abrirlo para canjear (y el canje con el secreto del cliente ya
+  vive en el api). Con la llave derivada del ticket, una copia de Mongo sola
+  no basta para usar el código (además hace falta el verificador PKCE y el
+  secreto del cliente OAuth).
+- *Se acepta el esquema propio `encorto://`.* El riesgo de un esquema propio
+  es que otra app lo registre y reciba la vuelta; aquí eso solo le daría
+  `state` + `ticket`, que no sirven sin `binding` y sin la sesión de la app.
+  En iOS, `ASWebAuthenticationSession` (`WebBrowser.openAuthSessionAsync`)
+  entrega la vuelta solo a la sesión que la abrió. Para quien prefiera
+  enlaces universales está `app-link` (requiere publicar
+  `apple-app-site-association` / `assetlinks.json` en el origen).
+
+Riesgo residual (igual que antes): que la víctima le reenvíe a la atacante la
+URL de vuelta (con el ticket) dentro de los 5 min; se mitiga con la pantalla de
+Google (muestra la cuenta y lo que se autoriza) y la vigencia corta.
 
 ## D9 · Pacientes con id opaco
 
@@ -305,8 +342,13 @@ dos aprobados y `pending` mientras quede algo por aprobar. WhatsApp no cambia:
 `Sí`, `Aprobar 1,3` y `No` siguen actuando sobre el plan vigente más reciente.
 
 - **Aprobar por id** (`POST /v1/plans/{id}/approve`) reclama los pasos con el
-  mismo `claimPlanSteps` atómico, solo si ese id es el plan vigente más
-  reciente (si no, 409), y los deja en cola (`queued`).
+  mismo `claimPlanSteps` atómico, solo si ese plan sigue vigente (sin vencer,
+  sin decidir y sin reemplazar; si no, 409), y los deja en cola (`queued`).
+- **Carriles.** Un plan nuevo solo reemplaza (`supersededAt`) a los de su
+  carril: los de la operadora (`assistant` y `app`) entre sí, y el «Mover
+  cita» de un paciente (`source: patient`) solo al anterior del mismo cobro.
+  Así puede haber varios `pending` a la vez y cada uno se aprueba por id. El
+  `Sí`/`No` de WhatsApp (sin id) sigue yendo al vigente más reciente.
 - **El api no ejecuta.** No tiene credenciales de pey ni de WhatsApp (D2), así
   que el worker toma la cola en su ciclo de mantenimiento y corre
   `runPlanSteps`, el mismo código que ejecuta el `Sí` de WhatsApp, y guarda el
@@ -402,6 +444,140 @@ Unauthorized (13), colección …` y `/v1` responde 503 `unavailable`. El worker
 escribe `API v1 apagada en el worker: …` y no enciende push, «¡Ya cayó!» por la
 app, chat de la app ni códigos. Los webhooks de pey y Kapso, la conciliación y
 los cobros siguen funcionando. Arreglados los permisos, basta reiniciar.
+
+## D15 · Registro de CLABE visible y reintentable desde la app
+
+- **Estado.** `GET /v1/me` → `bank` trae `status`, `codiStatus`, `reason`
+  (código, solo con `rechazada` o `pendiente-manual`), `updatedAt`, `message`
+  (frase para mostrar) y `canRetry` (true solo con `rechazada`).
+- **Aviso.** El worker publica `bank.updated {status}` en el outbox cuando
+  `processNextBankRegistration` guarda un estado distinto (nunca
+  `registrando`, ni un resultado descartado por D13). Llega por `/v1/events`;
+  no manda push (no hay preferencia para eso todavía). Sin CLABE ni motivo:
+  la app recarga `GET /v1/me`.
+- **Reintentar.** `POST /v1/me/bank/retry` solo cambia `accounts.bank` (el
+  api ya escribe ahí con `PATCH /v1/me`); pey solo lo llama el worker. Una
+  `rechazada` sin `peyId` vuelve a `por-registrar`; con `peyId` (pey ya creó
+  la cuenta, p. ej. `CODI_ERROR`) pasa a `pendiente` con `nextAt` ahora para
+  volver a consultarla, porque registrarla otra vez podría duplicarla. En
+  fila o en curso responde 202 sin cambios; `activa` y `pendiente-manual`
+  (resultado incierto: reintentar podría duplicar) responden 409. La
+  escritura exige la misma CLABE, titular y estado leídos (sin carreras con
+  `PATCH /v1/me` ni con el worker).
+
+## D16 · WhatsApp solo para pacientes (`OPERATOR_WHATSAPP`)
+
+**Decisión.** El WhatsApp del consultorio es el canal del paciente
+(recordatorios, cobro CoDi, cómo activar CoDi, reagendar). Todo el trabajo de
+la operadora vive en la app y el dashboard (API v1). `OPERATOR_WHATSAPP`
+(api y worker, mismo valor) elige el modo:
+
+- `full` (omisión): como antes de esta decisión.
+- `pointer`: lo que una operadora mande por WhatsApp (texto, comandos, audio,
+  fotos, «Entrar») se encola sin texto ni operación y el worker contesta una
+  sola vez cada 24 h, sin LLM, dónde está la app (`BUSINESS_PUBLIC_ORIGIN` +
+  `/app/`). Un número sin cuenta ni cita abierta recibe un texto neutral
+  (puede ser un paciente) y nunca llega al agente prospecto; el alta vive en
+  la web y la app. «Entrar» no abre sesión. La reserva de «ya le contesté» es
+  atómica (`operator_chat_pointers`, TTL), así que no hay bucles ni spam.
+  «Vincular Google» se confirma por WhatsApp, así que en este modo no se
+  pregunta (las vinculaciones existentes siguen sirviendo).
+
+**Avisos a la operadora.** Todo lo que el flujo de cita le decía por texto
+libre ahora sale también como `patient.alert` (solo `chargeId`, `kind` y, si
+hay, `planId`) por SSE y push: cobro enviado, cobro no enviado (QR o pey),
+resultado desconocido, mensaje del paciente, pedido de cambio, cambio sin
+confirmar y asistencia confirmada. En `pointer` no sale ningún texto libre a la
+operadora por WhatsApp; solo quedan las plantillas que no dependen de la
+ventana de 24 h: el código de acceso (`KAPSO_TEMPLATE_OTP`) y «¡Ya cayó!»
+(`KAPSO_TEMPLATE_YA_CAYO`, D7). El «Mover cita» de un paciente se aprueba en la
+app (`plan.created`) sin pedir un «Sí» por WhatsApp.
+
+**Cambios de cita que no se aprueban.** Si el plan «Mover cita» vence o se
+rechaza (o nunca se guardó y pasaron 2 h 10 min), el worker saca el cobro de
+`moving` (a `offer` sin pagar; a `paid` o `remind` pagado), le dice al paciente
+que el cambio no se hizo y qué puede hacer, y publica `move_released`. Al
+mover con calendario conectado se agenda la cita nueva y se le pide a la
+operadora borrar la anterior: el calendario solo acepta crear eventos y no se
+guarda el id del evento original.
+
+**Teléfonos.** Los decodificadores de Kapso (operadora, paciente, BAJA y la
+comparación del receptor) tratan `52…` y `521…` del mismo celular como el mismo
+remitente, con o sin `API_V1` (D12 sigue decidiendo el `operatorId`).
+
+## D17 · Pasos `Mover` y `Mensaje` de la operadora desde la app
+
+Los dos se proponen con `POST /v1/plans` (o el asistente), la operadora los
+aprueba y el worker los ejecuta. Toda condición se revisa al proponer **y otra
+vez al ejecutar** con datos recién leídos; si ya no se cumple, el paso queda
+`failed` con el motivo y no se hace nada. El api sigue sin escribir
+`payment_charges` (D11).
+
+**`Mover <chargeId> | <ISO con zona>`: la operadora mueve una cita por su
+cuenta**, sin que el paciente lo haya pedido (antes solo con el paciente en el
+paso `moving`). Regla (`operatorMoveProblem`):
+
+- la cita es de esa operadora (consultorio y `operatorId`) y la fecha nueva es
+  futura y distinta de la actual;
+- asistencia `scheduled` (ni cancelada, ni `attended`/`missed`: una cita ya
+  cerrada no se mueve);
+- estado del cobro en `offered`, `pending`, `expired`, `rejected` o `verified`.
+  Se rechazan `draft` (aún no aprobada), `sending` (el cobro va saliendo a pey),
+  `unknown` (no se sabe si llegó a pey: moverla invitaría a cobrar otra vez) y
+  `cancelled`. Cualquier paso del flujo de cita sirve.
+
+Al ejecutar, una sola escritura atómica (`store.moveByOperator`, con la misma
+condición) cambia `appointmentAt`, pone `flow.reminded: false` y quita
+`flow.slots` y `flow.confirmed`. **El cobro no se toca**: ni estado, ni monto,
+ni ids de pey; nunca se crea, cancela o repite un cobro. El paso del flujo queda
+según el pago (`stepAfterOperatorMove`):
+
+| Cobro | Paso antes | Paso después |
+| --- | --- | --- |
+| `verified` | `waiting` (comprobante por mandar) | `waiting` (el comprobante sale con la fecha nueva) |
+| `verified` | `closed` sin asistencia confirmada (BAJA) | `closed` |
+| `verified` | cualquier otro | `paid` (espera el recordatorio del día anterior de la fecha nueva) |
+| `offered` | `reschedule`, `moving`, `handoff` | `offer` (la oferta sigue igual) |
+| `pending`, `expired`, `rejected` | `reschedule`, `moving`, `handoff` | `waiting` |
+| cualquiera | otro paso | el mismo paso |
+| sin flujo de cita | — | sin flujo (solo cambia la fecha) |
+
+Con calendario conectado se crea el evento de la fecha nueva (como el «Mover
+cita» del paciente, el anterior no se puede borrar y el resultado lo pide). Al
+paciente se le avisa **solo si es entregable**: con consentimiento, sin BAJA y
+con la ventana de 24 h abierta, como mensaje libre (con los botones del paso en
+que quedó). No hay plantilla aprobada que diga exactamente «tu cita cambió», así
+que fuera de la ventana no se manda nada y el resultado del paso (que sí queda
+`done`) dice «⚠️ No le avisé a *Alias*: … Avísale tú del nuevo horario.».
+
+El paso guarda `by: "operator"` (no está en el contrato) y el worker lo ejecuta
+con `moveByOperator`. El «Mover cita» que pide el paciente (sin `by`) sigue con
+`moveAppointment` + `store.reschedule`, sus carriles y `releaseStaleMoves` (D16)
+sin cambios. Si la operadora mueve la cita mientras el plan del paciente sigue
+pendiente, aprobar después el del paciente responde «⚠️ Esa cita ya no se puede
+mover.» y no cambia nada.
+
+**`Mensaje <10 dígitos> | <texto>`**: texto libre de la operadora a un paciente
+de su consultorio con consentimiento, sin BAJA y con la ventana de 24 h abierta.
+La ventana es el último mensaje entrante del paciente que guardó el api en
+`patient_inbox` para ese consultorio (`patientWindow`); sin registro, o si no se
+puede leer, está cerrada. Máximo 3 por plan, uno por paciente, 1 a 250
+caracteres; nunca plantilla. El api lo acepta solo con cobros configurados (es
+cuando el webhook de Kapso guarda mensajes de pacientes; sin eso responde «no
+están activados»). El worker vuelve a revisar paciente, consentimiento, ventana,
+formato y el tope antes de mandar. Ni `Mover` ni `Mensaje` caen en el carril del
+paciente: son planes `app` (o `assistant`) y solo reemplazan a otros de la
+operadora (D16).
+
+**Permisos de Mongo (se aplican a mano).**
+
+- `patient_inbox`: el api ahora también **lee** (FIND) para medir la ventana y
+  crea el índice `{mode, businessId, phone, receivedAt: -1}` (el api y el
+  worker ya tienen CREATE_INDEX ahí). Sin FIND en el api, la ventana cuenta
+  como cerrada y todo `Mensaje` se rechaza al proponer.
+- `operator_chat_pointers` (D16, TTL en `purgeAt`): solo el worker, con INSERT,
+  UPDATE, CREATE_INDEX y CREATE_COLLECTION. El índice se crea en la primera
+  respuesta con `OPERATOR_WHATSAPP=pointer`; el api no toca esta colección.
 
 ## Migrar teléfonos antes de encender API_V1
 
@@ -513,10 +689,13 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
+| `OPERATOR_WHATSAPP` | api, worker | `full` (omisión) o `pointer`: WhatsApp solo para pacientes; la operadora trabaja en la app (D16). Mismo valor en ambos. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS` y `BANK_*`, que por omisión dejan el
-comportamiento de hoy) y se comportan igual que antes.
+variables (salvo `TRUST_PROXY_HOPS`, `BANK_*` y `OPERATOR_WHATSAPP`, que por
+omisión dejan el comportamiento de hoy) y se comportan igual que antes.
+`OPERATOR_WHATSAPP=pointer` tiene sentido con `API_V1=on`: sin outbox, los
+avisos a la operadora no tienen a dónde llegar.
 
 ## Costuras en el código
 

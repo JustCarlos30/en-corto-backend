@@ -29,11 +29,24 @@ import {
   type ChatHistoryStore,
   InvalidChatCursor,
 } from "../ports/chat-history-store.js";
+import type {
+  AppConnectReturn,
+  ConnectionCloseQueue,
+  ConnectionProvider,
+  ConnectionReturnStore,
+  ConnectionStore,
+  SealedCode,
+  StoredConnection,
+} from "../ports/connection-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type {
   ChargeListOptions,
   PaymentStore,
 } from "../ports/payment-store.js";
+import {
+  OPERATOR_MOVE_STATUSES,
+  stepAfterOperatorMove,
+} from "../use-cases/operator-move.js";
 
 type Row = AppSession & {
   accessHash: string;
@@ -247,9 +260,11 @@ export function memoryAppChatQueue(): AppChatQueue & {
 }
 
 /**
- * Planes y memoria del asistente en memoria. Imita las reglas de Mongo:
- * solo el plan vigente más reciente de la operadora se aprueba o rechaza, cada
- * paso se reclama una vez y un plan nuevo reemplaza a los anteriores.
+ * Planes y memoria del asistente en memoria. Imita las reglas de Mongo: sin
+ * id solo el plan vigente más reciente de la operadora se aprueba o rechaza
+ * (con id, ese si sigue vigente), cada paso se reclama una vez y un plan nuevo
+ * reemplaza a los anteriores de su carril (operadora o «Mover cita» del mismo
+ * cobro).
  */
 export function memoryAssistantStore(): AssistantStore & {
   plans: PlanRecord[];
@@ -268,18 +283,42 @@ export function memoryAssistantStore(): AssistantStore & {
           Date.parse(p.expiresAt) > now.getTime(),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  /** Con id: ese plan si sigue vigente; sin id: el vigente más reciente. */
+  const current = (operatorId: string, now: Date, planId?: string) =>
+    planId
+      ? plans.find(
+          (p) =>
+            p.id === planId &&
+            p.operatorId === operatorId &&
+            !p.supersededAt &&
+            Date.parse(p.expiresAt) > now.getTime(),
+        )
+      : latest(operatorId, now);
   const copy = (p: PlanRecord): PlanRecord => structuredClone(p);
   return {
     plans,
     async savePlan(plan) {
       const at = new Date().toISOString();
-      for (const p of plans)
+      const move = (p: { source?: string; steps: PlanRecord["steps"] }) =>
+        p.source === "patient"
+          ? p.steps.find((s) => s.kind === "move")
+          : undefined;
+      const mine = move(plan);
+      for (const p of plans) {
+        const theirs = move(p);
+        const sameLane = mine
+          ? theirs?.kind === "move" &&
+            mine.kind === "move" &&
+            theirs.chargeId === mine.chargeId
+          : p.source !== "patient";
         if (
+          sameLane &&
           p.operatorId === plan.operatorId &&
           p.createdAt <= plan.createdAt &&
           !p.supersededAt
         )
           p.supersededAt = at;
+      }
       plans.push({
         ...structuredClone(plan),
         source: plan.source ?? "assistant",
@@ -294,8 +333,8 @@ export function memoryAssistantStore(): AssistantStore & {
       return p ? p.steps.filter((s) => p.pending.includes(s.n)) : [];
     },
     async claimPlanSteps(operatorId, selection, now, options = {}) {
-      const p = latest(operatorId, now);
-      if (!p || (options.planId && p.id !== options.planId)) return [];
+      const p = current(operatorId, now, options.planId);
+      if (!p) return [];
       const take = p.pending.filter(
         (n) => selection === "all" || selection.includes(n),
       );
@@ -306,8 +345,8 @@ export function memoryAssistantStore(): AssistantStore & {
       return p.steps.filter((s) => take.includes(s.n));
     },
     async rejectPlan(operatorId, now, options = {}) {
-      const p = latest(operatorId, now);
-      if (!p || (options.planId && p.id !== options.planId)) return 0;
+      const p = current(operatorId, now, options.planId);
+      if (!p) return 0;
       const count = p.pending.length;
       if (count === 0) return 0;
       p.pending = [];
@@ -500,6 +539,74 @@ export function memoryPayments(
           ? "pending"
           : (result.status as Charge["status"]);
     },
+    async optOut(phone: string) {
+      for (const [i, p] of patientRows.entries())
+        if (p.phone === phone)
+          patientRows[i] = { ...p, consent: false, reminders: false };
+    },
+    // Como Mongo: solo una cita en `moving` y sin cancelar.
+    async reschedule(id: string, at: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.flow?.step === "moving" &&
+          x.attendance !== "cancelled",
+      );
+      if (!c?.flow) return null;
+      c.appointmentAt = at;
+      c.attendance = "scheduled";
+      c.flow = {
+        step: c.status === "verified" ? "paid" : "offer",
+        updatedAt: now.toISOString(),
+        reminded: false,
+      };
+      return { ...c };
+    },
+    // Como Mongo: misma condición y mismo paso de llegada (D17).
+    async moveByOperator(
+      id: string,
+      operatorId: string,
+      at: string,
+      now: Date,
+    ) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.operatorId === operatorId &&
+          x.attendance === "scheduled" &&
+          OPERATOR_MOVE_STATUSES.includes(x.status),
+      );
+      if (!c) return null;
+      const step = stepAfterOperatorMove(c);
+      c.appointmentAt = at;
+      if (c.flow && step) {
+        const { slots: _s, confirmed: _c, ...flow } = c.flow;
+        c.flow = {
+          ...flow,
+          step,
+          updatedAt: now.toISOString(),
+          reminded: false,
+        };
+      }
+      return structuredClone(c);
+    },
+    // Como Mongo: pagadas, con flujo y sin recordatorio, de las próximas 24 h.
+    async confirmations(now: Date) {
+      return charges
+        .filter((c) => {
+          const ms = Date.parse(c.appointmentAt) - now.getTime();
+          return (
+            c.status === "verified" &&
+            c.attendance === "scheduled" &&
+            c.flow !== undefined &&
+            c.flow.reminded !== true &&
+            ms > 0 &&
+            ms <= 24 * 3_600_000
+          );
+        })
+        .slice(0, 10)
+        .map((c) => ({ ...c }));
+    },
     async attendance(id: string, value: Charge["attendance"]) {
       const c = charges.find((x) => x.id === id);
       if (!c) return false;
@@ -560,6 +667,151 @@ export function memoryChargeRequests(): ChargeRequestQueue &
         found.status = "done";
         found.result = result;
       }
+    },
+  };
+}
+
+/**
+ * Solicitudes OAuth y conexiones de un consultorio, con las mismas
+ * transiciones de un uso que `oauth_requests` en Mongo (issued → started →
+ * done, o started → returned → done con bearer).
+ */
+export function memoryConnectionStore(): ConnectionStore &
+  ConnectionCloseQueue &
+  ConnectionReturnStore & {
+    requests: {
+      tokenHash: string;
+      operatorId: string;
+      provider: ConnectionProvider;
+      status: "issued" | "started" | "returned" | "done";
+      expiresAt: Date;
+      stateHash?: string;
+      bindingHash?: string;
+      verifier?: string;
+      sessionId?: string;
+      returnTo?: AppConnectReturn;
+      ticketHash?: string;
+      code?: SealedCode;
+    }[];
+    connections: Map<ConnectionProvider, StoredConnection>;
+  } {
+  type Req = ReturnType<typeof memoryConnectionStore>["requests"][number];
+  const requests: Req[] = [];
+  const connections = new Map<ConnectionProvider, StoredConnection>();
+  const closing = new Map<ConnectionProvider, string>();
+  return {
+    requests,
+    connections,
+    async issue(r) {
+      requests.push({ ...r, status: "issued" });
+    },
+    async start(tokenHash, operatorId, pending, now) {
+      const r = requests.find(
+        (x) =>
+          x.tokenHash === tokenHash &&
+          x.operatorId === operatorId &&
+          x.status === "issued" &&
+          x.expiresAt > now,
+      );
+      if (!r) return null;
+      Object.assign(r, pending, { status: "started" });
+      return { provider: r.provider };
+    },
+    async complete(stateHash, bindingHash, now) {
+      const r = requests.find(
+        (x) =>
+          x.stateHash === stateHash &&
+          x.bindingHash === bindingHash &&
+          x.status === "started" &&
+          x.returnTo === undefined &&
+          x.expiresAt > now,
+      );
+      if (!r?.verifier) return null;
+      const verifier = r.verifier;
+      r.status = "done";
+      delete r.verifier;
+      return { operatorId: r.operatorId, provider: r.provider, verifier };
+    },
+    async capture(stateHash, outcome, now) {
+      const r = requests.find(
+        (x) => x.stateHash === stateHash && x.returnTo !== undefined,
+      );
+      if (!r?.returnTo) return null;
+      if (r.status !== "started" || r.expiresAt <= now)
+        return {
+          provider: r.provider,
+          returnTo: r.returnTo,
+          result: "expired",
+        };
+      if (outcome === "denied") {
+        r.status = "done";
+        delete r.verifier;
+        return { provider: r.provider, returnTo: r.returnTo, result: "denied" };
+      }
+      Object.assign(r, {
+        status: "returned",
+        ticketHash: outcome.ticketHash,
+        code: outcome.code,
+        expiresAt: outcome.expiresAt,
+      });
+      return { provider: r.provider, returnTo: r.returnTo, result: "captured" };
+    },
+    async redeem(q, now) {
+      const r = requests.find(
+        (x) =>
+          x.stateHash === q.stateHash &&
+          x.ticketHash === q.ticketHash &&
+          x.bindingHash === q.bindingHash &&
+          x.operatorId === q.operatorId &&
+          x.sessionId === q.sessionId &&
+          x.provider === q.provider &&
+          x.status === "returned" &&
+          x.expiresAt > now,
+      );
+      if (!r?.verifier || !r.code) return null;
+      const out = { verifier: r.verifier, code: r.code };
+      r.status = "done";
+      delete r.verifier;
+      delete r.code;
+      return out;
+    },
+    async save(c) {
+      connections.set(c.provider, structuredClone(c));
+    },
+    async get(provider) {
+      const c = connections.get(provider);
+      return c
+        ? {
+            ...structuredClone(c),
+            ...(closing.has(provider) ? { closing: true } : {}),
+          }
+        : null;
+    },
+    async rotate(provider, refreshToken) {
+      const c = connections.get(provider);
+      if (c?.status === "active") c.refreshToken = refreshToken;
+    },
+    async close(provider, status) {
+      const c = connections.get(provider);
+      if (c?.status !== "active") return false;
+      const { refreshToken: _token, ...rest } = c;
+      connections.set(provider, { ...rest, status });
+      closing.delete(provider);
+      return true;
+    },
+    async requestClose(provider, by) {
+      if (connections.get(provider)?.status !== "active") return false;
+      closing.set(provider, by);
+      return true;
+    },
+    async pendingClose() {
+      return [...closing].map(([provider, by]) => ({ provider, by }));
+    },
+    async list() {
+      return [...connections.values()].map(({ refreshToken: _t, ...c }) => ({
+        ...c,
+        ...(closing.has(c.provider) ? { closing: true } : {}),
+      }));
     },
   };
 }

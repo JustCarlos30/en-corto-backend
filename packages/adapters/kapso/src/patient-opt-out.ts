@@ -16,7 +16,8 @@ export function createPatientOptOutDecoder(options: {
       const phone = payload.message?.from;
       if (
         typeof phone !== "string" ||
-        !/^52\d{10}$/.test(phone) ||
+        // Celular de México en cualquiera de sus formas: 52… o 521….
+        !/^521?\d{10}$/.test(phone) ||
         payload.message?.type !== "text"
       )
         return null;
@@ -31,7 +32,7 @@ export function createPatientOptOutDecoder(options: {
         return null;
       const age = now.getTime() - Date.parse(decoded.reply.sentAt);
       return Number.isFinite(age) && age >= -60_000 && age <= 300_000
-        ? phone.slice(2)
+        ? phone.slice(-10)
         : null;
     } catch {
       return null;

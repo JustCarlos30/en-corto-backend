@@ -5,14 +5,19 @@
 import type {
   AppProfileStore,
   ConnectionCloseQueue,
+  ConnectionReturnStore,
   ConnectionStore,
   PanelMemoryStore,
   PatientDirectory,
   PaymentHistory,
   PaymentStore,
+  TestMode,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
-import { createPanelConnections } from "../../../connections.js";
+import {
+  createAppConnections,
+  createPanelConnections,
+} from "../../../connections.js";
 import { oauthBinding } from "../../routes/connections.js";
 import type { PanelTenant } from "../../types.js";
 import type { ConnectionsDeps } from "../routes/connections.js";
@@ -62,7 +67,12 @@ export function composeV1Resources(d: {
   /** `mongo.openAccountProfiles()` cuando hay cuentas (ADR 0017). */
   accounts?: AppProfileStore;
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
-  connections?: { config: ConnectionsConfig; requests: ConnectionStore };
+  connections?: {
+    config: ConnectionsConfig;
+    requests: ConnectionStore & ConnectionReturnStore;
+  };
+  /** Modo de prueba (las conexiones con bearer guardan con este modo). */
+  mode: TestMode;
 }): V1ResourceDeps {
   const tenants = new Map<string, Promise<TenantStores>>();
   const openTenant = async (businessId: string): Promise<TenantStores> => {
@@ -110,6 +120,19 @@ export function composeV1Resources(d: {
     return found;
   };
   const { bindingCookie } = oauthBinding(d.origin);
+  // Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8): las
+  // mismas solicitudes de la plataforma que completa /oauth/callback. No abre
+  // nada al componer: un store que falle aquí no tumba /v1.
+  const app = d.connections
+    ? createAppConnections({
+        config: d.connections.config,
+        requests: d.connections.requests,
+        origin: d.origin,
+        mode: d.mode,
+        platformBusinessId: d.platformBusinessId,
+        openOwn: (id) => d.forBusiness(id).openConnectionStore(),
+      })
+    : undefined;
   return {
     patients: {
       open: async (businessId) => {
@@ -125,6 +148,7 @@ export function composeV1Resources(d: {
     connections: {
       open: async (businessId) => (await tenant(businessId)).connections,
       bindingCookie,
+      ...(app ? { app } : {}),
     },
   };
 }

@@ -3,22 +3,69 @@
 import type { PaymentStatus } from "../payments/charge.js";
 
 export type AppEventType =
+  // Registro de la CLABE en pey (worker): la app recarga GET /v1/me.
+  | "bank.updated"
   | "charge.updated"
   | "payment.verified"
   | "plan.created"
   | "plan.updated"
-  | "chat.message";
+  | "chat.message"
+  | "patient.alert";
 
 export const APP_EVENT_TYPES: readonly AppEventType[] = [
+  "bank.updated",
   "charge.updated",
   "payment.verified",
   "plan.created",
   "plan.updated",
   "chat.message",
+  "patient.alert",
+];
+
+/**
+ * Qué pasó en el flujo de cita del paciente que la operadora debe saber
+ * (antes solo le llegaba como texto libre por WhatsApp):
+ * - `payment_sent`: eligió cómo pagar y ya se le mandó el cobro CoDi;
+ * - `payment_failed`: no se pudo generar el QR o pey rechazó el cobro (no se
+ *   cobró nada);
+ * - `payment_unknown`: no se sabe si el cobro llegó a pey (no repetirlo);
+ * - `patient_message`: el paciente escribió algo que el bot no atiende;
+ * - `move_requested`: quiere cambiar su cita (con `planId` si quedó un plan
+ *   «Mover cita» por aprobar; sin él, hay que escribirle);
+ * - `move_released`: el cambio venció o se rechazó; la cita sigue igual;
+ * - `attendance_confirmed`: confirmó que viene.
+ */
+export type PatientAlertKind =
+  | "payment_sent"
+  | "payment_failed"
+  | "payment_unknown"
+  | "patient_message"
+  | "move_requested"
+  | "move_released"
+  | "attendance_confirmed";
+
+export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
+  "payment_sent",
+  "payment_failed",
+  "payment_unknown",
+  "patient_message",
+  "move_requested",
+  "move_released",
+  "attendance_confirmed",
 ];
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */
 export type AppEventData = {
+  /** Nuevo estado del registro de la CLABE; el motivo se lee en GET /v1/me. */
+  "bank.updated": {
+    status:
+      | "por-registrar"
+      | "registrando"
+      | "pendiente"
+      | "activa"
+      | "rechazada"
+      | "pendiente-manual";
+  };
   "charge.updated": { chargeId: string; status: PaymentStatus };
   /** «¡Ya cayó!»: solo con pago confirmado por pey (webhook firmado + conciliación). */
   "payment.verified": {
@@ -34,6 +81,12 @@ export type AppEventData = {
     status: "pending" | "done" | "rejected" | "expired";
   };
   "chat.message": { messageId: string; role: "operadora" | "asistente" };
+  /** Flujo de cita: solo el cobro, el tipo y, si lo hay, el plan. */
+  "patient.alert": {
+    chargeId: string;
+    kind: PatientAlertKind;
+    planId?: string;
+  };
 };
 
 export type AppEvent<T extends AppEventType = AppEventType> = {

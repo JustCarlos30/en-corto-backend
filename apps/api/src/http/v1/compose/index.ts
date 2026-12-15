@@ -8,6 +8,7 @@ import {
 import type {
   Account,
   AccountStore,
+  ConnectionReturnStore,
   ConnectionStore,
   TestMode,
 } from "@encorto/application";
@@ -92,10 +93,15 @@ export async function composeV1(input: {
   /** Conexiones OAuth (config y solicitudes de la plataforma). */
   connections?: {
     config: NonNullable<ApiConfig["connections"]>;
-    requests: ConnectionStore;
+    requests: ConnectionStore & ConnectionReturnStore;
   };
   /** TRUST_PROXY_HOPS (IP del cliente para los topes). */
   trustProxyHops: number;
+  /**
+   * Con el flujo de cita recibiendo mensajes de pacientes (cobros
+   * configurados): ventana de 24 h para los pasos `Mensaje`.
+   */
+  patientMessages?: boolean;
 }): Promise<V1Composition> {
   const { mongo, business, config } = input;
   const outbox = await opening(
@@ -136,6 +142,7 @@ export async function composeV1(input: {
     platform: mongo,
     forBusiness: (id) => mongo.forBusiness(id),
     origin: business.origin,
+    mode: input.mode,
     ...(profiles ? { accounts: profiles } : {}),
     ...(input.connections ? { connections: input.connections } : {}),
   });
@@ -143,6 +150,9 @@ export async function composeV1(input: {
     mongo,
     platformBusinessId: business.businessId,
     events: outbox,
+    ...(input.patientMessages
+      ? { patientWindow: (id: string) => mongo.patientWindow(id) }
+      : {}),
   });
   return {
     deps: {

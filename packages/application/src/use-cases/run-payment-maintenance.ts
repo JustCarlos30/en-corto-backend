@@ -21,6 +21,8 @@ export async function runPaymentMaintenance(d: {
   events?: PaymentEvents;
   /** «¡Ya cayó!» por plantilla aprobada cuando no hay sesión de WhatsApp. */
   template?: YaCayoTemplate;
+  /** OPERATOR_WHATSAPP=pointer: «¡Ya cayó!» sin texto libre (ver payment-notices). */
+  pointer?: boolean;
 }): Promise<void> {
   await reconcilePayment(d.store, d.gateway, d.now());
   for (const charge of await d.store.expiring(d.now())) {

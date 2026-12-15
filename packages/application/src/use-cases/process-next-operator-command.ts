@@ -47,6 +47,19 @@ interface ChatDependencies {
     panel: string;
     handle: (task: ChatTask) => Promise<string>;
   };
+  /**
+   * OPERATOR_WHATSAPP=pointer: el WhatsApp es solo para pacientes. Nada de lo
+   * que llegue aquí se interpreta (ni asistente, ni comandos, ni prospecto,
+   * ni LLM): se contesta una sola vez por ventana dónde está la app.
+   */
+  pointer?: {
+    /** Reserva atómica por remitente (ver OperatorChatStore.reservePointer). */
+    reserve: (operatorId: string, now: Date) => Promise<boolean>;
+    /** Para una operadora registrada: dónde está la app. */
+    operator: string;
+    /** Para un número sin cuenta (puede ser un paciente sin cita abierta). */
+    stranger: string;
+  };
 }
 
 export async function processNextOperatorCommand(
@@ -64,6 +77,16 @@ export async function processNextOperatorCommand(
     await d.chat.finish(task.id, "denied", d.now());
   };
   try {
+    if (d.pointer) {
+      if (await d.pointer.reserve(task.operatorId, d.now()))
+        await deliver(
+          d.hasOperator(task.operatorId)
+            ? d.pointer.operator
+            : d.pointer.stranger,
+        );
+      await d.chat.finish(task.id, "done", d.now());
+      return true;
+    }
     if (d.prospect && !d.hasOperator(task.operatorId)) {
       if (d.typing) void d.typing(task).catch(() => undefined);
       await deliver(await d.prospect(task));

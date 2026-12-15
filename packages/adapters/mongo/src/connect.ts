@@ -3,17 +3,20 @@ import type {
   AccountStore,
   AssistantStore,
   BankRegistrationStore,
+  BankRetryWriter,
   BusinessAuthStore,
   BusinessUsage,
   ChargeRequestQueue,
   ChargeRequestWorker,
   ClaimChatTemplate,
   ConnectionCloseQueue,
+  ConnectionReturnStore,
   ConnectionStore,
   EventOutbox,
   OperatorChatStore,
   PatientDirectory,
   PatientInbox,
+  PatientWindow,
   PaymentHistory,
   PaymentStore,
   TemplateStore,
@@ -28,7 +31,7 @@ import { type AppStores, appStores } from "./app/index.js";
 import { type AppChatStores, openAppChat } from "./chat/index.js";
 import { openEventOutbox } from "./events/outbox.js";
 import { createTemplateClient } from "./live-mongo.js";
-import { openPatientInbox } from "./patient-inbox.js";
+import { openPatientInbox, openPatientWindow } from "./patient-inbox.js";
 import { OPEN_STEPS } from "./payments/flow.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
@@ -59,7 +62,9 @@ export async function connectTemplateStore(
     close: () => Promise<void>;
     openPaymentStore: () => Promise<PaymentStore>;
     openAssistantStore: () => Promise<AssistantStore>;
-    openConnectionStore: () => Promise<ConnectionStore & ConnectionCloseQueue>;
+    openConnectionStore: () => Promise<
+      ConnectionStore & ConnectionCloseQueue & ConnectionReturnStore
+    >;
     /** Memoria del negocio para el panel: lee y olvida, nada más. */
     openBusinessMemory: () => Promise<
       Pick<AssistantStore, "recall" | "forget">
@@ -89,6 +94,12 @@ export async function connectTemplateStore(
     patientOwner: (phone: string) => Promise<string | undefined>;
     /** Mensajes de pacientes por atender (de todos los consultorios). */
     openPatientInbox: () => Promise<PatientInbox>;
+    /**
+     * Ventana de 24 h de WhatsApp con los pacientes de un consultorio (pasos
+     * `Mensaje` y aviso al mover una cita). Abre al primer uso; si no puede
+     * leer `patient_inbox`, la ventana cuenta como cerrada.
+     */
+    patientWindow: (businessId: string) => PatientWindow;
     /** BAJA en todos los consultorios que tengan ese teléfono. */
     optOutEverywhere: (phone: string, now: Date) => Promise<void>;
     /** Outbox de eventos de la app, de todos los consultorios (D4). */
@@ -96,7 +107,9 @@ export async function connectTemplateStore(
     /** Chat de la app: historial durable, cola canal `app` y planes (D6). */
     openAppChat: () => Promise<AppChatStores>;
     /** Cuentas con edición de perfil (API v1, PATCH /me). */
-    openAccountProfiles: () => Promise<AccountStore & AccountProfileWriter>;
+    openAccountProfiles: () => Promise<
+      AccountStore & AccountProfileWriter & BankRetryWriter
+    >;
     /** Pacientes con id opaco del consultorio de la plataforma (API v1). */
     openPatientDirectory: () => Promise<PatientDirectory>;
     /** Pagos verificados del consultorio de la plataforma (API v1). */
@@ -130,6 +143,7 @@ export async function connectTemplateStore(
     let banks: Promise<BankRegistrationStore> | undefined;
     let webLogin: Promise<WebLoginStore> | undefined;
     let patientInbox: Promise<PatientInbox> | undefined;
+    const windows = new Map<string, Promise<PatientWindow>>();
     let outbox: Promise<EventOutbox> | undefined;
     let appChat: Promise<AppChatStores> | undefined;
     // Cobro de un aviso de pago en cualquier consultorio: por transactionId,
@@ -248,6 +262,19 @@ export async function connectTemplateStore(
         );
         return patientInbox;
       },
+      patientWindow: (businessId) => ({
+        async lastInbound(phone) {
+          if (!configuredTenant) return null;
+          let open = windows.get(businessId);
+          if (!open) {
+            open = openPatientWindow(db, configuredTenant.mode, businessId);
+            open.catch(() => windows.delete(businessId));
+            windows.set(businessId, open);
+          }
+          // Sin poder leer: cerrada (nunca se adivina que está abierta).
+          return open.then((w) => w.lastInbound(phone)).catch(() => null);
+        },
+      }),
       openEventOutbox: () => {
         if (!configuredTenant)
           return Promise.reject(new Error("Business required"));
