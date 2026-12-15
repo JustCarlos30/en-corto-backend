@@ -25,7 +25,7 @@ type Stores = {
   openChargeRequests(): Promise<ChargeRequestQueue>;
 };
 
-export type PlansChargesOptions = {
+type PlansChargesOptions = {
   /** `connectTemplateStore(...)`: stores de la plataforma y `forBusiness`. */
   mongo: Stores & { forBusiness(businessId: string): Stores };
   /** businessId de la plataforma (operadoras fijas). */

@@ -128,25 +128,6 @@ export function createPaymentFlows(ports: PaymentPorts) {
   const offer = patient
     ? (charge: Charge) => offerToPatient(patient, charge)
     : undefined;
-  const move = patient
-    ? (step: { chargeId: string; at: string }) =>
-        moveAppointment(
-          patient,
-          step,
-          connections?.calendar
-            ? (charge) =>
-                connections.calendar
-                  ? connections.calendar.createEvent({
-                      title: `${charge.patient.alias} · ${charge.concept}`,
-                      start: step.at,
-                      end: new Date(
-                        Date.parse(step.at) + 60 * 60_000,
-                      ).toISOString(),
-                    })
-                  : Promise.resolve("")
-            : undefined,
-        )
-    : undefined;
   // Evento de la cita en el calendario conectado (fecha nueva, 1 h).
   const agenda = connections?.calendar
     ? (charge: Charge, at: string) =>
@@ -157,6 +138,15 @@ export function createPaymentFlows(ports: PaymentPorts) {
               end: new Date(Date.parse(at) + 60 * 60_000).toISOString(),
             })
           : Promise.resolve("")
+    : undefined;
+  // El paciente pidió otro horario y la operadora dijo que sí.
+  const move = patient
+    ? (step: { chargeId: string; at: string }) =>
+        moveAppointment(
+          patient,
+          step,
+          agenda ? (charge) => agenda(charge, step.at) : undefined,
+        )
     : undefined;
   // La operadora mueve una cita por su cuenta (D17). El aviso al paciente
   // sale solo con el flujo de cita activo y dentro de la ventana de 24 h.

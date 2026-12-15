@@ -12,7 +12,7 @@ import {
 } from "@encorto/application";
 
 /** Paso del bucle: true si mandó (o intentó) un código. */
-export type OtpStep = () => Promise<boolean>;
+type OtpStep = () => Promise<boolean>;
 
 /** Máximo de códigos por vuelta: un pico de pedidos no frena lo demás. */
 const PER_TICK = 10;

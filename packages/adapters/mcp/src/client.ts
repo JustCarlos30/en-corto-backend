@@ -5,7 +5,7 @@ import type { McpCaller, McpToolResult } from "@encorto/application";
 // sin redirecciones, tope de tamaño y solo https. No lista herramientas: la
 // lista permitida vive en el código de cada proveedor.
 
-export type Transport = typeof fetch;
+type Transport = typeof fetch;
 
 const PROTOCOL = "2025-06-18";
 const MAX_BYTES = 262_144;

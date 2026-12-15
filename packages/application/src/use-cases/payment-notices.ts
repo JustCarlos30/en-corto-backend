@@ -29,7 +29,7 @@ export type YaCayoTemplate = (
   charge: Charge,
 ) => Promise<"accepted" | "failed" | "unknown">;
 
-export type PaymentNoticeDeps = {
+type PaymentNoticeDeps = {
   store: PaymentStore;
   now: () => Date;
   hasOperator: (id: string) => boolean;

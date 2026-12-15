@@ -1,7 +1,7 @@
 // Errores de la API v1: siempre `{ error: { code, message } }` (docs/api/openapi.yaml).
 // `message` es para mostrar a la operadora; nunca lleva detalle interno.
 
-export type V1ErrorCode =
+type V1ErrorCode =
   | "bad_request"
   | "unauthorized"
   | "forbidden"
@@ -52,7 +52,3 @@ export function codeForStatus(status: number): V1ErrorCode {
   );
   return found ?? (status >= 500 ? "unavailable" : "bad_request");
 }
-
-export const notImplemented = (): never => {
-  throw new V1Error("not_implemented");
-};

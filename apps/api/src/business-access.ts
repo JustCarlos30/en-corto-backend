@@ -34,6 +34,7 @@ export interface BusinessApiAccess {
    * OPERATOR_WHATSAPP: `pointer` deja el WhatsApp solo para pacientes (lo que
    * mande la operadora no se atiende y «Entrar» no abre sesión). Sin esto,
    * `full`.
+   * @deprecated Deprecado: se retira al encender `pointer` (y `API_V1=on`) en producción; ver docs/deuda.md.
    */
   operatorWhatsApp?: "full" | "pointer";
   /** Prospectos y alta sola (ADR 0017); sin esto solo operan las fijas. */

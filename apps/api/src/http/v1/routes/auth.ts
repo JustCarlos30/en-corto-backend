@@ -51,7 +51,7 @@ function only(
 }
 
 /** Teléfono de 10 dígitos; acepta +52/521 y los quita. */
-export function bodyPhone(value: unknown): string {
+function bodyPhone(value: unknown): string {
   const phone =
     typeof value === "string" && /^\+?\d{10,13}$/.test(value)
       ? normalizePhone(value)
@@ -90,7 +90,7 @@ async function throttleOtpIp(ctx: V1Context) {
 }
 
 // POST /v1/auth/otp
-export const requestOtp = operation<"public">({
+const requestOtp = operation<"public">({
   operationId: "requestOtp",
   method: "POST",
   path: "/auth/otp",
@@ -127,7 +127,7 @@ export const requestOtp = operation<"public">({
 });
 
 // POST /v1/auth/otp/verify
-export const verifyOtp = operation<"public">({
+const verifyOtp = operation<"public">({
   operationId: "verifyOtp",
   method: "POST",
   path: "/auth/otp/verify",
@@ -165,7 +165,7 @@ export const verifyOtp = operation<"public">({
 });
 
 // POST /v1/auth/refresh
-export const refreshSession = operation<"public">({
+const refreshSession = operation<"public">({
   operationId: "refreshSession",
   method: "POST",
   path: "/auth/refresh",
@@ -186,7 +186,7 @@ export const refreshSession = operation<"public">({
 });
 
 // POST /v1/auth/logout
-export const logout = operation<"phone">({
+const logout = operation<"phone">({
   operationId: "logout",
   method: "POST",
   path: "/auth/logout",
@@ -208,7 +208,7 @@ export const logout = operation<"phone">({
 });
 
 // GET /v1/auth/sessions
-export const listSessions = operation<"phone">({
+const listSessions = operation<"phone">({
   operationId: "listSessions",
   method: "GET",
   path: "/auth/sessions",
@@ -232,7 +232,7 @@ export const listSessions = operation<"phone">({
 });
 
 // DELETE /v1/auth/sessions/{id}
-export const revokeSession = operation<"phone">({
+const revokeSession = operation<"phone">({
   operationId: "revokeSession",
   method: "DELETE",
   path: "/auth/sessions/{id}",

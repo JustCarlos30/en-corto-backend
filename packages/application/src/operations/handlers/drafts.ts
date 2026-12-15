@@ -34,7 +34,7 @@ export const formatWhen = (iso: string) => {
 };
 
 /** Id determinista del borrador `i` de una tarea (reintentos no duplican). */
-export const draftId = (taskId: string, i: number) =>
+const draftId = (taskId: string, i: number) =>
   createHash("sha256")
     .update(JSON.stringify(["charge", taskId, i]))
     .digest("hex")

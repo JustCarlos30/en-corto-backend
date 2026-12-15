@@ -12,7 +12,7 @@ import type {
   V1Operation,
 } from "./types.js";
 
-export const V1_PREFIX = "/v1";
+const V1_PREFIX = "/v1";
 
 type Compiled = { op: V1Operation; segments: string[] };
 

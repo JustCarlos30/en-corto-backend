@@ -225,6 +225,8 @@ export async function completeGoogleLogin(d: {
 /**
  * Worker: manda por WhatsApp la siguiente confirmación pendiente. Se reclama
  * una sola vez: si el envío falla no se reintenta (vuelve a pedir el enlace).
+ * @deprecated Solo con `OPERATOR_WHATSAPP=full`: con `pointer` el «Sí
+ * vincular» por WhatsApp ya no se atiende (docs/deuda.md).
  */
 export async function sendNextGoogleLinkPrompt(d: {
   store: WebLoginStore;

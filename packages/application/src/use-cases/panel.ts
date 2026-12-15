@@ -3,7 +3,7 @@ import { type Charge, formatPesos, type Patient } from "@encorto/domain";
 import type { PaymentStore } from "../ports/payment-store.js";
 
 export const PANEL_IMPORT_LIMIT = 200;
-export const PANEL_LIST_LIMIT = 1000;
+const PANEL_LIST_LIMIT = 1000;
 
 export type PanelStore = Pick<
   PaymentStore,
@@ -32,12 +32,6 @@ export function canonicalWhatsAppPhone(raw: string): string {
       : null;
   return local ? `52${local}` : digits;
 }
-
-export type PanelPatientInput = {
-  alias: string;
-  phone: string;
-  consent: boolean;
-};
 
 /** Valida una fila del panel; devuelve el paciente o el motivo de rechazo. */
 export function panelPatient(raw: unknown): Patient | string {

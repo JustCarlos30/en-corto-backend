@@ -34,7 +34,7 @@ const OUTCOME: Record<Exclude<GoogleLoginResult["kind"], "session">, string> = {
  * Cookie que ata la ida y vuelta con Google a este navegador. SameSite=Lax:
  * el regreso desde Google es una navegación de otro sitio y debe llevarla.
  */
-export function loginBinding(origin: string) {
+function loginBinding(origin: string) {
   const secure = origin.startsWith("https:");
   const name = secure ? "__Host-encorto-login" : "encorto-login-preview";
   const cookie = (value: string, maxAge: number) =>
@@ -48,7 +48,7 @@ export function loginBinding(origin: string) {
  * abierta. `__Host-` exige Path=/, así que se usa `__Secure-` con Path=/login
  * para que solo viaje al callback.
  */
-export function loginReturn(origin: string) {
+function loginReturn(origin: string) {
   const secure = origin.startsWith("https:");
   const name = secure
     ? "__Secure-encorto-login-return"

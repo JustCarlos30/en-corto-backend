@@ -76,7 +76,7 @@ const scoped = async (ctx: V1Context<"operator">) => {
 };
 
 // GET /v1/plans
-export const listPlans = operation<"operator">({
+const listPlans = operation<"operator">({
   operationId: "listPlans",
   method: "GET",
   path: "/plans",
@@ -100,7 +100,7 @@ export const listPlans = operation<"operator">({
 });
 
 // GET /v1/plans/{id}
-export const getPlan = operation<"operator">({
+const getPlan = operation<"operator">({
   operationId: "getPlan",
   method: "GET",
   path: "/plans/{id}",
@@ -133,7 +133,7 @@ function parseSteps(body: Record<string, unknown>): string[] {
 }
 
 // POST /v1/plans
-export const createPlan = operation<"operator">({
+const createPlan = operation<"operator">({
   operationId: "createPlan",
   method: "POST",
   path: "/plans",
@@ -222,7 +222,7 @@ async function settle(
 }
 
 // POST /v1/plans/{id}/approve
-export const approvePlan = operation<"operator">({
+const approvePlan = operation<"operator">({
   operationId: "approvePlan",
   method: "POST",
   path: "/plans/{id}/approve",
@@ -245,7 +245,7 @@ export const approvePlan = operation<"operator">({
 });
 
 // POST /v1/plans/{id}/reject
-export const rejectPlan = operation<"operator">({
+const rejectPlan = operation<"operator">({
   operationId: "rejectPlan",
   method: "POST",
   path: "/plans/{id}/reject",

@@ -26,7 +26,7 @@ const CURSOR_MAX = 200;
 const FIELDS = new Set(["text", "clientId"]);
 
 // GET /v1/chat/messages
-export const listChatMessages = operation<"operator">({
+const listChatMessages = operation<"operator">({
   operationId: "listChatMessages",
   method: "GET",
   path: "/chat/messages",
@@ -54,7 +54,7 @@ export const listChatMessages = operation<"operator">({
 });
 
 // POST /v1/chat/messages
-export const sendChatMessage = operation<"operator">({
+const sendChatMessage = operation<"operator">({
   operationId: "sendChatMessage",
   method: "POST",
   path: "/chat/messages",

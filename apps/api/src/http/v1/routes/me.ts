@@ -22,7 +22,7 @@ export type MeDeps = {
 };
 
 // GET /v1/me
-export const getMe = operation<"operator">({
+const getMe = operation<"operator">({
   operationId: "getMe",
   method: "GET",
   path: "/me",
@@ -36,7 +36,7 @@ export const getMe = operation<"operator">({
 });
 
 // PATCH /v1/me
-export const updateMe = operation<"operator">({
+const updateMe = operation<"operator">({
   operationId: "updateMe",
   method: "PATCH",
   path: "/me",
@@ -64,7 +64,7 @@ export const updateMe = operation<"operator">({
 // POST /v1/me/bank/retry
 // Vuelve a poner en fila una CLABE rechazada. El api solo cambia el estado en
 // `accounts`; el registro con pey lo hace el worker (nada de dinero aquí).
-export const retryBankRegistrationOp = operation<"operator">({
+const retryBankRegistrationOp = operation<"operator">({
   operationId: "retryBankRegistration",
   method: "POST",
   path: "/me/bank/retry",

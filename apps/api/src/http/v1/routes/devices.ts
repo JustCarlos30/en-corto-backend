@@ -9,7 +9,7 @@ import { operation, type V1Operation } from "../types.js";
 export type DevicesDeps = { store: DeviceStore };
 
 // POST /v1/devices
-export const registerDevice = operation<"operator">({
+const registerDevice = operation<"operator">({
   operationId: "registerDevice",
   method: "POST",
   path: "/devices",
@@ -33,7 +33,7 @@ export const registerDevice = operation<"operator">({
 });
 
 // DELETE /v1/devices/{id}
-export const removeDevice = operation<"operator">({
+const removeDevice = operation<"operator">({
   operationId: "removeDevice",
   method: "DELETE",
   path: "/devices/{id}",

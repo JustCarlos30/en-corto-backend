@@ -21,7 +21,7 @@ import type { readBankRegistration } from "@encorto/config";
 
 type AppBankStatus = NonNullable<Account["bank"]>["status"];
 
-export type BankRegistrationConfig = NonNullable<
+type BankRegistrationConfig = NonNullable<
   ReturnType<typeof readBankRegistration>
 >;
 
