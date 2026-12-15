@@ -95,27 +95,24 @@ En cada turno, antes del alma, el mensaje de la operadora lleva un JSON citado
 cuentas fijas (sin perfil) solo reciben `cliente` y «sin anticipo».
 
 - **Importe sin pedirlo:** el que diga ella → memoria → `precio_habitual`. Solo si
-  ninguna fuente lo tiene, pregunta.
+  ninguna fuente lo tiene, lo pregunta una sola vez para todos.
 - **Anticipo:** el que diga ella → memoria → `anticipo_habitual`. Un `Cobrar` sin
   anticipo toma el del negocio en el servidor (si es mayor que 0 y menor que el
   importe), así el cliente elige anticipo o total en WhatsApp. Nunca se le
   pregunta a ella si cobra anticipo o total.
-- **Vocabulario:** «paciente» y «consultorio» solo si el negocio es de salud
-  (`specialty` «consultorio» o una especialidad libre de las altas anteriores); si
-  no, «cliente» y «tu negocio». Los textos fijos del sistema para ella dicen
+- **Vocabulario:** la palabra que ella use para su gente gana (clientes,
+  pacientes, alumnos, contactos). Si no ha usado ninguna, «paciente» y
+  «consultorio» solo si el negocio es de salud (`specialty` «consultorio» o una
+  especialidad libre de las altas anteriores); si no, «cliente» y «tu negocio». Los textos fijos del sistema para ella dicen
   «cliente» y «tu negocio».
 
 ### Citas, cobros y «siempre»
 
-- **Agendar a un cliente** es un `Cobrar` con su teléfono, la hora y el importe;
-  con calendario conectado va también su `Evento` (1 h). Un `Evento` solo es para
-  lo que no es cita de un cliente. Al aprobar, el cliente recibe la invitación a
-  confirmar y pagar.
+- **Agendar es cobrar** (ver «Pasos que puede proponer»).
 - **«Cobra mis citas de hoy»:** `agenda` y un `Cobrar` por cada cita del
   calendario sin cobro, sin preguntar si hay importe.
 - **«Recuérdale a quien no ha pagado»:** `Recordar ID` para los cobros pendientes
   y `Cobrar` para las citas del calendario sin cobro.
-- **«Siempre»:** «el anticipo siempre es de 200» agrega un `Recuerda` en el mismo plan.
 - **Sí suelto:** si la pregunta anterior era de dos opciones, toma la opción por
   omisión y lo dice en la propuesta; no vuelve a preguntar.
 
@@ -163,7 +160,7 @@ Si la sesión venció responden «Sesión vencida.».
 
 ### `lista_pacientes`
 
-- **Cuándo:** «¿Qué pacientes tengo?», «pásame mi lista».
+- **Cuándo:** «¿Qué pacientes tengo?», «pásame mi lista», «todos mis contactos». No se le piden datos que ya están en su lista.
 - **Argumentos:** ninguno.
 - **Devuelve:** hasta 30 pacientes ordenados por nombre, con últimos 4 dígitos y
   consentimiento. Nunca el teléfono completo.
@@ -210,6 +207,18 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
 | Mensaje a un paciente | `Mensaje teléfono de 10 dígitos \| texto` (solo si la operadora pide escribirle; uno por paciente, máx. 3 por plan y 250 caracteres; [D17](../../docs/api/DECISIONS.md)). El servidor lo rechaza sin consentimiento, con BAJA, con la ventana de 24 h cerrada o si llegó en medios; el worker lo revisa otra vez antes de mandarlo |
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le indica que conecte desde Conexiones en Ajustes (app o dashboard) |
+
+**Agendar es cobrar.** «Agenda», «cita» o «apunta» a alguien de la lista se
+propone como un `Cobrar` por persona (la cita con su cobro, que es lo que
+muestran la agenda, los cobros y los recordatorios), con el importe de «Importe
+sin pedirlo». Con calendario conectado va además su `Evento` a la misma hora
+(1 h). Un `Evento` solo queda para cuando ella pide ponerlo en su Google Calendar
+sin cobrar o para lo que no es una cita con alguien de su lista. Al aprobar, la
+persona recibe la invitación a confirmar y pagar.
+
+**Recordar lo habitual.** Si da un dato que sirve para la próxima vez, sobre todo
+con «siempre» (precio, anticipo, duración, horario), el plan lleva además un
+`Recuerda`, salvo que ya esté en memoria.
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 

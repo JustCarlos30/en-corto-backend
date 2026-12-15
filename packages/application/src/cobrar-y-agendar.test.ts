@@ -141,7 +141,7 @@ describe("A · cobrar sin importe: precio del alta como dato", () => {
       "usa en este orden: el importe que diga en su mensaje o en esta conversación → lo que guarda memoria (llama memoria {} una vez) → precio_habitual de datos_del_negocio",
     );
     expect(ASSISTANT_PERSONA).toContain(
-      "Pregunta el importe solo si ninguna de las tres fuentes lo tiene.",
+      "Solo si ninguna de las tres fuentes lo tiene, pregunta el importe una sola vez para todos",
     );
     expect(ASSISTANT_PERSONA).toContain("«COBRA MIS CITAS DE HOY»");
     expect(ASSISTANT_PERSONA).toContain("sin preguntar");
@@ -265,10 +265,10 @@ describe("B · una sola agenda: cobros + calendario", () => {
 
   it("agendar a un cliente es un Cobrar (+ Evento si hay calendario); la persona lo dice", () => {
     expect(ASSISTANT_PERSONA).toContain(
-      "la cita de un cliente registrado es un Cobrar con su teléfono, esa hora y el importe de IMPORTE SIN PEDIRLO",
+      "es SIEMPRE un paso Cobrar por persona, con su teléfono, esa hora y el importe de IMPORTE SIN PEDIRLO",
     );
     expect(ASSISTANT_PERSONA).toContain(
-      "Un Evento solo, sin Cobrar, es para lo que no es cita de un cliente",
+      "Si está disponible calendario, agrega también su Evento a la misma hora (1 h)",
     );
     expect(ASSISTANT_PERSONA).toContain("«RECUÉRDALE A QUIEN NO HA PAGADO»");
     expect(ASSISTANT_PERSONA).toContain(
@@ -356,7 +356,7 @@ describe("D · «siempre» se recuerda en el mismo plan", () => {
     expect(plan?.steps.map((st) => st.kind)).toEqual(["charge", "remember"]);
     expect(out).toContain("🧠 Recordar: Anticipo, siempre es de 200 pesos");
     expect(ASSISTANT_PERSONA).toContain(
-      "agrega en el mismo plan un paso Recuerda con ese hecho",
+      "añade en el mismo plan un paso Recuerda con ese dato",
     );
   });
 });
@@ -442,7 +442,7 @@ describe("G · vocabulario según el negocio", () => {
 
   it("la persona no da por hecho un consultorio", () => {
     expect(ASSISTANT_PERSONA).toContain(
-      "Llama a quien atiende como diga llamar_a_quien_atiende",
+      "Si no ha usado ninguna, usa llamar_a_quien_atiende",
     );
     expect(ASSISTANT_PERSONA).not.toContain("de un consultorio en México.");
   });
@@ -469,7 +469,7 @@ describe("H e I · «sí» suelto y «todos los agendados hoy»", () => {
 
   it("«todos mis contactos» → lista_pacientes; «a todos los agendados hoy» → agenda", () => {
     expect(ASSISTANT_PERSONA).toMatch(
-      /«todos mis contactos» → lista_pacientes/,
+      /«todos mis contactos», «a todos mis clientes» → lista_pacientes/,
     );
     expect(ASSISTANT_PERSONA).toMatch(/«a todos los agendados hoy»\) → agenda/);
   });
@@ -482,6 +482,28 @@ describe("H e I · «sí» suelto y «todos los agendados hoy»", () => {
     ).toBe("drafts");
     expect(parseOperation("Recuerda Consulta | cuesta 500 pesos")?.kind).toBe(
       "remember",
+    );
+  });
+});
+
+describe("reglas reconciliadas con #34 (una sola por tema)", () => {
+  it("sin reglas duplicadas ni contradictorias", () => {
+    const count = (needle: string) =>
+      ASSISTANT_PERSONA.split(needle).length - 1;
+    expect(count("AGENDAR:")).toBe(1);
+    expect(count("RECORDAR LO HABITUAL:")).toBe(1);
+    expect(count("VOCABULARIO:")).toBe(1);
+    expect(count("IMPORTE SIN PEDIRLO:")).toBe(1);
+    expect(ASSISTANT_PERSONA).not.toContain("«SIEMPRE»:");
+    expect(ASSISTANT_PERSONA).not.toContain("AGENDAR A UN CLIENTE");
+    // La agenda unida reemplaza «consulta el calendario antes de decir que no hay nada».
+    expect(ASSISTANT_PERSONA).not.toContain("antes de decir que no hay nada");
+    // El orden del importe reemplaza «primero memoria… solo si la memoria no lo tiene».
+    expect(ASSISTANT_PERSONA).not.toContain(
+      "pregunta el importe solo si la memoria no lo tiene",
+    );
+    expect(ASSISTANT_PERSONA).toContain(
+      "Un Evento solo, sin Cobrar, únicamente si pide explícitamente ponerlo en su Google Calendar sin cobrar o si no es una cita con alguien de su lista",
     );
   });
 });
