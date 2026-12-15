@@ -4,6 +4,7 @@ import type {
   ChargeRequestQueue,
   ChargeRequestWorker,
   ConnectionCloseQueue,
+  ConnectionReturnStore,
   ConnectionStore,
   OperatorChatStore,
   PatientDirectory,
@@ -68,7 +69,7 @@ export function scopedStores(db: Db, tenant?: Tenant) {
       return openBusinessMemory(db, tenant);
     },
     openConnectionStore: (): Promise<
-      ConnectionStore & ConnectionCloseQueue
+      ConnectionStore & ConnectionCloseQueue & ConnectionReturnStore
     > => {
       if (!tenant) throw new Error("Business required");
       return openConnectionStore(db, tenant);

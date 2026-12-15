@@ -1,8 +1,11 @@
 import type {
+  AppConnectReturn,
   ConnectionCloseQueue,
   ConnectionProvider,
+  ConnectionReturnStore,
   ConnectionStore,
   ConnectionSummary,
+  SealedCode,
   StoredConnection,
   TestMode,
 } from "@encorto/application";
@@ -13,12 +16,18 @@ type RequestDoc = Scope & {
   _id: string;
   operatorId: string;
   provider: ConnectionProvider;
-  status: "issued" | "started" | "done";
+  status: "issued" | "started" | "returned" | "done";
   expiresAt: Date;
   purgeAt: Date;
   stateHash?: string;
   bindingHash?: string;
   verifier?: string;
+  /** Con bearer (D8): sesión de la app que empezó y vuelta fija. */
+  sessionId?: string;
+  returnTo?: AppConnectReturn;
+  /** Regreso de Google ya capturado: digest del ticket y código sellado. */
+  ticketHash?: string;
+  code?: SealedCode;
   createdAt: Date;
 };
 type ConnectionDoc = Scope &
@@ -39,7 +48,7 @@ const options = { writeConcern: { w: "majority" as const }, timeoutMS: 2000 };
 export async function openConnectionStore(
   db: Db,
   scope: Scope,
-): Promise<ConnectionStore & ConnectionCloseQueue> {
+): Promise<ConnectionStore & ConnectionCloseQueue & ConnectionReturnStore> {
   const requests = db.collection<RequestDoc>("oauth_requests");
   const connections = db.collection<ConnectionDoc>("oauth_connections");
   const key = (...parts: string[]) =>
@@ -82,6 +91,8 @@ export async function openConnectionStore(
       );
     },
     async start(tokenHash, operatorId, pending, now) {
+      // Sin campos undefined: el driver los guardaría como null.
+      const { sessionId, returnTo, ...base } = pending;
       const doc = await requests.findOneAndUpdate(
         {
           _id: key("request", tokenHash),
@@ -90,7 +101,13 @@ export async function openConnectionStore(
           status: "issued",
           expiresAt: { $gt: now },
         },
-        { $set: { status: "started", ...pending } },
+        {
+          $set: {
+            status: "started",
+            ...base,
+            ...(sessionId && returnTo ? { sessionId, returnTo } : {}),
+          },
+        },
         { returnDocument: "after", includeResultMetadata: false, ...options },
       );
       return doc ? { provider: doc.provider } : null;
@@ -102,6 +119,8 @@ export async function openConnectionStore(
           stateHash,
           bindingHash,
           status: "started",
+          // Las solicitudes con bearer nunca se completan con cookie.
+          returnTo: { $exists: false },
           expiresAt: { $gt: now },
         },
         { $set: { status: "done" }, $unset: { verifier: "" } },
@@ -113,6 +132,60 @@ export async function openConnectionStore(
             provider: doc.provider,
             verifier: doc.verifier,
           }
+        : null;
+    },
+    async capture(stateHash, outcome, now) {
+      const filter = {
+        ...scope,
+        stateHash,
+        returnTo: { $type: "string" as const },
+      };
+      const doc = await requests.findOneAndUpdate(
+        { ...filter, status: "started", expiresAt: { $gt: now } },
+        outcome === "denied"
+          ? { $set: { status: "done" }, $unset: { verifier: "" } }
+          : {
+              $set: {
+                status: "returned",
+                ticketHash: outcome.ticketHash,
+                code: outcome.code,
+                expiresAt: outcome.expiresAt,
+              },
+            },
+        { returnDocument: "before", includeResultMetadata: false, ...options },
+      );
+      if (doc?.returnTo)
+        return {
+          provider: doc.provider,
+          returnTo: doc.returnTo,
+          result: outcome === "denied" ? "denied" : "captured",
+        };
+      // Vencida o ya usada: solo se dice adónde volver; no cambia nada.
+      const old = await requests.findOne(filter, {
+        projection: { provider: 1, returnTo: 1 },
+      });
+      return old?.returnTo
+        ? { provider: old.provider, returnTo: old.returnTo, result: "expired" }
+        : null;
+    },
+    async redeem(request, now) {
+      const doc = await requests.findOneAndUpdate(
+        {
+          ...scope,
+          stateHash: request.stateHash,
+          ticketHash: request.ticketHash,
+          bindingHash: request.bindingHash,
+          operatorId: request.operatorId,
+          sessionId: request.sessionId,
+          provider: request.provider,
+          status: "returned",
+          expiresAt: { $gt: now },
+        },
+        { $set: { status: "done" }, $unset: { verifier: "", code: "" } },
+        { returnDocument: "before", includeResultMetadata: false, ...options },
+      );
+      return doc?.verifier && doc.code
+        ? { verifier: doc.verifier, code: doc.code }
         : null;
     },
     async save(connection) {

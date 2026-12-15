@@ -55,6 +55,17 @@ export interface ApiDependencies {
       code: string,
       now: Date,
     ): Promise<"connected" | "rejected" | "failed">;
+    /**
+     * Regreso sin cookie de una solicitud con bearer (D8): guarda el código
+     * sellado y devuelve la vuelta fija (URL) con `state` + `ticket`. null =
+     * el `state` no es de esas solicitudes (sigue el flujo con cookie).
+     * `code` null = Google regresó con error.
+     */
+    capture?(
+      state: string,
+      code: string | null,
+      now: Date,
+    ): Promise<string | null>;
   };
   /** Panel web de pacientes y agenda. Requiere business y sesión. */
   panel?: PanelStore;

@@ -101,6 +101,26 @@ export function connectionsRoute(
         .map((part) => part.slice(bindingName.length + 1));
       const state = query.get("state") ?? "";
       const code = query.get("code") ?? "";
+      // Solicitud con bearer (app o dashboard, D8): no se canjea aquí. Se
+      // guarda el código sellado y se vuelve a la URL fija con el ticket. La
+      // cookie de vínculo no se toca: es de otro flujo.
+      if (connections.capture) {
+        const location = await connections.capture(
+          state,
+          query.has("error") || !code ? null : code,
+          clock.date(),
+        );
+        if (location) {
+          res.writeHead(303, {
+            location,
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff",
+          });
+          res.end();
+          return true;
+        }
+      }
       const result =
         binding.length === 1 && code && !query.has("error")
           ? await connections.complete(

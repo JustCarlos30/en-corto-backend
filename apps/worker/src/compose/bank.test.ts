@@ -1,9 +1,10 @@
-import type {
-  Account,
-  AccountBank,
-  BankClaim,
-  BankRegistrationStore,
-  Charge,
+import {
+  type Account,
+  type AccountBank,
+  type BankClaim,
+  type BankRegistrationStore,
+  type Charge,
+  memoryEventOutbox,
 } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
 import { composeBankRegistration } from "./bank.js";
@@ -27,6 +28,60 @@ const account = (bank: AccountBank) =>
   }) as Account & { bank: AccountBank };
 
 describe("composición del registro de CLABE", () => {
+  it("publica bank.updated solo cuando el estado cambia y se guardó", async () => {
+    const clock = new Date("2026-12-10T12:00:00Z");
+    const mine = { ...account({ status: "registrando" }), businessId: "biz-1" };
+    const queue: BankClaim[] = [
+      { account: mine, claim: "a", stale: false },
+      // Sondeo que sigue pendiente: sin evento.
+      {
+        account: {
+          ...mine,
+          bank: {
+            status: "pendiente",
+            peyId: PEY_ID,
+            registeredAt: clock.toISOString(),
+          },
+        },
+        claim: "b",
+        stale: false,
+      },
+      // Cambió la CLABE a media petición: se descarta y no se anuncia.
+      { account: mine, claim: "c", stale: false },
+    ];
+    const events = memoryEventOutbox();
+    let saved = 0;
+    const bank = composeBankRegistration({
+      config: { registrar: "pey", apiKey: "sk", routing: false },
+      store: {
+        claimBank: async () => queue.shift() ?? null,
+        finishBank: async () => ++saved < 3,
+      },
+      accounts: { get: async () => null },
+      registrar: {
+        register: async () => ({
+          status: "rejected",
+          reason: "INVALID_REQUEST",
+        }),
+        lookup: async () => ({ status: "found", codiStatus: "PENDING" }),
+      },
+      events,
+      now: () => clock,
+      log: () => {},
+    });
+    expect(await bank.processBanks()).toBe(true);
+    expect(events.events).toEqual([
+      expect.objectContaining({
+        businessId: "biz-1",
+        operatorId: "op1",
+        type: "bank.updated",
+        data: { status: "rechazada" },
+      }),
+    ]);
+    // Ni CLABE ni titular en el evento.
+    expect(JSON.stringify(events.events)).not.toMatch(/0020100|López/);
+  });
+
   it("registra con pey vía transport y descansa cuando no hay trabajo", async () => {
     let clock = new Date("2026-12-10T12:00:00Z");
     const queue: BankClaim[] = [

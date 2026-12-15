@@ -8,6 +8,7 @@ import {
 import type {
   Account,
   AccountStore,
+  ConnectionReturnStore,
   ConnectionStore,
   TestMode,
 } from "@encorto/application";
@@ -92,7 +93,7 @@ export async function composeV1(input: {
   /** Conexiones OAuth (config y solicitudes de la plataforma). */
   connections?: {
     config: NonNullable<ApiConfig["connections"]>;
-    requests: ConnectionStore;
+    requests: ConnectionStore & ConnectionReturnStore;
   };
   /** TRUST_PROXY_HOPS (IP del cliente para los topes). */
   trustProxyHops: number;
@@ -136,6 +137,7 @@ export async function composeV1(input: {
     platform: mongo,
     forBusiness: (id) => mongo.forBusiness(id),
     origin: business.origin,
+    mode: input.mode,
     ...(profiles ? { accounts: profiles } : {}),
     ...(input.connections ? { connections: input.connections } : {}),
   });

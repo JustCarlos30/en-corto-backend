@@ -68,7 +68,10 @@ export {
   type WebLoginOperation,
 } from "./operations/operation.js";
 export { parseOperation } from "./operations/parse.js";
-export type { AccountProfileWriter } from "./ports/account-profile.js";
+export type {
+  AccountProfileWriter,
+  BankRetryWriter,
+} from "./ports/account-profile.js";
 export type {
   Account,
   AccountBank,
@@ -142,15 +145,20 @@ export {
 } from "./ports/chat-history-store.js";
 // Conexiones OAuth de solo lectura (ADR 0015).
 export {
+  APP_CONNECT_RETURNS,
+  type AppConnectReturn,
   CONNECTION_LINK_MS,
   CONNECTION_PROVIDERS,
   type ConnectionCloseQueue,
   type ConnectionProvider,
+  type ConnectionReturnStore,
   type ConnectionStatus,
   type ConnectionStore,
   type ConnectionSummary,
+  isAppConnectReturn,
   providerLabel,
   type Sealed,
+  type SealedCode,
   type StoredConnection,
   type TokenCipher,
 } from "./ports/connection-store.js";
@@ -244,6 +252,7 @@ export {
   memoryAssistantStore,
   memoryChargeRequests,
   memoryChatHistory,
+  memoryConnectionStore,
   memoryEventOutbox,
   memoryPayments,
 } from "./testing/memory.js";
@@ -301,6 +310,16 @@ export {
   sendAppChatMessage,
   withChatHistory,
 } from "./use-cases/app-chat.js";
+// Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8).
+export {
+  APP_CONNECT_RETURN_MS,
+  type AppReturnResult,
+  captureAppReturn,
+  completeFromApp,
+  connectFromApp,
+  openCode,
+  sealCode,
+} from "./use-cases/app-connections.js";
 export {
   appDevice,
   parseNotificationPatch,
@@ -343,9 +362,11 @@ export {
 } from "./use-cases/app-plans.js";
 export {
   type AppProfileStore,
+  appBank,
   appMe,
   maskClabe,
   patchProfile,
+  retryBankRegistration,
   updateAppProfile,
 } from "./use-cases/app-profile.js";
 export {
@@ -382,6 +403,7 @@ export {
   connectionAad,
   describeConnections,
   disconnect,
+  finishConnection,
   hashSecret,
   isLinkSecret,
   requestConnection,

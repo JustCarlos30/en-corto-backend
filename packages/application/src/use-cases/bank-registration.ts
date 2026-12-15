@@ -173,6 +173,11 @@ export async function processNextBankRegistration(deps: {
   registrar: BankRegistrar;
   now: Date;
   log?: (line: string) => void;
+  /**
+   * Avisa a la app que cambió el estado (`bank.updated` en el outbox). Solo
+   * si se guardó y el estado es otro; un fallo aquí no deshace el registro.
+   */
+  announce?: (account: Account, bank: AccountBank) => Promise<void>;
 }): Promise<boolean> {
   const claimed = await deps.store.claimBank(deps.now, BANK_CLAIM_LEASE_MS);
   if (!claimed) return false;
@@ -190,6 +195,11 @@ export async function processNextBankRegistration(deps: {
     clabe: account.profile?.clabe ?? "",
     holder: account.profile?.holder ?? "",
   });
+  // `registrando` (lo puso el reclamo) nunca se anuncia; sí su resultado.
+  if (saved && deps.announce && bank.status !== account.bank.status)
+    await deps.announce(account, bank).catch(() => {
+      deps.log?.("registro de banco: no se pudo avisar a la app");
+    });
   // Solo el ID opaco de la operadora y códigos; nada de CLABE ni nombres.
   deps.log?.(
     `registro de banco ${account.operatorId}: ${account.bank.status} → ${bank.status}${bank.reason ? ` (${bank.reason})` : ""}${saved ? "" : " [descartado: cambió la CLABE]"}`,

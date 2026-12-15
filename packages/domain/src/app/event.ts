@@ -3,6 +3,8 @@
 import type { PaymentStatus } from "../payments/charge.js";
 
 export type AppEventType =
+  // Registro de la CLABE en pey (worker): la app recarga GET /v1/me.
+  | "bank.updated"
   | "charge.updated"
   | "payment.verified"
   | "plan.created"
@@ -10,6 +12,7 @@ export type AppEventType =
   | "chat.message";
 
 export const APP_EVENT_TYPES: readonly AppEventType[] = [
+  "bank.updated",
   "charge.updated",
   "payment.verified",
   "plan.created",
@@ -19,6 +22,16 @@ export const APP_EVENT_TYPES: readonly AppEventType[] = [
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */
 export type AppEventData = {
+  /** Nuevo estado del registro de la CLABE; el motivo se lee en GET /v1/me. */
+  "bank.updated": {
+    status:
+      | "por-registrar"
+      | "registrando"
+      | "pendiente"
+      | "activa"
+      | "rechazada"
+      | "pendiente-manual";
+  };
   "charge.updated": { chargeId: string; status: PaymentStatus };
   /** «¡Ya cayó!»: solo con pago confirmado por pey (webhook firmado + conciliación). */
   "payment.verified": {
