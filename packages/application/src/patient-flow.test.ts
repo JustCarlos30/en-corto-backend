@@ -236,8 +236,9 @@ function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
     now: () => now,
     simulated: false,
     clinic: async () => "Consultorio Dra. López",
-    notify: vi.fn(async (_op, _id, t) => {
-      notes.push(t);
+    // Lo que la operadora debe saber llega a la app como `patient.alert`.
+    alert: vi.fn(async (_c, kind) => {
+      notes.push(kind);
     }),
   };
   const message = (
@@ -268,7 +269,7 @@ describe("handlePatientMessage", () => {
     expect(h.sent.at(-1)).toMatchObject({
       text: expect.stringContaining("$200"),
     });
-    expect(h.notes.at(-1)).toContain("55 9876 5432");
+    expect(h.notes.at(-1)).toBe("payment_sent");
   });
 
   it("repeats the question when the answer does not apply and never pays twice", async () => {
@@ -299,7 +300,7 @@ describe("handlePatientMessage", () => {
       "iVBORw0KGgo=",
       expect.stringContaining("$550"),
     );
-    expect(h.notes.at(-1)).toContain("QR");
+    expect(h.notes.at(-1)).toBe("payment_sent");
   });
 
   it("reschedule offers calendar slots and leaves the move to the operator", async () => {
@@ -325,7 +326,7 @@ describe("handlePatientMessage", () => {
   it("free text while rescheduling goes to the operator", async () => {
     const h = harness(at("reschedule"));
     await handlePatientMessage(h.deps, h.message(text("¿el lunes a las 6?")));
-    expect(h.notes.at(-1)).toContain("«¿el lunes a las 6?»");
+    expect(h.notes.at(-1)).toBe("patient_message");
     expect(h.get().flow?.step).toBe("handoff");
   });
 
@@ -480,14 +481,7 @@ describe("operator alerts off WhatsApp (patient.alert)", () => {
     return { ...h, alerts };
   };
 
-  it("every operator notice also becomes an alert; full mode keeps the WhatsApp text", async () => {
-    const h = withAlerts(at("phone", { amountMinor: 55000 }));
-    await handlePatientMessage(h.deps, h.message(button(B.telSi)));
-    expect(h.alerts).toEqual([[base.id, "payment_sent", undefined]]);
-    expect(h.notes).toHaveLength(1);
-  });
-
-  it("pointer mode: alerts only, no free text to the operator", async () => {
+  it("operator notices are app alerts only; the patient still gets replies", async () => {
     const cases: [Charge, Partial<PaymentGateway>, PatientInputLike, string][] =
       [
         [at("phone"), {}, button(B.telSi), "payment_sent"],
@@ -529,10 +523,8 @@ describe("operator alerts off WhatsApp (patient.alert)", () => {
       ];
     for (const [charge, gateway, input, kind] of cases) {
       const h = withAlerts(charge, gateway);
-      h.deps.whatsappNotices = false;
       await handlePatientMessage(h.deps, h.message(input));
       expect(h.alerts.map((a) => a[1])).toEqual([kind]);
-      expect(h.deps.notify).not.toHaveBeenCalled();
       // El paciente sigue recibiendo su respuesta como siempre.
       expect(h.sent.length).toBeGreaterThan(0);
     }
@@ -560,13 +552,11 @@ describe("operator alerts off WhatsApp (patient.alert)", () => {
         },
       }),
     );
-    h.deps.whatsappNotices = false;
     h.deps.proposeMove = vi.fn(async () => "abcdef0123456789-plan");
     await handlePatientMessage(h.deps, h.message(button("pac_slot_0")));
     expect(h.alerts).toEqual([
       [base.id, "move_requested", "abcdef0123456789-plan"],
     ]);
-    expect(h.deps.notify).not.toHaveBeenCalled();
     expect(h.get().flow?.step).toBe("moving");
   });
 
@@ -584,7 +574,6 @@ describe("operator alerts off WhatsApp (patient.alert)", () => {
     await handlePatientMessage(h.deps, h.message(button("pac_slot_0")));
     expect(h.get().flow?.step).toBe("handoff");
     expect(h.alerts).toEqual([[base.id, "move_requested", undefined]]);
-    expect(h.notes.at(-1)).toContain("quiere cambiar su cita");
   });
 });
 

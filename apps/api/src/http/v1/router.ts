@@ -92,7 +92,7 @@ function cors(
 
 /**
  * Monta /v1. Cada operación declara su nivel de acceso; el router autentica
- * (cookie del panel o bearer de la app), exige mismo origen a la cookie en
+ * (cookie de sesión del dashboard o bearer de la app), exige mismo origen a la cookie en
  * métodos con efecto y traduce cualquier fallo a `{ error: { code, message } }`.
  */
 export function v1Route(

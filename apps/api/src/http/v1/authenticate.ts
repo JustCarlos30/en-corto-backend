@@ -22,7 +22,7 @@ function bearerToken(req: IncomingMessage): string | null | undefined {
 
 /**
  * Quién llama. Con `Authorization` solo cuenta el bearer de la app (un bearer
- * malo no cae a la cookie); sin él, la cookie del panel si está montado.
+ * malo no cae a la cookie); sin él, la cookie de sesión del dashboard si está montado.
  * En ambos casos la operadora se revalida contra el registro en cada uso.
  */
 export async function authenticate(
@@ -71,7 +71,7 @@ export async function authenticate(
   };
 }
 
-/** Solo operadoras con cuenta activa (cookie del panel o bearer `operator`). */
+/** Solo operadoras con cuenta activa (cookie de sesión del dashboard o bearer `operator`). */
 export async function authenticateOperator(
   req: IncomingMessage,
   deps: Pick<V1Dependencies, "appSessions" | "operators">,

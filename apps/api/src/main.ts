@@ -12,17 +12,15 @@ import { createOperatorRegistry } from "@encorto/application";
 import {
   readApiConfig,
   readApiV1Config,
-  readOperatorWhatsApp,
   readTrustProxyHops,
 } from "@encorto/config";
 import { createExchangeGate } from "./business-access.js";
-import { createApiConnections, createPanelConnections } from "./connections.js";
+import { createApiConnections } from "./connections.js";
 import {
   composeV1OrUnavailable,
   type V1Composition,
 } from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
-import { createPanelTenants } from "./panel-tenants.js";
 import { createPaymentReceive } from "./payment-webhook.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
@@ -34,8 +32,6 @@ async function main() {
   const trustProxyHops = readTrustProxyHops(process.env);
   // Un valor equivocado junta a todos en un solo tope por IP: que se vea.
   console.info(`api: TRUST_PROXY_HOPS=${trustProxyHops}`);
-  // WhatsApp de la operadora: `full` (omisión) o `pointer` (solo pacientes).
-  const operatorWhatsApp = readOperatorWhatsApp(process.env);
   // Se aborta al apagar: detiene el sondeador de /v1/events.
   const shutdownController = new AbortController();
   const receiver = cfg.webhook ? createKapsoReceiver(cfg.webhook) : undefined;
@@ -80,8 +76,23 @@ async function main() {
       business && operators && connectionsConfig
         ? await mongo.openConnectionStore()
         : undefined;
-    // Panel web de pacientes y agenda: solo con cobros y acceso configurados.
-    const panel = business && operators && authStore && payments;
+    // Entrar con Google (ADR 0020), vía secundaria del dashboard en /app/: con
+    // cobros, acceso y el mismo cliente OAuth que Calendar. Sin permisos en
+    // Atlas para sus colecciones queda apagado; el resto de la API sigue.
+    const webLoginStore =
+      business && operators && authStore && payments && cfg.connections
+        ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
+        : undefined;
+    const webLogin =
+      cfg.connections &&
+      business &&
+      webLoginStore &&
+      createApiWebLogin(
+        cfg.connections,
+        webLoginStore,
+        business.origin,
+        (id) => registry?.has(id) ?? false,
+      );
     // /v1 para la app móvil y el dashboard (docs/api/DECISIONS.md).
     // Si sus colecciones no abren, /v1 responde 503 y el api sigue arriba
     // (webhooks de pey y Kapso incluidos): ver v1StartupFailure en el log.
@@ -176,7 +187,6 @@ async function main() {
             business: {
               businessId: business.businessId,
               origin: business.origin,
-              operatorWhatsApp,
               hasOperator: (id: string) => registry?.has(id) ?? false,
               decodeOperator: createOperatorDecoder({
                 ...business,
@@ -188,7 +198,6 @@ async function main() {
                 ? { accounts: { store: accountStore, registry } }
                 : {}),
               chat: await mongo.openOperatorChatStore(),
-              ...(business.chatPhone ? { chatPhone: business.chatPhone } : {}),
               validDelivery: (raw, headers) =>
                 validKapsoSignature(raw, headers, business.secret),
               store: authStore,
@@ -223,83 +232,7 @@ async function main() {
             ),
           }
         : {}),
-      ...(panel
-        ? await (async () => {
-            // Conexiones y memoria del consultorio de la plataforma (ADR 0018).
-            // La memoria es opcional: sin permisos en Atlas el panel la muestra
-            // como no disponible y el resto de la API sigue arriba.
-            const memory = await mongo.openBusinessMemory().catch(() => {
-              console.error("Business memory unavailable; panel memory off");
-              return undefined;
-            });
-            const panelConnections =
-              connectionsConfig && requests
-                ? createPanelConnections(
-                    connectionsConfig,
-                    requests,
-                    business.origin,
-                  )
-                : undefined;
-            // Entrar con Google (ADR 0020): mismo cliente OAuth que Calendar.
-            // Sin permisos en Atlas para sus colecciones, Entrar con Google
-            // queda apagado; el resto de la API sigue arriba.
-            const webLoginStore = connectionsConfig
-              ? await openOptionalWebLogin(() => mongo.openWebLoginStore())
-              : undefined;
-            const webLogin =
-              connectionsConfig &&
-              webLoginStore &&
-              createApiWebLogin(
-                connectionsConfig,
-                webLoginStore,
-                business.origin,
-                (id) => registry?.has(id) ?? false,
-              );
-            return {
-              panel,
-              ...(memory ? { memory } : {}),
-              ...(panelConnections ? { panelConnections } : {}),
-              ...(webLogin ? { webLogin } : {}),
-              // Cada cuenta propia ve solo su consultorio (ADR 0020).
-              panelTenant: createPanelTenants({
-                platform: {
-                  store: panel,
-                  ...(memory ? { memory } : {}),
-                  ...(panelConnections
-                    ? { connections: panelConnections }
-                    : {}),
-                },
-                platformBusinessId: business.businessId,
-                has: (id) => registry?.has(id) ?? false,
-                businessOf: (id) => registry?.get(id)?.businessId,
-                open: async (owner) => {
-                  const stores = mongo.forBusiness(owner);
-                  const [store, own, ownMemory] = await Promise.all([
-                    stores.openPaymentStore(),
-                    connectionsConfig && requests
-                      ? stores.openConnectionStore()
-                      : undefined,
-                    stores.openBusinessMemory().catch(() => undefined),
-                  ]);
-                  return {
-                    store,
-                    ...(ownMemory ? { memory: ownMemory } : {}),
-                    ...(connectionsConfig && requests && own
-                      ? {
-                          connections: createPanelConnections(
-                            connectionsConfig,
-                            own,
-                            business.origin,
-                            requests,
-                          ),
-                        }
-                      : {}),
-                  };
-                },
-              }),
-            };
-          })()
-        : {}),
+      ...(webLogin ? { webLogin } : {}),
       ...(cfg.token ? { token: cfg.token } : {}),
       ...(receiver
         ? { receiver, replyStore: await mongo.openReplyStore() }

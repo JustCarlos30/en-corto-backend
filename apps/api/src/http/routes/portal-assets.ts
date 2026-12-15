@@ -1,7 +1,7 @@
 import { portalCardStyle } from "../../portal-theme.js";
 import type { Route } from "../types.js";
 
-// GET /portal.css: estilo de las páginas de una tarjeta (/vincular, /conectar).
+// GET /portal.css: estilo de las páginas de una tarjeta (/conectar).
 export function portalAssetsRoute(): Route {
   return async (req, res, path) => {
     if (req.method !== "GET" || path !== "/portal.css") return false;

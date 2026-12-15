@@ -26,7 +26,7 @@ export type OperatorCaller = {
   role: "operator";
   phone: string;
   via: "cookie" | "bearer";
-  /** Sesión de la app; undefined con la cookie del panel. */
+  /** Sesión de la app; undefined con la cookie de sesión del dashboard. */
   sessionId?: string;
 };
 
@@ -83,7 +83,7 @@ export const operation = <A extends V1AuthLevel>(
   op: Extract<V1Operation, { auth: A }>,
 ): V1Operation => op as V1Operation;
 
-/** Sesión de la cookie del panel (businessSessions); opcional. */
+/** Sesión de la cookie de sesión del dashboard (businessSessions); opcional. */
 export type PanelCookieSessions = {
   operator(req: IncomingMessage, now: Date): Promise<string | null>;
   sameOrigin(req: IncomingMessage): boolean;

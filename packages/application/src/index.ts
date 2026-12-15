@@ -63,13 +63,11 @@ export { memoryProblem } from "./operations/memory.js";
 export {
   type AssistantOperation,
   type ConnectionOperation,
-  isWebLoginOperation,
   MAX_DRAFTS,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_STEPS,
   MAX_PLAN_STEPS,
   type Operation,
-  type WebLoginOperation,
 } from "./operations/operation.js";
 export { parseOperation } from "./operations/parse.js";
 export type {
@@ -188,13 +186,11 @@ export type {
 } from "./ports/oauth-provider.js";
 export type {
   ChatTask,
-  ChatTemplateResult,
-  ClaimChatTemplate,
   OperatorChatStore,
   OperatorCommand,
   OperatorMessage,
 } from "./ports/operator-chat-store.js";
-export { WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
+export { isCepDocument, WA_MESSAGE_ID } from "./ports/operator-chat-store.js";
 export type {
   OtpCheck,
   OtpRequest,
@@ -254,7 +250,6 @@ export type {
 } from "./ports/test-reply-store.js";
 // Entrar a la web con Google (ADR 0020).
 export {
-  type ActiveWebIdentity,
   type GoogleLoginProvider,
   WEB_LINK_MS,
   type WebIdentityStatus,
@@ -321,10 +316,8 @@ export {
   type ChatOperation,
   type ChatPlanInfo,
   chatMessageWire,
-  historyText,
   processNextAppChatMessage,
   sendAppChatMessage,
-  withChatHistory,
 } from "./use-cases/app-chat.js";
 // Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8).
 export {
@@ -471,13 +464,10 @@ export {
 } from "./use-cases/operator-registry.js";
 export {
   canonicalWhatsAppPhone,
-  listPanelPatients,
   normalizePhone,
   PANEL_IMPORT_LIMIT,
   type PanelStore,
-  panelAgenda,
   panelPatient,
-  savePanelPatients,
 } from "./use-cases/panel.js";
 export {
   connectFromSession,
@@ -519,7 +509,6 @@ export {
   type PaymentEvents,
   publishChargeUpdate,
   type YaCayoTemplate,
-  yaCayoText,
 } from "./use-cases/payment-notices.js";
 export {
   buildPlanSteps,
@@ -529,15 +518,11 @@ export {
   planFromMessage,
   planIdFor,
 } from "./use-cases/plan-from-message.js";
-export { processNextOperatorCommand } from "./use-cases/process-next-operator-command.js";
-export { processNextTemplate } from "./use-cases/process-next-template.js";
 export {
-  answerProspect,
-  PROSPECT_PERSONA,
-  PROSPECT_SESSION,
-  PROSPECT_SKILLS,
-  signupSummary,
-} from "./use-cases/prospect.js";
+  CEP_NEEDS_SESSION,
+  processNextOperatorCommand,
+} from "./use-cases/process-next-operator-command.js";
+export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
@@ -558,13 +543,8 @@ export {
 export {
   completeGoogleLogin,
   GOOGLE_ISSUERS,
-  GOOGLE_LINK_ANSWER,
   type GoogleLoginResult,
   googleIdentity,
-  handleWebLogin,
-  isGoogleLinkPrompt,
   maskEmail,
-  requestGoogleLink,
-  sendNextGoogleLinkPrompt,
   startGoogleLogin,
 } from "./use-cases/web-login.js";

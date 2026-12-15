@@ -26,13 +26,7 @@ export function createApiWebLogin(
     redirectUri: `${origin}/login/callback`,
   });
   return {
-    start: (token, now) =>
-      startGoogleLogin({
-        store,
-        provider,
-        ...(token !== undefined ? { token } : {}),
-        now,
-      }),
+    start: (now) => startGoogleLogin({ store, provider, now }),
     complete: (state, binding, code, now) =>
       completeGoogleLogin({
         store,

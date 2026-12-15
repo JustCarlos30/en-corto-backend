@@ -21,6 +21,7 @@ import {
   sendPatientMessage,
   sendReceipt,
 } from "@encorto/application";
+import { attachCepEvidence } from "./cep-evidence.js";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
 
@@ -39,8 +40,6 @@ export function createPaymentFlows(ports: PaymentPorts) {
         now,
         simulated,
         clinic: ports.patients.clinic,
-        notify: ports.notify,
-        ...(ports.pointer ? { whatsappNotices: false } : {}),
         ...(ports.events
           ? {
               // `patient.alert` para la app: solo el cobro, el tipo y el plan.
@@ -111,14 +110,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                     created,
                   )
                   .catch(() => undefined);
-                // Con OPERATOR_WHATSAPP=pointer se aprueba en la app (plan.created
-                // ya le avisa): nada de pedir un «Sí» por WhatsApp.
-                if (!ports.pointer)
-                  await ports.notify(
-                    charge.operatorId,
-                    charge.id,
-                    `📅 ${summary}.\n\n👉 ¿Lo hago? Responde *Sí* o *No* · vence en 2 h`,
-                  );
+                // Se aprueba en la app: plan.created ya le avisa.
                 return planId;
               },
             }
@@ -247,6 +239,19 @@ export function createPaymentFlows(ports: PaymentPorts) {
   };
   return {
     operation,
+    /** XML del CEP mandado por WhatsApp (la única operación que queda ahí). */
+    evidence: async (
+      task: ChatTask,
+      allowed: () => Promise<boolean>,
+    ): Promise<string> => {
+      const op = task.operation;
+      if (op?.kind !== "media" || op.mediaType !== "document")
+        return "Solicitud inválida.";
+      // Preview nunca manda documentos a Banxico.
+      if (simulated) return "SIMULACIÓN: el CEP externo se habilita en live.";
+      const media = await ports.download(op.mediaId, op.mediaType);
+      return attachCepEvidence(ports, op.caption, media, allowed);
+    },
     /** Mensaje de un paciente de este consultorio (flujo de cita). */
     patient: async (message: PatientInboxMessage) =>
       patient ? handlePatientMessage(patient, message) : false,
@@ -299,11 +304,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
         gateway,
         now,
         hasOperator: ports.hasOperator,
-        notify: ports.notify,
         simulated,
         ...(ports.events ? { events: ports.events } : {}),
         ...(ports.yaCayoTemplate ? { template: ports.yaCayoTemplate } : {}),
-        ...(ports.pointer ? { pointer: true } : {}),
         remind: async (phone) => {
           if (simulated) return true;
           return ports.sendReminder(phone);

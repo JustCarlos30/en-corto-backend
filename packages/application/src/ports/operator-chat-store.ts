@@ -1,4 +1,4 @@
-import type { JobOutcome, TemplateJob, TemplateName } from "@encorto/domain";
+import type { TemplateName } from "@encorto/domain";
 import type { Operation } from "../operations/operation.js";
 
 export type OperatorCommand =
@@ -19,6 +19,16 @@ export type OperatorMessage = {
   /** Teléfono de quien escribe, solo si no es una operadora fija (ADR 0017). */
   phone?: string;
 };
+/**
+ * XML del CEP de Banxico mandado por WhatsApp: lo único que la operadora
+ * todavía hace por ahí (no hay subida de CEP en /v1; ver docs/deuda.md).
+ */
+export function isCepDocument(
+  operation: Operation | undefined,
+): operation is Extract<Operation, { kind: "media" }> {
+  return operation?.kind === "media" && operation.mediaType === "document";
+}
+
 export type ChatTask = {
   id: string;
   operatorId: string;
@@ -43,7 +53,7 @@ export interface OperatorChatStore {
     now: Date,
   ): Promise<void>;
   /**
-   * OPERATOR_WHATSAPP=pointer: reserva de forma atómica la respuesta «la app
+   * Reserva de forma atómica la respuesta «la app
    * está en…» para este remitente. true solo si no se le contestó en los
    * últimos `windowMs` (así no hay bucles ni spam aunque escriba mucho).
    */
@@ -53,11 +63,3 @@ export interface OperatorChatStore {
     windowMs: number,
   ): Promise<boolean>;
 }
-
-export type ChatTemplateResult =
-  | JobOutcome
-  | { status: "unavailable" | "denied" };
-export type ClaimChatTemplate = (
-  id: string,
-  at: string,
-) => Promise<TemplateJob | null>;

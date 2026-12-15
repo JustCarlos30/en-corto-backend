@@ -1,7 +1,7 @@
 // Entrar a la web con Google (ADR 0020): OpenID Connect con PKCE, state y
-// nonce, e identidades ligadas a la operadora solo con su Sí por WhatsApp.
-import { createHash, randomBytes, randomInt } from "node:crypto";
-import type { WebLoginOperation } from "../operations/operation.js";
+// nonce. Solo entran identidades ya vinculadas: la confirmación de un vínculo
+// nuevo era por WhatsApp y ya no existe (docs/deuda.md).
+import { createHash, randomBytes } from "node:crypto";
 import {
   type GoogleLoginProvider,
   WEB_LINK_MS,
@@ -20,15 +20,6 @@ export const GOOGLE_ISSUERS = [
 ] as const;
 /** Tolerancia de reloj para `iat`. */
 const CLOCK_SKEW_S = 300;
-
-/**
- * Pie de la confirmación por WhatsApp. El worker la manda con dos botones
- * («Sí vincular», «No vincular»); si WhatsApp los rechaza, sale este texto.
- */
-export const GOOGLE_LINK_ANSWER =
-  "\n\nResponde *Sí vincular* o *No vincular* · vence en 10 min";
-export const isGoogleLinkPrompt = (text: string) =>
-  text.endsWith(GOOGLE_LINK_ANSWER);
 
 /** «ana.lopez@gmail.com» → «a***@gmail.com». null si no parece correo. */
 export function maskEmail(email: string): string | null {
@@ -78,49 +69,21 @@ export function googleIdentity(
   return { sub, email: masked };
 }
 
-/** Worker: responde «Vincular Google» con un enlace de un solo uso. */
-export async function requestGoogleLink(d: {
-  store: WebLoginStore;
-  operatorId: string;
-  origin: string;
-  now: Date;
-}): Promise<string> {
-  const token = b64url(randomBytes(32));
-  await d.store.issueLink(
-    {
-      tokenHash: sha256(token),
-      operatorId: d.operatorId,
-      expiresAt: new Date(d.now.getTime() + WEB_LINK_MS),
-    },
-    d.now,
-  );
-  const current = await d.store.active(d.operatorId);
-  return `Para entrar a tu panel web con Google, abre este enlace y elige tu cuenta. Vence en 10 minutos y sirve una vez:\n${d.origin}/vincular#${token}\nDespués te pido aquí que confirmes con *Sí vincular*. No lo reenvíes.${
-    current
-      ? `\n\nYa tienes vinculada ${current.email}; si vinculas otra, la reemplaza.`
-      : ""
-  }`;
-}
-
 /**
- * API: abre el viaje a Google. Con `token` es la vinculación que llegó por
- * WhatsApp (se consume aquí); sin él, un login. El `state` y la cookie de
- * vínculo atan el regreso a este navegador; PKCE y `nonce`, al código.
+ * API: abre el viaje a Google. El `state` y la cookie de vínculo atan el
+ * regreso a este navegador; PKCE y `nonce`, al código.
  */
 export async function startGoogleLogin(d: {
   store: WebLoginStore;
   provider: GoogleLoginProvider;
-  token?: string;
   now: Date;
-}): Promise<{ url: string; binding: string } | null> {
-  if (d.token !== undefined && !isLinkSecret(d.token)) return null;
+}): Promise<{ url: string; binding: string }> {
   const state = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(32));
   const verifier = b64url(randomBytes(32));
   const binding = b64url(randomBytes(32));
-  const started = await d.store.startLogin(
+  await d.store.startLogin(
     {
-      ...(d.token !== undefined ? { tokenHash: sha256(d.token) } : {}),
       stateHash: sha256(state),
       bindingHash: sha256(binding),
       nonceHash: sha256(nonce),
@@ -129,7 +92,6 @@ export async function startGoogleLogin(d: {
     },
     d.now,
   );
-  if (!started) return null;
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   return {
     url: d.provider.authorizeUrl({ state, nonce, challenge }),
@@ -140,18 +102,11 @@ export async function startGoogleLogin(d: {
 export type GoogleLoginResult =
   /**
    * Identidad vinculada y activa: abre la sesión web, atada a esa identidad
-   * (`sub`) para que «Desvincular Google» la cierre.
+   * (`sub`).
    */
   | { kind: "session"; operatorId: string; identity: string }
-  /**
-   * Vinculación pendiente de su Sí por WhatsApp. `code` se muestra en su
-   * pantalla y se repite en la confirmación: si no coincide, no es suya.
-   */
-  | { kind: "pending"; code: string }
-  /** Esa cuenta de Google no está vinculada. */
+  /** Esa cuenta de Google no está vinculada: no se crea nada pendiente. */
   | { kind: "unlinked" }
-  /** Esa cuenta de Google ya es de otra operadora. */
-  | { kind: "taken" }
   /** Correo sin verificar en Google. */
   | { kind: "unverified" }
   /** Venció, ya se usó o volvió en otro navegador. */
@@ -181,8 +136,7 @@ export async function completeGoogleLogin(d: {
     sha256(d.binding),
     d.now,
   );
-  if (!pending || (pending.operatorId && !d.hasOperator(pending.operatorId)))
-    return { kind: "rejected" };
+  if (!pending) return { kind: "rejected" };
   let claims: Record<string, unknown>;
   try {
     claims = await d.provider.exchange(d.code, pending.verifier);
@@ -196,86 +150,8 @@ export async function completeGoogleLogin(d: {
   });
   if (identity === "unverified") return { kind: "unverified" };
   if (!identity) return { kind: "failed" };
-  if (pending.operatorId) {
-    const code = String(randomInt(0, 10_000)).padStart(4, "0");
-    const proposed = await d.store.propose(
-      {
-        operatorId: pending.operatorId,
-        sub: identity.sub,
-        email: identity.email,
-        code,
-        expiresAt: new Date(d.now.getTime() + WEB_LINK_MS),
-      },
-      d.now,
-    );
-    if (proposed === "taken") return { kind: "taken" };
-    if (proposed === "pending") return { kind: "pending", code };
-    return {
-      kind: "session",
-      operatorId: pending.operatorId,
-      identity: identity.sub,
-    };
-  }
   const operatorId = await d.store.activeOperator(identity.sub);
   return operatorId && d.hasOperator(operatorId)
     ? { kind: "session", operatorId, identity: identity.sub }
     : { kind: "unlinked" };
-}
-
-/**
- * Worker: manda por WhatsApp la siguiente confirmación pendiente. Se reclama
- * una sola vez: si el envío falla no se reintenta (vuelve a pedir el enlace).
- * @deprecated Solo con `OPERATOR_WHATSAPP=full`: con `pointer` el «Sí
- * vincular» por WhatsApp ya no se atiende (docs/deuda.md).
- */
-export async function sendNextGoogleLinkPrompt(d: {
-  store: WebLoginStore;
-  send: (operatorId: string, id: string, text: string) => Promise<void>;
-  now: Date;
-}): Promise<boolean> {
-  const prompt = await d.store.claimPrompt(d.now);
-  if (!prompt) return false;
-  await d.send(
-    prompt.operatorId,
-    `google-${prompt.id}`,
-    `¿Vinculo tu Google *${prompt.email}* a En Corto?${
-      prompt.code
-        ? ` Código: *${prompt.code}*. Debe ser el mismo que ves en tu pantalla.`
-        : ""
-    } Con esa cuenta entrarás a tu panel web. Si no la reconoces o el código no coincide, responde No: nadie entra sin tu Sí.${GOOGLE_LINK_ANSWER}`,
-  );
-  return true;
-}
-
-/** Worker: «Vincular Google», «Desvincular Google» y la respuesta Sí/No. */
-export async function handleWebLogin(d: {
-  store: WebLoginStore;
-  operation: WebLoginOperation;
-  operatorId: string;
-  origin: string;
-  now: Date;
-}): Promise<string> {
-  const panel = `${d.origin}/panel`;
-  if (d.operation.kind === "googleLink") return requestGoogleLink(d);
-  if (d.operation.kind === "googleUnlink") {
-    const email = await d.store.unlink(d.operatorId, d.now);
-    return email
-      ? `Listo: desvinculé ${email}. Ya no podrás entrar a la web con esa cuenta, y si la tenías abierta con ella, se cerró.`
-      : "No tienes una cuenta de Google vinculada. Para vincular una escribe Vincular Google.";
-  }
-  const result = await d.store.answer(
-    d.operatorId,
-    d.operation.accept,
-    d.now,
-    d.operation.prompt,
-  );
-  if (result === "stale")
-    return "Por seguridad no vinculé nada: te llegó más de una confirmación de Google. Si fuiste tú, escribe Vincular Google otra vez y responde solo a la nueva.";
-  if (result === "none")
-    return "No hay ninguna vinculación pendiente o ya venció. Para vincular tu cuenta de Google escribe Vincular Google.";
-  if (result === "taken")
-    return "Esa cuenta de Google ya está vinculada a otra operadora. Escribe Vincular Google y usa otra cuenta.";
-  return result.status === "active"
-    ? `Listo: ${result.email} quedó vinculada. Entra a tu panel con *Entrar con Google* en ${panel}`
-    : `No vinculé ${result.email}. Nadie entra a tu panel sin tu Sí.`;
 }

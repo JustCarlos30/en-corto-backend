@@ -73,7 +73,7 @@ describe("composeAppChat", () => {
     }
   });
 
-  it("sin operation responde el aviso fijo y recordWhatsApp guarda el turno", async () => {
+  it("sin operation responde el aviso fijo", async () => {
     const s = setup();
     const chat = composeAppChat({
       stores: s.stores,
@@ -88,22 +88,5 @@ describe("composeAppChat", () => {
     expect(s.stores.history.messages.at(-1)?.text).toContain(
       "no está activado",
     );
-    const wrapped = chat.recordWhatsApp(async () => "listo");
-    await wrapped(
-      {
-        id: "wa",
-        operatorId: "op-1",
-        command: "operacion",
-        grantId: "g",
-        operation: { kind: "proposal", text: "hola" },
-      },
-      async () => true,
-    );
-    expect(
-      s.stores.history.messages.slice(-2).map((m) => [m.channel, m.text]),
-    ).toEqual([
-      ["whatsapp", "hola"],
-      ["whatsapp", "listo"],
-    ]);
   });
 });

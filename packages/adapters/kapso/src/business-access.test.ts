@@ -4,10 +4,7 @@ import {
   createLoginDecoder,
   createOperatorDecoder,
   operatorDirectory,
-  sendKapsoGoogleLink,
-  sendKapsoPlan,
   sendKapsoText,
-  sendKapsoTyping,
 } from "./index.js";
 
 const options = {
@@ -207,8 +204,8 @@ describe("business login decoder", () => {
   it.each([
     ["plan_si", "approvePlan"],
     ["plan_no", "discardPlan"],
-    ["google_si", "googleAnswer"],
-    ["google_no", "googleAnswer"],
+    ["google_si", null],
+    ["google_no", null],
     ["Aprobar todo", null],
     ["entrar", null],
     ["Vincular Google", null],
@@ -227,63 +224,7 @@ describe("business login decoder", () => {
     const message = createOperatorDecoder(options)(raw, signed(raw), now);
     expect(message?.operation?.kind ?? null).toBe(kind);
     if (kind) expect(message?.command).toBe("operacion");
-    if (kind === "googleAnswer")
-      expect(message?.operation).toEqual({
-        kind: "googleAnswer",
-        accept: id === "google_si",
-      });
   });
-
-  it.each([
-    ["google_si:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", true],
-    ["google_no:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", false],
-    ["google_si:no-es-un-id", null],
-    ["google_si:0B9E3C1A-2F4D-4E5A-8B6C-7D8E9F0A1B2C", null],
-    ["plan_si:0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c", null],
-  ])(
-    "a Google button %j carries the id of its own confirmation",
-    (id, accept) => {
-      const payload = fixture();
-      const raw = Buffer.from(
-        JSON.stringify({
-          ...payload,
-          message: {
-            ...payload.message,
-            type: "interactive",
-            interactive: { type: "button_reply", button_reply: { id } },
-          },
-        }),
-      );
-      const message = createOperatorDecoder(options)(raw, signed(raw), now);
-      if (accept === null) expect(message).toBeNull();
-      else
-        expect(message).toMatchObject({
-          command: "operacion",
-          operation: {
-            kind: "googleAnswer",
-            accept,
-            prompt: "0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c",
-          },
-        });
-    },
-  );
-
-  it.each([
-    ["Vincular Google", { kind: "googleLink" }],
-    ["desvincular google", { kind: "googleUnlink" }],
-    ["Sí vincular", { kind: "googleAnswer", accept: true }],
-    ["NO VINCULAR", { kind: "googleAnswer", accept: false }],
-  ])(
-    "Google login text %j is an exact operation, not a plan answer",
-    (text, operation) => {
-      const payload = fixture();
-      payload.message.text.body = text;
-      const raw = Buffer.from(JSON.stringify(payload));
-      expect(
-        createOperatorDecoder(options)(raw, signed(raw), now),
-      ).toMatchObject({ command: "operacion", operation });
-    },
-  );
 
   it("rejects interactive button ids even when they say Entrar", () => {
     const payload = fixture();
@@ -372,59 +313,6 @@ describe("operator text delivery (mock transport only)", () => {
       const message = createOperatorDecoder(options)(raw, signed(raw), now);
       expect(message?.waMessageId).toBe(kept ? id : undefined);
     }
-  });
-
-  it("typing indicator marks the message read and shows typing", async () => {
-    const transport = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", transport);
-    await sendKapsoTyping("k", options.phoneNumberId, "wamid.ABCDEFGH12");
-    expect(JSON.parse(transport.mock.calls[0]?.[1].body)).toEqual({
-      messaging_product: "whatsapp",
-      status: "read",
-      message_id: "wamid.ABCDEFGH12",
-      typing_indicator: { type: "text" },
-    });
-  });
-
-  it("a plan goes with exactly the Sí/No buttons; too long goes as plain text", async () => {
-    const transport = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", transport);
-    await sendKapsoPlan("k", options.phoneNumberId, "15555550100", "*Plan*");
-    await sendKapsoPlan(
-      "k",
-      options.phoneNumberId,
-      "15555550100",
-      "x".repeat(1025),
-    );
-    const [first, second] = transport.mock.calls.map(([, r]) =>
-      JSON.parse(r.body),
-    );
-    expect(first).toMatchObject({
-      type: "interactive",
-      interactive: { type: "button", body: { text: "*Plan*" } },
-    });
-    expect(
-      first.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual(["plan_si", "plan_no"]);
-    expect(second.type).toBe("text");
-    await sendKapsoGoogleLink(
-      "k",
-      options.phoneNumberId,
-      "15555550100",
-      "¿Vinculo?",
-    );
-    const google = JSON.parse(transport.mock.calls[2]?.[1].body);
-    expect(
-      google.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual(["google_si", "google_no"]);
   });
 
   it("sends one Spanish plain text request to fixed v24 with redirects disabled", async () => {

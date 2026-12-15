@@ -3,12 +3,8 @@ import {
   createKapsoTemplateSender,
   operatorDirectory,
 } from "@encorto/adapter-kapso";
-import { GOOGLE_LINK_ANSWER } from "@encorto/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createOperatorReply,
-  openOptionalWebLogin,
-} from "./business-access.js";
+import { createOperatorReply } from "./business-access.js";
 
 const fs = vi.hoisted(() => ({
   mkdir: vi.fn(),
@@ -159,39 +155,6 @@ describe("operator replies", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it("sends the Vincular Google confirmation with its own buttons, falling back to text", async () => {
-    const reply = createOperatorReply({ ...config, mode: "live" });
-    const text = `¿Vinculo tu Google *a***@gmail.com*?${GOOGLE_LINK_ANSWER}`;
-    await reply(operatorId, "google-1", text);
-    const first = JSON.parse(transport.mock.calls[0]?.[1].body);
-    expect(first.type).toBe("interactive");
-    expect(first.interactive.body.text).toBe(
-      "¿Vinculo tu Google *a***@gmail.com*?",
-    );
-    expect(
-      first.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual(["google_si", "google_no"]);
-    transport.mockResolvedValueOnce(new Response(null, { status: 400 }));
-    await reply(operatorId, "google-2", text);
-    const fallback = JSON.parse(transport.mock.calls[2]?.[1].body);
-    expect(fallback).toMatchObject({ type: "text", text: { body: text } });
-  });
-
-  it("ties the confirmation buttons to that prompt's id", async () => {
-    const reply = createOperatorReply({ ...config, mode: "live" });
-    const id = "0b9e3c1a-2f4d-4e5a-8b6c-7d8e9f0a1b2c";
-    const text = `¿Vinculo tu Google *a***@gmail.com*?${GOOGLE_LINK_ANSWER}`;
-    await reply(operatorId, `google-${id}`, text);
-    const sent = JSON.parse(transport.mock.calls[0]?.[1].body);
-    expect(
-      sent.interactive.action.buttons.map(
-        (b: { reply: { id: string } }) => b.reply.id,
-      ),
-    ).toEqual([`google_si:${id}`, `google_no:${id}`]);
-  });
-
   it("rejects symlink directories and multiply-linked files before writing", async () => {
     const reply = createOperatorReply(config);
     fs.lstat.mockResolvedValueOnce({
@@ -212,19 +175,5 @@ describe("operator replies", () => {
     );
     expect(fs.file.truncate).not.toHaveBeenCalled();
     expect(fs.file.close).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("arranque del worker sin permisos de Atlas para Entrar con Google", () => {
-  it("si createIndex falla, apaga solo el login con Google y no detiene el worker", async () => {
-    const log = vi.fn();
-    const unauthorized = Object.assign(new Error("not authorized"), {
-      code: 13,
-      codeName: "Unauthorized",
-    });
-    await expect(
-      openOptionalWebLogin(() => Promise.reject(unauthorized), log),
-    ).resolves.toBeUndefined();
-    expect(log).toHaveBeenCalledWith("Web login unavailable; Google login off");
   });
 });

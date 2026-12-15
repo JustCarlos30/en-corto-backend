@@ -7,8 +7,9 @@ import type { Clock, Route } from "../types.js";
 
 type Sessions = ReturnType<typeof businessSessions>;
 
-// GET /auth/me y POST /auth/logout. La sesión se abre con Google
-// (/login/callback, ADR 0020); el enlace mágico /acceso ya no existe.
+// GET /auth/me y POST /auth/logout de la cookie de sesión. El dashboard (/app/)
+// cierra con /auth/logout; /auth/me queda como comprobación mínima de la
+// cookie. La sesión se abre con Google (/login/callback, ADR 0020).
 export function authRoute(
   business: BusinessApiAccess,
   sessions: Sessions,

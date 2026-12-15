@@ -18,9 +18,9 @@ import type { PaymentPorts } from "../payments/ports.js";
 type AppPushConfig = ReturnType<typeof readAppPushConfig>;
 
 /**
- * «¡Ya cayó!» por plantilla aprobada para quien no tiene sesión de WhatsApp.
- * undefined (sin KAPSO_TEMPLATE_YA_CAYO, en preview o sin llave de Kapso):
- * el aviso queda pendiente hasta su próximo «Entrar».
+ * «¡Ya cayó!» por plantilla aprobada de WhatsApp: aviso opcional a la
+ * profesional, además del push. undefined (sin KAPSO_TEMPLATE_YA_CAYO, en
+ * preview o sin llave de Kapso): solo el push.
  */
 export function createYaCayoTemplate(options: {
   config: AppPushConfig;

@@ -3,8 +3,8 @@
 API y worker de En Corto, más el núcleo compartido (dominio, casos de uso y adaptadores). Parte del monorepo [en-corto](https://github.com/JustCarlos30/en-corto) (submodule `backend/`).
 
 ```
-apps/api        servidor HTTP: /v1 (app y dashboard), webhooks de Kapso y pey, login con Google, /health, panel viejo (deprecado)
-apps/worker     loop sobre Mongo: cobros, CEP, asistente (Claude), chat de la app, push, eventos, chat de WhatsApp de la operadora (deprecado)
+apps/api        servidor HTTP: /v1 (app y dashboard), webhooks de Kapso y pey, login con Google (cookie del dashboard), /conectar, /health
+apps/worker     loop sobre Mongo: cobros, CEP, asistente (Claude), chat de la app, push, eventos, flujo de cita del paciente por WhatsApp
 packages/
   domain        tipos y reglas puras (cobros, dinero, plantillas)
   application   casos de uso y puertos; la lógica vive aquí, una sola vez
@@ -13,6 +13,8 @@ packages/
 ```
 
 api y worker solo se hablan a través de Mongo, así que siempre salen juntos y con la misma versión del núcleo. El dashboard y la app móvil consumen la API; no importan código de aquí.
+
+La profesional trabaja solo en la app y el dashboard (`/v1`); el WhatsApp del consultorio es para pacientes (ver D16). Por eso **`API_V1=on` es obligatoria** en cualquier despliegue con operadoras: sin `/v1` no tienen por dónde entrar.
 
 ```sh
 pnpm install && pnpm setup:tools

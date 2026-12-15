@@ -1,6 +1,7 @@
 # AGENTS.md · Asistente En Corto
 
-Especificación del agente conversacional que atiende a la operadora por WhatsApp.
+Especificación del agente conversacional que atiende a la operadora en el chat de la
+app y el dashboard (`/v1/chat`; por WhatsApp ya no la atiende, ver docs/api/DECISIONS.md, D16).
 Es la fuente de la persona (`ASSISTANT_PERSONA`) y del catálogo de herramientas
 (`ASSISTANT_SKILLS`) en [`src/use-cases/assistant-skills.ts`](src/use-cases/assistant-skills.ts).
 `src/agents-md.test.ts` falla si este archivo y el código dejan de coincidir.
@@ -77,9 +78,8 @@ Implementación: [`conversation.ts`](src/use-cases/conversation.ts).
 
 ### Botones
 
-Cada plan se envía con dos botones, **Sí, hazlo** y **No**. Un botón vale exactamente
-lo mismo que escribir `Sí` o `No`: el decodificador solo acepta los IDs fijos
-`plan_si` y `plan_no`. Si WhatsApp rechaza los botones, sale el mismo texto sin ellos.
+En la app y el dashboard cada plan se aprueba o rechaza con sus botones
+(`POST /v1/plans/{id}/approve` y `/reject`). Por WhatsApp ya no salen planes.
 
 ## Herramientas de consulta
 
@@ -165,7 +165,6 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
 | Mensaje a un paciente | `Mensaje teléfono de 10 dígitos \| texto` (solo si la operadora pide escribirle; uno por paciente, máx. 3 por plan y 250 caracteres; [D17](../../docs/api/DECISIONS.md)). El servidor lo rechaza sin consentimiento, con BAJA, con la ventana de 24 h cerrada o si llegó en medios; el worker lo revisa otra vez antes de mandarlo |
 | Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le manda a ella su enlace de un uso y la autorización la da ella en Google |
-| Entrar a la web con Google | `Vincular Google` (solo si la operadora pide entrar a la web o al panel con su cuenta de Google). No entra al plan: el servidor le manda a ella su enlace de un uso; la vinculación solo queda activa cuando ella responde `Sí vincular` en este chat ([ADR 0020](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0020-login-google.md)) |
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 

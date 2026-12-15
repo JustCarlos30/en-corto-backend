@@ -1,5 +1,4 @@
 import type {
-  ClaimChatTemplate,
   JobOutcome,
   TemplateJob,
   TemplateStore,
@@ -78,27 +77,5 @@ export function templateStore(
         },
       );
     },
-  };
-}
-
-// Reclamo directo de una plantilla de chat por id (solo con negocio).
-export function claimChatTemplateById(
-  collection: Collection<StoredJob>,
-  tenant?: Tenant,
-): ClaimChatTemplate {
-  return async (id, at) => {
-    if (!tenant) return null;
-    return publicJob(
-      await collection.findOneAndUpdate(
-        {
-          ...tenant,
-          _id: tenantKey(tenant, id),
-          id,
-          status: "queued",
-        },
-        { $set: { status: "processing", updatedAt: new Date(at) } },
-        { returnDocument: "after", includeResultMetadata: false },
-      ),
-    );
   };
 }

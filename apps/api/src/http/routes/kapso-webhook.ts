@@ -1,15 +1,14 @@
-import { randomBytes } from "node:crypto";
 import {
-  BUSINESS_SESSION_MS,
+  isCepDocument,
   type OperatorMessage,
   recordTestReply,
 } from "@encorto/application";
-import { hashToken } from "../../business-access.js";
 import { readRawBody, WEBHOOK_BODY_LIMIT } from "../body.js";
 import { HttpError, reply } from "../respond.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
 
-// POST /webhooks/kapso: baja de paciente, flujo de cita, comando de operador o respuesta de prueba.
+// POST /webhooks/kapso: baja de paciente, flujo de cita, aviso «la app está en…»
+// a la operadora o respuesta de prueba.
 // Cada decodificador del adaptador verifica la firma sobre el cuerpo crudo.
 export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
   return async (req, res, path) => {
@@ -49,86 +48,42 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
         return true;
       }
     }
-    // OPERATOR_WHATSAPP=pointer: el WhatsApp es solo para pacientes. Lo que
-    // escriba una operadora (o un número sin cita abierta) no lo atiende el
-    // asistente ni abre sesión: se encola sin texto y el worker contesta una
-    // sola vez, con tope, dónde está la app.
-    const pointer = deps.business?.operatorWhatsApp === "pointer";
-    // Número desconocido: prospecto (ADR 0017), con tope diario por número.
-    if (
-      message?.phone &&
-      deps.business?.accounts &&
-      !deps.business.hasOperator(message.operatorId)
-    ) {
-      const gate = await deps.business.accounts.store.touch(
-        message.operatorId,
-        message.phone,
-        receivedAt,
-      );
-      if (gate === "limit") {
-        reply(res, 200, { status: "limited" });
-        return true;
-      }
-      const { phone: _, ...task } = message;
-      if (pointer) {
-        reply(res, 200, {
-          status: await deps.business.chat.enqueue(
-            pointerTask(task),
-            receivedAt,
-          ),
-        });
-        return true;
-      }
-      const status = await deps.business.chat.enqueue(
-        {
-          ...task,
-          command: message.command === "entrar" ? "operacion" : message.command,
-          ...(message.command === "entrar"
-            ? { operation: { kind: "proposal" as const, text: "Entrar" } }
-            : {}),
-        },
-        receivedAt,
-      );
-      reply(res, 200, { status });
-      return true;
-    }
-    if (
-      message &&
-      deps.business &&
-      deps.business.hasOperator(message.operatorId)
-    ) {
-      const business = deps.business;
-      if (pointer) {
-        const { phone: _, ...task } = message;
-        reply(res, 200, {
-          status: await business.chat.enqueue(pointerTask(task), receivedAt),
-        });
-        return true;
-      }
-      // «Entrar» firmado por su WhatsApp abre la sesión del chat y contesta la
-      // Ayuda. Ya no hay enlace web de un uso: la web se abre con Google
-      // (ADR 0020), y la Ayuda dice dónde.
-      if (message.command === "entrar") {
-        const sentAt = new Date(message.sentAt);
-        await business.store.openSignupSession(
+    // El WhatsApp del consultorio es solo para pacientes: la operadora trabaja
+    // en la app y el dashboard (/v1). Lo que escriba una operadora (o un
+    // número sin cita abierta) no lo atiende el asistente ni abre sesión: se
+    // encola sin texto y el worker contesta una sola vez, con tope, dónde
+    // está la app.
+    const business = deps.business;
+    const known = message && business?.hasOperator(message.operatorId);
+    // Número desconocido: solo con cuentas propias (ADR 0017) y con tope
+    // diario por número; si no, sigue como respuesta de prueba o se ignora.
+    const stranger = message?.phone && !known ? business?.accounts : undefined;
+    if (message && business && (known || stranger)) {
+      if (stranger && message.phone) {
+        const gate = await stranger.store.touch(
           message.operatorId,
-          hashToken(randomBytes(32).toString("base64url")),
-          sentAt,
-          new Date(sentAt.getTime() + BUSINESS_SESSION_MS),
-        );
-        const { phone: _, ...task } = message;
-        const status = await business.chat.enqueue(
-          { ...task, command: "ayuda" },
+          message.phone,
           receivedAt,
         );
-        reply(res, 200, { status });
-        return true;
+        if (gate === "limit") {
+          reply(res, 200, { status: "limited" });
+          return true;
+        }
       }
-      const status = await business.chat.enqueue(
-        { ...message, command: message.command },
-        receivedAt,
-      );
-      reply(res, 200, { status });
+      const { phone: _, ...task } = message;
+      // El XML del CEP de una operadora se queda con su operación (el worker
+      // lo valida y adjunta); todo lo demás es solo quién y cuándo.
+      const queued =
+        known && isCepDocument(task.operation)
+          ? {
+              ...pointerTask(task),
+              command: "operacion" as const,
+              operation: task.operation,
+            }
+          : pointerTask(task);
+      reply(res, 200, {
+        status: await business.chat.enqueue(queued, receivedAt),
+      });
       return true;
     }
     if (!deps.receiver || !deps.replyStore) {
@@ -149,8 +104,8 @@ export function kapsoWebhookRoute(deps: ApiDependencies, clock: Clock): Route {
 }
 
 /**
- * Modo `pointer`: solo quién y cuándo. Sin texto, sin operación y sin
- * «Entrar»: el worker no lo interpreta, solo contesta dónde está la app.
+ * Solo quién y cuándo. Sin texto, sin operación y sin «Entrar»: el worker no
+ * lo interpreta, solo contesta dónde está la app.
  */
 function pointerTask(
   message: Omit<OperatorMessage, "phone">,

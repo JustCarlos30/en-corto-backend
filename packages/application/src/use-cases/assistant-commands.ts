@@ -91,7 +91,7 @@ const failed = (text: string) =>
  * app. Si la sesión vence, para y no devuelve los pasos que faltaban.
  */
 export async function runPlanSteps(
-  d: Omit<AssistantDeps, "sources" | "connect" | "linkGoogle">,
+  d: Omit<AssistantDeps, "sources" | "connect">,
   steps: readonly PlanStep[],
 ): Promise<PlanStepResult[]> {
   const run = (operation: Operation) =>

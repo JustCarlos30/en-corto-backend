@@ -10,16 +10,10 @@ import { connectionsRoute } from "./http/routes/connections.js";
 import { healthRoute } from "./http/routes/health.js";
 import { kapsoWebhookRoute } from "./http/routes/kapso-webhook.js";
 import { loginRoute } from "./http/routes/login.js";
-import { panelRoute } from "./http/routes/panel.js";
 import { peyWebhookRoute } from "./http/routes/pey-webhook.js";
 import { portalAssetsRoute } from "./http/routes/portal-assets.js";
 import { previewLabRoute } from "./http/routes/preview-lab.js";
-import {
-  type ApiDependencies,
-  createClock,
-  type PanelTenant,
-  type Route,
-} from "./http/types.js";
+import { type ApiDependencies, createClock, type Route } from "./http/types.js";
 import { V1_OPERATIONS } from "./http/v1/registry.js";
 import { v1Route, v1UnavailableRoute } from "./http/v1/router.js";
 
@@ -40,17 +34,8 @@ export function createApi(deps: ApiDependencies) {
   if (deps.mode === "live" && !deps.business) {
     throw new Error("Live API requires business configuration");
   }
-  if (deps.panel && !deps.business) {
-    throw new Error("Panel requires business configuration");
-  }
-  if (
-    (deps.panelConnections ||
-      deps.memory ||
-      deps.panelTenant ||
-      deps.webLogin) &&
-    !deps.panel
-  ) {
-    throw new Error("Panel connections and Google login require the panel");
+  if (deps.webLogin && !deps.business) {
+    throw new Error("Google login requires business configuration");
   }
   if (deps.connections && !deps.business) {
     throw new Error("Connections require business configuration");
@@ -67,50 +52,27 @@ export function createApi(deps: ApiDependencies) {
   const sessions = deps.business
     ? businessSessions(deps.business, deps.mode, deps.webLogin?.owner)
     : undefined;
-  // /v1 solo existe si la composición lo pide; acepta la cookie del panel
-  // cuando hay business, y siempre el bearer de la app.
+  // /v1 solo existe si la composición lo pide; acepta la cookie de sesión
+  // (dashboard en /app/) cuando hay business, y siempre el bearer de la app.
   if (deps.v1) routes.push(v1Route(deps.v1, V1_OPERATIONS, clock, sessions));
   // API_V1=on pero sus colecciones no abrieron: /v1 responde 503 y lo demás
-  // (webhooks de pey y Kapso, panel) sigue arriba.
+  // (webhooks de pey y Kapso, login) sigue arriba.
   else if (deps.v1Unavailable) routes.push(v1UnavailableRoute());
   if (deps.business && sessions) {
     routes.push(portalAssetsRoute(), authRoute(deps.business, sessions, clock));
-    if (deps.panel) {
-      const platform: PanelTenant = {
-        store: deps.panel,
-        ...(deps.panelConnections
-          ? { connections: deps.panelConnections }
-          : {}),
-        ...(deps.memory ? { memory: deps.memory } : {}),
-      };
+    if (deps.webLogin)
       routes.push(
-        panelRoute(
-          deps.panelTenant ?? (async () => platform),
+        loginRoute(
+          deps.business,
+          deps.webLogin,
           sessions,
           clock,
-          deps.business.origin,
+          deps.trustProxyHops ?? 0,
         ),
       );
-      if (deps.webLogin)
-        routes.push(
-          loginRoute(
-            deps.business,
-            deps.webLogin,
-            sessions,
-            clock,
-            deps.trustProxyHops ?? 0,
-          ),
-        );
-    }
     if (deps.connections)
       routes.push(
-        connectionsRoute(
-          deps.business,
-          deps.connections,
-          sessions,
-          clock,
-          Boolean(deps.panel),
-        ),
+        connectionsRoute(deps.business, deps.connections, sessions, clock),
       );
   }
   routes.push(

@@ -1,4 +1,4 @@
-import { type Charge, formatPesos, type PaymentStatus } from "@encorto/domain";
+import type { Charge, PaymentStatus } from "@encorto/domain";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 
@@ -7,22 +7,19 @@ import type { PaymentStore } from "../ports/payment-store.js";
 // Un pago verificado por pey (webhook firmado + conciliación) queda con el
 // aviso en `queued`. Aquí se reclama y:
 //   1. se publica `charge.updated` y `payment.verified` en el outbox (SSE y
-//      push a la app), siempre, con o sin sesión de WhatsApp;
-//   2. por WhatsApp: texto libre si la operadora tiene sesión «Entrar»
-//      vigente; si no, la plantilla aprobada (KAPSO_TEMPLATE_YA_CAYO) cuando
-//      está configurada; si tampoco, queda `pending` y sale en su próximo
-//      «Entrar». Nunca se descarta en silencio.
-//   3. Con OPERATOR_WHATSAPP=pointer no hay texto libre ni «Entrar»: llega por
-//      push/SSE (paso 1) y, si está configurada, también por la plantilla.
-//      Nunca queda `pending` esperando un «Entrar» que ya no va a llegar.
+//      push a la app);
+//   2. si está configurada, sale también la plantilla aprobada de WhatsApp
+//      (KAPSO_TEMPLATE_YA_CAYO), aviso opcional a la profesional. Por WhatsApp
+//      nunca hay texto libre.
+// Sin outbox ni plantilla no hay canal: queda `pending`.
 // Un cobro que no está `verified` nunca genera aviso.
 
 /** Outbox del consultorio dueño de este PaymentStore. */
 export type PaymentEvents = { outbox: EventOutbox; businessId: string };
 
 /**
- * «¡Ya cayó!» por plantilla aprobada de WhatsApp, para cuando la operadora no
- * tiene sesión abierta. `failed` = rechazada (sigue pendiente del «Entrar»).
+ * «¡Ya cayó!» por plantilla aprobada de WhatsApp (aviso opcional a la
+ * profesional). `failed` = rechazada.
  */
 export type YaCayoTemplate = (
   operatorId: string,
@@ -33,19 +30,12 @@ type PaymentNoticeDeps = {
   store: PaymentStore;
   now: () => Date;
   hasOperator: (id: string) => boolean;
-  notify: (operatorId: string, id: string, text: string) => Promise<void>;
-  simulated: boolean;
   events?: PaymentEvents;
   template?: YaCayoTemplate;
-  /** OPERATOR_WHATSAPP=pointer: sin texto libre a la operadora. */
-  pointer?: boolean;
 };
 
 /** Avisos por ciclo, para no acaparar el bucle del worker. */
 const MAX_PER_TICK = 20;
-
-export const yaCayoText = (charge: Charge, simulated: boolean) =>
-  `${simulated ? "SIMULACIÓN: " : ""}¡Ya cayó! Cobro ${charge.id}, $${formatPesos(charge.amountMinor)} MXN verificado. Consulta Agenda para ver el total.`;
 
 const isVerified = (
   charge: Charge,
@@ -78,8 +68,8 @@ export async function deliverPaymentNotices(
     const notice = await d.store.notification(d.now());
     if (!notice || !(await announce(d, notice))) break;
   }
-  // `pointer` sin outbox no tiene a dónde entregar los pendientes.
-  if (d.pointer && !d.events) return;
+  // Sin outbox no hay a dónde entregar los pendientes.
+  if (!d.events) return;
   for (let i = 0; i < MAX_PER_TICK; i++) {
     const notice = await d.store.pendingNotification(d.now());
     if (!notice || !(await deliverPending(d, notice))) break;
@@ -117,37 +107,12 @@ async function announce(d: PaymentNoticeDeps, notice: Charge) {
       return false;
     }
   }
-  if (d.pointer) return announceWithoutChat(d, notice);
-  let status: "accepted" | "unknown" | "pending" = "pending";
-  try {
-    const operator = notice.operatorId;
-    if (
-      d.hasOperator(operator) &&
-      (await d.store.canNotify(operator, d.now()))
-    ) {
-      status = "unknown";
-      await d.notify(operator, notice.id, yaCayoText(notice, d.simulated));
-      status = "accepted";
-    } else if (d.template && d.hasOperator(operator)) {
-      status = "unknown";
-      const sent = await d.template(operator, notice);
-      // Rechazada por WhatsApp: no salió, espera su próximo «Entrar».
-      status =
-        sent === "accepted"
-          ? "accepted"
-          : sent === "failed"
-            ? "pending"
-            : "unknown";
-    }
-  } finally {
-    await d.store.finishNotification(notice.id, status);
-  }
-  return true;
+  return announceWithoutChat(d, notice);
 }
 
 /**
- * OPERATOR_WHATSAPP=pointer: el evento ya salió (push/SSE); por WhatsApp solo
- * la plantilla aprobada, si la hay. `accepted` = le llegó por algún canal.
+ * El evento ya salió (push/SSE); por WhatsApp solo la plantilla aprobada, si
+ * la hay. `accepted` = le llegó por algún canal.
  * Sin outbox ni plantilla no hay canal: queda `pending` (sin texto libre).
  */
 async function announceWithoutChat(
@@ -175,34 +140,15 @@ async function announceWithoutChat(
   return true;
 }
 
-/** Aviso que esperaba a WhatsApp: la operadora acaba de «Entrar». */
+/**
+ * Aviso que quedó `pending` (sin canal, o de cuando había «Entrar» por WhatsApp).
+ * Ya tuvo su evento (push/SSE) al verificarse: se cierra sin reintentar nada
+ * por WhatsApp (ni texto ni plantilla en cada ciclo).
+ */
 async function deliverPending(d: PaymentNoticeDeps, notice: Charge) {
-  if (!isVerified(notice)) {
-    await d.store.finishNotification(notice.id, "unknown");
-    return true;
-  }
-  // En `pointer` no hay texto libre: los pendientes de antes del cambio ya
-  // tuvieron su evento (push/SSE) al verificarse. Se cierran sin reintentar
-  // nada por WhatsApp (ni texto ni plantilla en cada ciclo).
-  if (d.pointer) {
-    await d.store.finishNotification(notice.id, "accepted");
-    return true;
-  }
-  if (!d.hasOperator(notice.operatorId)) {
-    await d.store.finishNotification(notice.id, "pending");
-    // Sin operadora en el registro volvería a salir el mismo: hasta el siguiente ciclo.
-    return false;
-  }
-  let status: "accepted" | "unknown" = "unknown";
-  try {
-    await d.notify(
-      notice.operatorId,
-      notice.id,
-      yaCayoText(notice, d.simulated),
-    );
-    status = "accepted";
-  } finally {
-    await d.store.finishNotification(notice.id, status);
-  }
+  await d.store.finishNotification(
+    notice.id,
+    isVerified(notice) ? "accepted" : "unknown",
+  );
   return true;
 }

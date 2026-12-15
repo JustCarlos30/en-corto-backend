@@ -39,7 +39,7 @@ export function createInterpreter(ports: PaymentPorts) {
       }
       if (!llm) return MISSING_INTERPRETER;
       // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
-      const { connections, linkGoogle } = ports;
+      const { connections } = ports;
       if (ports.assistant)
         return await planFromMessage({
           planner: llm.plan,
@@ -61,7 +61,6 @@ export function createInterpreter(ports: PaymentPorts) {
                   ),
               }
             : {}),
-          ...(linkGoogle ? { linkGoogle: () => linkGoogle(task) } : {}),
           // Alma del equipo (D18): tono y trato al proponer; no cambia qué pasos valen.
           ...(ports.soul ? { soul: ports.soul } : {}),
           // `Mensaje` del asistente (D17): solo si el worker puede mandarlo

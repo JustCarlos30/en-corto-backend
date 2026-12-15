@@ -2,16 +2,15 @@
 // pago CoDi, recibir el comprobante, confirmar asistencia o reagendar.
 // El paciente solo elige entre opciones que fijó la operadora (monto total o
 // anticipo, horarios libres); mover una cita siempre lo aprueba ella (plan
-// «Mover cita» en la app, o su «Sí» por WhatsApp con OPERATOR_WHATSAPP=full).
-// Lo que la operadora debe saber sale como `patient.alert` (app: SSE y push)
-// y, solo con OPERATOR_WHATSAPP=full, también como texto por WhatsApp.
+// «Mover cita» en la app). Lo que la operadora debe saber sale como
+// `patient.alert` (app: SSE y push); por WhatsApp no se le escribe.
 import {
   type Charge,
   type FlowStep,
   formatPesos,
   type PatientAlertKind,
 } from "@encorto/domain";
-import { formatPhone, formatWhen } from "../operations/handlers/drafts.js";
+import { formatWhen } from "../operations/handlers/drafts.js";
 import type { AssistantStore } from "../ports/assistant-store.js";
 import type {
   PatientInboxMessage,
@@ -289,17 +288,11 @@ export type PatientFlowDeps = {
   simulated: boolean;
   /** Nombre del consultorio que ve el paciente. */
   clinic: (c: Charge) => Promise<string>;
-  notify: (operatorId: string, id: string, text: string) => Promise<void>;
   /**
    * Aviso a la app (`patient.alert` en el outbox: SSE y push). Si falla no
    * frena la conversación del paciente.
    */
   alert?: (c: Charge, kind: PatientAlertKind, planId?: string) => Promise<void>;
-  /**
-   * false (OPERATOR_WHATSAPP=pointer): no se le manda texto libre a la
-   * operadora por WhatsApp; los avisos llegan solo por la app. Sin esto, true.
-   */
-  whatsappNotices?: boolean;
   /** Hasta 3 horarios libres del calendario conectado; vacío si no hay. */
   slots?: (c: Charge) => Promise<string[]>;
   /**
@@ -309,16 +302,14 @@ export type PatientFlowDeps = {
   proposeMove?: (c: Charge, at: string) => Promise<boolean | string>;
 };
 
-/** Avisa a la operadora: app siempre (si hay outbox), WhatsApp solo en `full`. */
+/** Avisa a la operadora en la app (`patient.alert`: SSE y push), si hay outbox. */
 async function tell(
-  d: Pick<PatientFlowDeps, "alert" | "notify" | "whatsappNotices">,
+  d: Pick<PatientFlowDeps, "alert">,
   c: Charge,
   kind: PatientAlertKind,
-  text: string,
   planId?: string,
 ): Promise<void> {
   await d.alert?.(c, kind, planId).catch(() => undefined);
-  if (d.whatsappNotices !== false) await d.notify(c.operatorId, c.id, text);
 }
 
 /** ¿El paciente sigue aceptando mensajes? (BAJA lo retira en todos los consultorios). */
@@ -415,8 +406,6 @@ async function act(
   clinic: string,
   reply: (m: PatientMessage) => Promise<void>,
 ): Promise<void> {
-  const who = `*${c.patient.alias}*`;
-  const when = formatWhen(c.appointmentAt);
   switch (action.kind) {
     case "pay":
       return pay(d, c, reply);
@@ -425,8 +414,8 @@ async function act(
     case "move": {
       const proposed = (await d.proposeMove?.(c, action.at)) ?? false;
       if (proposed) {
-        // El plan ya avisa por sí mismo (plan.created y, en `full`, su «Sí»
-        // por WhatsApp); aquí solo el aviso al cobro, para la app.
+        // El plan ya avisa por sí mismo (plan.created); aquí solo el aviso
+        // al cobro, para la app.
         await d
           .alert?.(
             c,
@@ -443,29 +432,14 @@ async function act(
       await d.store
         .advanceFlow(c.id, "moving", { step: "handoff" }, d.now())
         .catch(() => false);
-      await tell(
-        d,
-        c,
-        "move_requested",
-        `📅 ${who} quiere cambiar su cita del ${when} al ${formatWhen(action.at)}. Escríbele para confirmarlo.`,
-      );
+      await tell(d, c, "move_requested");
       return reply(promptFor("handoff", c, clinic));
     }
     case "handoff":
-      await tell(
-        d,
-        c,
-        "patient_message",
-        `💬 ${who} (cita del ${when}) escribió: «${action.text}». Respóndele directo a su WhatsApp.`,
-      );
+      await tell(d, c, "patient_message");
       return reply(promptFor("handoff", c, clinic));
     case "confirmed":
-      await tell(
-        d,
-        c,
-        "attendance_confirmed",
-        `✅ ${who} confirmó que viene a su cita del ${when}.`,
-      );
+      await tell(d, c, "attendance_confirmed");
       return reply({ text: `¡Perfecto, ${firstName(c)}! Te esperamos. 🙌` });
     case "none":
       return;
@@ -478,7 +452,6 @@ async function pay(
   c: Charge,
   reply: (m: PatientMessage) => Promise<void>,
 ): Promise<void> {
-  const who = `*${c.patient.alias}*`;
   const amount = money(c.amountMinor);
   const charge = await d.store.startPayment(c.id, d.now());
   if (!charge) return;
@@ -507,23 +480,13 @@ async function pay(
         await reply({
           text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo al consultorio o elige notificación.`,
         });
-      await tell(
-        d,
-        charge,
-        "payment_sent",
-        `📲 ${who} eligió pagar ${amount} con QR; ya se lo mandé. Te aviso cuando caiga.`,
-      );
+      await tell(d, charge, "payment_sent");
       return;
     }
     await reply({
       text: "No pude generar tu QR. El consultorio te contactará para cobrarte.",
     });
-    await tell(
-      d,
-      charge,
-      "payment_failed",
-      `⚠️ No pude generar el QR de ${amount} para ${who}. No se cobró nada.`,
-    );
+    await tell(d, charge, "payment_failed");
     return;
   }
   let result: Awaited<ReturnType<PaymentGateway["create"]>> = {
@@ -539,17 +502,11 @@ async function pay(
     });
   } catch {}
   await d.store.creationResult(charge.id, result, d.now());
-  const to = formatPhone(charge.payPhone ?? charge.patient.phone);
   if (result.status === "accepted") {
     await reply({
       text: `Te mandé tu cobro CoDi de *${amount}*. Ábrelo en tu banco y toca *Pagar*. Vence en 10 min.`,
     });
-    await tell(
-      d,
-      charge,
-      "payment_sent",
-      `📲 ${who} eligió pagar ${amount} con notificación al ${to}; ya se la mandé. Te aviso cuando caiga.`,
-    );
+    await tell(d, charge, "payment_sent");
     return;
   }
   await reply({
@@ -559,9 +516,6 @@ async function pay(
     d,
     charge,
     result.status === "rejected" ? "payment_failed" : "payment_unknown",
-    result.status === "rejected"
-      ? `⚠️ pey rechazó el cobro de ${amount} a ${who}${result.reason ? ` (${result.reason})` : ""}. No se cobró nada.`
-      : `⚠️ No sé si el cobro de ${amount} a ${who} llegó a pey. No lo repitas; revísalo con Estado.`,
   );
 }
 

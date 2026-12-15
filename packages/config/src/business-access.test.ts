@@ -11,15 +11,6 @@ const live = {
   KAPSO_API_KEY: "fixture",
 };
 describe("alta de operadoras", () => {
-  it("el enlace de vuelta usa el número público en formato E.164, no un ID de proveedor", () => {
-    expect(
-      readApiConfig({ ...live, BUSINESS_CHAT_PHONE: "12025550188" }).business
-        ?.chatPhone,
-    ).toBe("+12025550188");
-    expect(() =>
-      readApiConfig({ ...live, BUSINESS_CHAT_PHONE: "https://example.org" }),
-    ).toThrow("BUSINESS_CHAT_PHONE");
-  });
   it("aplica cuotas por minuto coherentes y no permite desactivar el límite", () => {
     expect(readApiConfig(live).business?.exchangeLimits).toEqual({
       perPeer: 10,

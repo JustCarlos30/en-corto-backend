@@ -10,8 +10,6 @@ export interface WorkerDependencies {
   store: TemplateStore;
   mode: TestMode;
   sender: TemplateSender | null;
-  /** Confirmaciones de «Vincular Google» por enviar (ADR 0020). */
-  processWebLogin?: () => Promise<boolean>;
   processChat?: () => Promise<boolean>;
   /** Mensajes al asistente desde la app (DECISIONS.md, D6). */
   processAppChat?: () => Promise<boolean>;
@@ -36,7 +34,6 @@ export async function runWorker(deps: WorkerDependencies): Promise<void> {
   }
   while (!deps.signal.aborted) {
     const work = [];
-    if (deps.processWebLogin) work.push(deps.processWebLogin());
     if (deps.processChat) work.push(deps.processChat());
     if (deps.processAppChat) work.push(deps.processAppChat());
     if (deps.processPayments) work.push(deps.processPayments());
