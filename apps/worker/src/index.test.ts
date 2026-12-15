@@ -82,7 +82,7 @@ describe("worker loop", () => {
       await sleep(10);
       expect(claim).toHaveBeenCalledTimes(1);
       expect(claim).toHaveBeenCalledWith("preview", expect.any(String));
-      expect(onError).toHaveBeenCalledWith();
+      expect(onError).toHaveBeenCalledWith("templates", expect.any(Error));
       await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(2), {
         interval: 5,
         timeout: 200,

@@ -10,6 +10,7 @@ import { connectTemplateStore } from "@encorto/adapter-mongo";
 import { createPeyReceiver } from "@encorto/adapter-pey";
 import {
   createOperatorRegistry,
+  errorTag,
   googleAccountId,
   googleOperatorId,
 } from "@encorto/application";
@@ -257,9 +258,11 @@ async function main() {
         return true;
       },
     });
-  } catch {
+  } catch (error) {
     shutdownController.abort();
     await mongo.close();
+    // Solo la clase y el código: el mensaje del driver puede traer la URI.
+    console.error(`API startup step failed: ${errorTag(error)}`);
     throw new Error("API startup failed");
   }
   let closing = false;
@@ -296,7 +299,7 @@ async function main() {
   }
 }
 
-void main().catch(() => {
-  console.error("API startup failed");
+void main().catch((error: unknown) => {
+  console.error(`API startup failed: ${errorTag(error)}`);
   process.exitCode = 1;
 });

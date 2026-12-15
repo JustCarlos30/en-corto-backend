@@ -12,10 +12,13 @@ import {
 import type { ChatTask } from "@encorto/application";
 import {
   createOperatorRegistry,
+  errorTag,
   googleOperatorId,
   operatorPointer,
   type PaymentStore,
   POINTER_WINDOW_MS,
+  rateLimitedLog,
+  type SoulReader,
   strangerPointer,
 } from "@encorto/application";
 import {
@@ -25,7 +28,7 @@ import {
 } from "@encorto/config";
 import { createOperatorReply } from "./business-access.js";
 import { composeBankRegistration } from "./compose/bank.js";
-import { composeAppChat } from "./compose/chat.js";
+import { composeAppChat, registryAccess } from "./compose/chat.js";
 import {
   createPushStep,
   createYaCayoTemplate,
@@ -41,6 +44,23 @@ import { createOperatorChatTask } from "./tasks/operator-chat.js";
 import { templatesEnabled } from "./tasks/templates.js";
 
 type WorkerConfig = ReturnType<typeof readWorkerConfig>;
+
+// Fallas repetidas (cada ciclo del sondeo) salen una vez por minuto y por
+// motivo; ver log-line.ts en application (sin datos personales).
+const logOnce = rateLimitedLog((line) => console.error(line));
+
+/**
+ * El asistente contesta sin alma si no puede leerla (p. ej. sin FIND en
+ * business_soul); aquí solo se deja constancia de por qué.
+ */
+const soulReader = (soul: SoulReader): SoulReader => ({
+  get: () =>
+    soul.get().catch((error: unknown) => {
+      const tag = errorTag(error);
+      logOnce(`soul ${tag}`, `Soul unavailable; answering without it: ${tag}`);
+      throw error;
+    }),
+});
 
 // Construye los adapters de pagos (PEY, LLM, recordatorios).
 function paymentFlows(
@@ -254,8 +274,10 @@ async function main() {
     // (sin invitaciones ni respuestas), no los cobros ni el chat de la operadora.
     const patientInbox =
       cfg.payments?.patientFlow && business
-        ? await mongo.openPatientInbox().catch(() => {
-            console.error("Patient inbox unavailable; patient flow paused");
+        ? await mongo.openPatientInbox().catch((error: unknown) => {
+            console.error(
+              `Patient inbox unavailable; patient flow paused: ${errorTag(error)}`,
+            );
             return undefined;
           })
         : undefined;
@@ -279,7 +301,7 @@ async function main() {
               // mover una cita): mismo `patient_inbox` que llena el api.
               patientWindow: mongo.patientWindow(business.businessId),
               // Alma del equipo (D18): el worker solo lee business_soul.
-              soul: await mongo.openBusinessSoul(),
+              soul: soulReader(await mongo.openBusinessSoul()),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -329,7 +351,7 @@ async function main() {
               ...(connections ? { connections } : {}),
               ...(await v1Ports(businessId, stores, store)),
               patientWindow: mongo.patientWindow(businessId),
-              soul: await stores.openBusinessSoul(),
+              soul: soulReader(await stores.openBusinessSoul()),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -346,7 +368,9 @@ async function main() {
     const rawOperation =
       payments &&
       (async (task: ChatTask, allowed: () => Promise<boolean>) => {
-        const businessId = registry?.get(task.operatorId)?.businessId;
+        // `lookup`: una cuenta recién activada aún no está en memoria.
+        const businessId = (await registry?.lookup(task.operatorId))
+          ?.businessId;
         return businessId
           ? (await tenantFlows(businessId)).operation(task, allowed)
           : payments.operation(task, allowed);
@@ -358,9 +382,7 @@ async function main() {
             stores: await mongo.openAppChat(),
             events: outbox,
             appSessions: await mongo.openAppSessionStore(),
-            hasOperator,
-            businessOf: (id) =>
-              registry?.get(id)?.businessId ?? business.businessId,
+            ...registryAccess(registry, business.businessId),
             ...(rawOperation ? { operation: rawOperation } : {}),
           })
         : undefined;
@@ -440,7 +462,13 @@ async function main() {
       ...(bank ? { processBanks: bank.processBanks } : {}),
       pollMs: cfg.pollMs,
       signal: controller.signal,
-      onError: () => console.error("Worker processing failed"),
+      onError: (task, error) => {
+        const tag = errorTag(error);
+        logOnce(
+          `task ${task} ${tag}`,
+          `Worker processing failed: task=${task} ${tag}`,
+        );
+      },
     });
   } finally {
     process.removeListener("SIGTERM", stop);
@@ -449,7 +477,7 @@ async function main() {
   }
 }
 
-void main().catch(() => {
-  console.error("Worker stopped unexpectedly");
+void main().catch((error: unknown) => {
+  console.error(`Worker stopped unexpectedly: ${errorTag(error)}`);
   process.exitCode = 1;
 });

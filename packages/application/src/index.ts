@@ -311,6 +311,7 @@ export {
   validDay,
 } from "./use-cases/app-charges.js";
 export {
+  type AppChatDenial,
   type ChatOperation,
   type ChatPlanInfo,
   chatMessageWire,
@@ -436,6 +437,10 @@ export {
   type EventSubscriber,
   eventCursor,
 } from "./use-cases/event-fanout.js";
+export {
+  errorTag,
+  rateLimitedLog,
+} from "./use-cases/log-line.js";
 export {
   MCP_RESULT_MAX,
   mcpCalendarWriter,

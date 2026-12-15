@@ -100,4 +100,44 @@ describe("registro de operadoras", () => {
     expect(registry.get("nueva")?.businessId).toBe(active.businessId);
     expect(registry.has("prospecto")).toBe(false);
   });
+  it("lookup encuentra en Mongo una cuenta activada por otro proceso y la agrega", async () => {
+    const active: Account = {
+      operatorId: "recien",
+      phone: "",
+      status: "activa",
+      businessId: "c0123456789abcdef0123",
+      createdAt: now.toISOString(),
+    };
+    const get = vi.fn(async (id: string) =>
+      id === "recien"
+        ? active
+        : id === "prospecto"
+          ? { ...active, operatorId: id, status: "prospecto" as const }
+          : null,
+    );
+    const registry = createOperatorRegistry(
+      new Map([
+        ["fija", "524761509858"],
+        ["fija-google", ""],
+      ]),
+      accountsDouble({ get }),
+    );
+    await registry.refresh();
+    expect(registry.has("recien")).toBe(false);
+    expect(await registry.lookup("recien")).toEqual({
+      phone: "",
+      businessId: active.businessId,
+    });
+    expect(registry.has("recien")).toBe(true);
+    // Ya en memoria: no vuelve a Mongo.
+    await registry.lookup("recien");
+    expect(get).toHaveBeenCalledTimes(1);
+    // Prospectos y desconocidas no operan; las fijas no van a Mongo.
+    expect(await registry.lookup("prospecto")).toBeUndefined();
+    expect(await registry.lookup("nadie")).toBeUndefined();
+    expect(registry.has("prospecto")).toBe(false);
+    expect(await registry.lookup("fija")).toEqual({ phone: "524761509858" });
+    expect(await registry.lookup("fija-google")).toEqual({ phone: "" });
+    expect(get).toHaveBeenCalledTimes(3);
+  });
 });

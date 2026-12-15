@@ -118,6 +118,9 @@ importers:
       '@biomejs/biome':
         specifier: 'catalog:'
         version: 2.6.10
+      mongodb:
+        specifier: 7.10.0
+        version: 7.10.0
       typescript:
         specifier: 'catalog:'
         version: 5.7.2

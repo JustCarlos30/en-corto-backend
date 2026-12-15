@@ -13,8 +13,8 @@ export function createOperatorRegistry(
   accounts?: AccountStore,
 ) {
   let dynamic = new Map<string, OperatorEntry>();
-  const entry = (a: Account): [string, OperatorEntry] | undefined =>
-    a.status === "activa" && a.businessId
+  const entry = (a: Account | null): [string, OperatorEntry] | undefined =>
+    a?.status === "activa" && a.businessId
       ? [a.operatorId, { phone: a.phone, businessId: a.businessId }]
       : undefined;
   const refresh = async () => {
@@ -37,6 +37,21 @@ export function createOperatorRegistry(
     add: (account: Account) => {
       const e = entry(account);
       if (e && !fixed.has(e[0])) dynamic.set(e[0], e[1]);
+    },
+    /**
+     * Como `get`, pero si la operadora aún no está en memoria la busca en el
+     * store de cuentas: el alta la confirma otro proceso (el api) y este no se
+     * entera hasta el siguiente refresco. Solo una cuenta `activa` con
+     * consultorio cuenta; se agrega al registro.
+     */
+    lookup: async (id: string): Promise<OperatorEntry | undefined> => {
+      if (fixed.has(id)) return { phone: fixed.get(id) ?? "" };
+      const known = dynamic.get(id);
+      if (known || !accounts) return known;
+      const e = entry(await accounts.get(id));
+      if (!e) return undefined;
+      dynamic.set(e[0], e[1]);
+      return e[1];
     },
     refresh,
     /** Negocios de las cuentas activas (para el mantenimiento por consultorio). */
