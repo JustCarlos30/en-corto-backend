@@ -10,7 +10,14 @@ type Headers = Record<string, string | string[] | undefined>;
 type PeyDecodeResult =
   | { kind: "invalid"; status: 400 | 401 }
   | { kind: "ignored" }
-  | { kind: "event"; event: PaymentEvent };
+  | { kind: "event"; event: PaymentEvent }
+  /**
+   * Firma válida, pero el pago entró a otra cuenta de pey (la CLABE propia de
+   * un consultorio, BANK_ROUTING). Solo con `tenantAccounts`: quien llama debe
+   * aceptarlo únicamente si `bankAccountId` es la cuenta activa guardada del
+   * dueño del cobro; si no, 401 como cualquier cuenta ajena.
+   */
+  | { kind: "tenant"; event: PaymentEvent; bankAccountId: string };
 
 /** Encabezados duplicados o en arreglo se tratan como ausentes. */
 function header(headers: Headers, name: string): string | undefined {
@@ -64,6 +71,12 @@ export function createPeyReceiver(options: {
   /** Si se configuran, el evento debe coincidir con ellos. */
   apiKeyId?: string;
   bankAccountId?: string;
+  /**
+   * Con `bankAccountId`: un evento firmado de otra cuenta con forma de ULID
+   * sale como `tenant` en vez de 401, para que el api lo compare con la
+   * cuenta registrada del consultorio dueño del cobro.
+   */
+  tenantAccounts?: boolean;
 }) {
   const encoded = options.secret.replace(/^whsec_/, "");
   const key = Buffer.from(encoded, "base64");
@@ -89,18 +102,39 @@ export function createPeyReceiver(options: {
       data.type !== "codi.qr.payment_received"
     )
       return { kind: "ignored" };
+    if (options.apiKeyId !== undefined && data.apiKeyId !== options.apiKeyId)
+      return { kind: "invalid", status: 401 };
+    const reported = data.bankAccountId;
+    const other =
+      options.bankAccountId !== undefined && reported !== options.bankAccountId;
     if (
-      (options.apiKeyId !== undefined && data.apiKeyId !== options.apiKeyId) ||
-      (options.bankAccountId !== undefined &&
-        data.bankAccountId !== options.bankAccountId)
+      other &&
+      !(
+        options.tenantAccounts &&
+        typeof reported === "string" &&
+        idPattern.test(reported)
+      )
     )
       return { kind: "invalid", status: 401 };
-    const event = toPaymentEvent(
-      createHash("sha256").update(id).digest("hex"),
-      data,
-      options,
-      now,
-    );
+    const deliveryId = createHash("sha256").update(id).digest("hex");
+    if (other) {
+      // Se registra la cuenta que pey firmó, no la de la plataforma.
+      const event = toPaymentEvent(
+        deliveryId,
+        data,
+        {
+          ...(options.apiKeyId !== undefined
+            ? { apiKeyId: options.apiKeyId }
+            : {}),
+          bankAccountId: reported as string,
+        },
+        now,
+      );
+      return event
+        ? { kind: "tenant", event, bankAccountId: reported as string }
+        : { kind: "invalid", status: 400 };
+    }
+    const event = toPaymentEvent(deliveryId, data, options, now);
     return event ? { kind: "event", event } : { kind: "invalid", status: 400 };
   };
 }

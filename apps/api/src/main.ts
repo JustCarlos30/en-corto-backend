@@ -22,6 +22,7 @@ import {
 } from "./http/v1/compose/index.js";
 import { createApi } from "./index.js";
 import { createPanelTenants } from "./panel-tenants.js";
+import { createPaymentReceive } from "./payment-webhook.js";
 import { createApiWebLogin, openOptionalWebLogin } from "./web-login.js";
 
 async function main() {
@@ -39,7 +40,14 @@ async function main() {
   const mongo = await connectTemplateStore(cfg.mongoUri, business);
   const payments = cfg.payments && (await mongo.openPaymentStore());
   const decodeOptOut = business && createPatientOptOutDecoder(business);
-  const decodePayment = cfg.payments && createPeyReceiver(cfg.payments);
+  // Con cuentas propias, un pago a la CLABE activa del consultorio dueño del
+  // cobro también se acepta (payment-webhook.ts lo compara con lo guardado).
+  const decodePayment =
+    cfg.payments &&
+    createPeyReceiver({
+      ...cfg.payments,
+      tenantAccounts: Boolean(business?.signup),
+    });
   let connected = true;
   let api: ReturnType<typeof createApi>;
   try {
@@ -115,29 +123,24 @@ async function main() {
                 if (business?.signup) await mongo.optOutEverywhere(phone, now);
                 return true;
               },
-              receive: async (
-                raw: Buffer,
-                headers: Record<string, string | string[] | undefined>,
-                now: Date,
-              ) => {
-                const decoded = decodePayment(raw, headers, now);
-                if (decoded.kind === "invalid")
-                  return { status: decoded.status, result: "rejected" };
-                if (decoded.kind === "ignored")
-                  return { status: 200, result: "ignored" };
-                // Cobro de una cuenta propia: el aviso va a la cola de su consultorio.
-                const owner = business?.signup
-                  ? await mongo.chargeOwner(decoded.event)
-                  : undefined;
-                const store =
-                  owner && owner !== business?.businessId
-                    ? await mongo.forBusiness(owner).openPaymentStore()
-                    : payments;
-                return {
-                  status: 200,
-                  result: await store.receive(decoded.event, now),
-                };
-              },
+              receive: createPaymentReceive({
+                decode: decodePayment,
+                platform: payments,
+                ...(business
+                  ? { platformBusinessId: business.businessId }
+                  : {}),
+                ...(business?.signup
+                  ? {
+                      tenants: {
+                        owner: (event) => mongo.chargeOwner(event),
+                        chargeAccount: (event) => mongo.chargeAccount(event),
+                        storeFor: (owner) =>
+                          mongo.forBusiness(owner).openPaymentStore(),
+                        ...(accountStore ? { accounts: accountStore } : {}),
+                      },
+                    }
+                  : {}),
+              }),
             },
           }
         : {}),
