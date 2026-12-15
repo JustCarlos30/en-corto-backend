@@ -304,6 +304,7 @@ describe("entrar con Google (ADR 0020)", () => {
     const accounts = {
       get: vi.fn(async () => null),
       touch: vi.fn(async () => "ok" as const),
+      setPlatformClabeOwner: vi.fn(async () => {}),
     };
     const signup = {
       accounts: accounts as unknown as NonNullable<
@@ -315,6 +316,11 @@ describe("entrar con Google (ADR 0020)", () => {
       hasOperator: () => false,
       signup,
     });
+    // Sin PLATFORM_CLABE_OWNER_EMAILS nadie es dueña de la CLABE reservada.
+    expect(accounts.setPlatformClabeOwner).toHaveBeenCalledWith(
+      "g-1234567890",
+      false,
+    );
     expect(result).toMatchObject({
       kind: "session",
       operatorId: "g-1234567890",
@@ -335,6 +341,58 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(
       await roundTrip(memoryStore(), google(), { hasOperator: () => false }),
     ).toEqual({ kind: "unlinked", client: "dashboard" });
+  });
+
+  it("dueña de la CLABE reservada (D22): solo con correo verificado en la lista, en su cuenta propia", async () => {
+    const OWNER = "duena@example.com";
+    const accounts = {
+      get: vi.fn(async () => ({ status: "activa" })),
+      touch: vi.fn(async () => "ok" as const),
+      setPlatformClabeOwner: vi.fn(async () => {}),
+    };
+    const signup = {
+      accounts: accounts as unknown as NonNullable<
+        CompleteGoogleLoginDeps["signup"]
+      >["accounts"],
+      accountId: (sub: string) => `g-${sub}`,
+      platformClabeOwner: (email: string) => email === OWNER,
+    };
+    // Correo de la lista (Google lo manda con mayúsculas): se marca.
+    expect(
+      await roundTrip(memoryStore(), google({ email: "Duena@Example.com" }), {
+        hasOperator: () => false,
+        signup,
+      }),
+    ).toMatchObject({ kind: "session", operatorId: "g-1234567890" });
+    expect(accounts.setPlatformClabeOwner).toHaveBeenLastCalledWith(
+      "g-1234567890",
+      true,
+    );
+    // Otro correo: se desmarca (quitarla de la lista la retira al volver).
+    await roundTrip(memoryStore(), google({ email: "otra@example.com" }), {
+      hasOperator: () => false,
+      signup,
+    });
+    expect(accounts.setPlatformClabeOwner).toHaveBeenLastCalledWith(
+      "g-1234567890",
+      false,
+    );
+    accounts.setPlatformClabeOwner.mockClear();
+    // Correo sin verificar: ni entra ni se marca.
+    expect(
+      await roundTrip(
+        memoryStore(),
+        google({ email: OWNER, email_verified: false }),
+        { hasOperator: () => false, signup },
+      ),
+    ).toMatchObject({ kind: "unverified" });
+    // Operadora fija por correo (no es su cuenta propia): no se toca.
+    await roundTrip(memoryStore(), google({ email: OWNER }), {
+      operatorForEmail: () => "fija-1",
+      hasOperator: (id) => id === "fija-1",
+      signup,
+    });
+    expect(accounts.setPlatformClabeOwner).not.toHaveBeenCalled();
   });
 
   it("la app guarda su reto y el código solo se canjea con él", async () => {

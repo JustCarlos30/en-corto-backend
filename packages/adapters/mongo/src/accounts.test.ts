@@ -1,12 +1,24 @@
 import { randomUUID } from "node:crypto";
 import {
   type AccountProfile,
+  clabeCheckDigit,
+  clabeSha256,
+  confirmSignup,
   NEW_PROSPECTS_DAILY,
   PROSPECT_DAILY_MESSAGES,
+  updateAppProfile,
 } from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openAccountStore } from "./accounts/store.js";
+import { accountProfileWriter } from "./accounts/profile.js";
+import {
+  ACTIVE_CLABE_INDEX,
+  ensureActiveClabeIndex,
+  openAccountStore,
+} from "./accounts/store.js";
+
+/** CLABE sintética válida (D22: cada prueba usa la suya). */
+const clabe = (first17: string) => `${first17}${clabeCheckDigit(first17)}`;
 
 const profile: AccountProfile = {
   name: "Ana",
@@ -65,7 +77,7 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
       channel: "en-corto",
       bank: { status: "por-registrar" },
     });
-    expect(done && "draft" in done).toBe(false);
+    expect(done).not.toHaveProperty("draft");
     expect(
       await accounts.completeSignup(
         "p2",
@@ -90,5 +102,191 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
       .insertOne({ _id: "preview:2026-12-11", count: NEW_PROSPECTS_DAILY });
     expect(await accounts.touch("nuevo", "5215533334444", day)).toBe("limit");
     expect(await accounts.get("nuevo")).toBeNull();
+  });
+
+  describe("una CLABE, una cuenta (D22)", () => {
+    it("dos «Sí» simultáneos con la misma CLABE: activa uno, el otro clabe_taken", async () => {
+      const accounts = await openAccountStore(db, "live");
+      const shared = clabe("01218000000001001");
+      const ids = ["race-a", "race-b", "race-c", "race-d"];
+      for (const id of ids) {
+        await accounts.touch(id, "", now);
+        await accounts.saveDraft(id, { ...profile, clabe: shared });
+      }
+      // Por el caso de uso: ambas revisiones previas pueden pasar a la vez.
+      const viaUseCase = await Promise.all(
+        ids.slice(0, 2).map((id) => confirmSignup(accounts, id, now)),
+      );
+      expect(viaUseCase.filter((r) => r === "clabe_taken")).toHaveLength(1);
+      expect(
+        viaUseCase.filter((r) => r !== null && r !== "clabe_taken"),
+      ).toHaveLength(1);
+      // Directo al store (sin revisión previa): lo frena el índice único.
+      const direct = await Promise.all(
+        ids
+          .slice(2)
+          .map((id, i) =>
+            accounts.completeSignup(
+              id,
+              { ...profile, clabe: shared },
+              `c0000000000000000000${i}`,
+              now,
+            ),
+          ),
+      );
+      expect(direct).toEqual(["clabe_taken", "clabe_taken"]);
+      const holders = (await accounts.active()).filter(
+        (a) => a.profile?.clabe === shared,
+      );
+      expect(holders).toHaveLength(1);
+      // Los perdedores siguen en alta con su borrador.
+      for (const id of ids.filter((i) => i !== holders[0]?.operatorId))
+        expect(await accounts.get(id)).toMatchObject({
+          status: "prospecto",
+          draft: { clabe: shared },
+        });
+    });
+
+    it("un borrador no aparta la CLABE; clabeInUse ignora la propia, prospectos y otro modo", async () => {
+      const accounts = await openAccountStore(db, "live");
+      const preview = await openAccountStore(db, "preview");
+      const c = clabe("01218000000001002");
+      await accounts.touch("draft-only", "", now);
+      await accounts.saveDraft("draft-only", { ...profile, clabe: c });
+      expect(await accounts.clabeInUse(c, "nadie")).toBe(false);
+      await accounts.touch("holder", "", now);
+      expect(
+        await accounts.completeSignup(
+          "holder",
+          { ...profile, clabe: c },
+          "c00000000000000000010",
+          now,
+        ),
+      ).toMatchObject({ status: "activa" });
+      expect(await accounts.clabeInUse(c, "holder")).toBe(false);
+      expect(await accounts.clabeInUse(c, "draft-only")).toBe(true);
+      expect(await preview.clabeInUse(c, "otra")).toBe(false);
+      // En preview la misma CLABE sí se puede activar (el índice es por modo).
+      await preview.touch("holder-preview", "", now);
+      expect(
+        await preview.completeSignup(
+          "holder-preview",
+          { ...profile, clabe: c },
+          "c00000000000000000011",
+          now,
+        ),
+      ).toMatchObject({ status: "activa" });
+    });
+
+    it("PATCH /me a una CLABE de otra cuenta: clabe_taken (caso de uso y, sin él, el índice)", async () => {
+      const accounts = await openAccountStore(db, "live");
+      const writer = accountProfileWriter(db, "live", accounts.get);
+      const store = { ...accounts, ...writer };
+      const mine = clabe("01218000000001003");
+      const theirs = clabe("01218000000001004");
+      for (const [id, c] of [
+        ["patch-me", mine],
+        ["patch-other", theirs],
+      ] as const) {
+        await accounts.touch(id, "", now);
+        await accounts.completeSignup(
+          id,
+          { ...profile, clabe: c },
+          `c${id.padEnd(20, "0")}`,
+          now,
+        );
+      }
+      expect(
+        await updateAppProfile(store, "patch-me", { clabe: theirs }, now),
+      ).toBe("clabe_taken");
+      expect(
+        await writer.updateProfile(
+          "patch-me",
+          { clabe: mine, holder: profile.holder },
+          { ...profile, clabe: theirs },
+          true,
+          now,
+        ),
+      ).toBe("clabe_taken");
+      expect((await accounts.get("patch-me"))?.profile?.clabe).toBe(mine);
+    });
+
+    it("la CLABE reservada: el indicador de dueña lo pone el login y el PATCH de la dueña queda activa sin pey", async () => {
+      const accounts = await openAccountStore(db, "live");
+      const writer = accountProfileWriter(db, "live", accounts.get);
+      const store = { ...accounts, ...writer };
+      const reserved = clabe("01218000000001005");
+      const platform = { sha256: clabeSha256(reserved) };
+      await accounts.touch("owner", "", now);
+      await accounts.completeSignup(
+        "owner",
+        { ...profile, clabe: clabe("01218000000001006") },
+        "c0000000000000000owner",
+        now,
+      );
+      await accounts.setBank("owner", { status: "activa", peyId: "pey-old" });
+      expect(
+        await updateAppProfile(
+          store,
+          "owner",
+          { clabe: reserved },
+          now,
+          platform,
+        ),
+      ).toBe("clabe_taken");
+      await accounts.setPlatformClabeOwner("owner", true);
+      expect(await accounts.get("owner")).toMatchObject({
+        platformClabeOwner: true,
+      });
+      const moved = await updateAppProfile(
+        store,
+        "owner",
+        { clabe: reserved },
+        now,
+        platform,
+      );
+      expect(moved).toMatchObject({
+        account: { profile: { clabe: reserved } },
+      });
+      expect((await accounts.get("owner"))?.bank).toEqual({
+        status: "activa",
+        updatedAt: now.toISOString(),
+      });
+      await accounts.setPlatformClabeOwner("owner", false);
+      expect(await accounts.get("owner")).not.toHaveProperty(
+        "platformClabeOwner",
+      );
+    });
+
+    it("el índice es único y parcial; con CLABEs ya repetidas no tumba el arranque", async () => {
+      const indexes = await db.collection("accounts").indexes();
+      expect(indexes.find((i) => i.name === ACTIVE_CLABE_INDEX)).toMatchObject({
+        unique: true,
+        key: { mode: 1, "profile.clabe": 1 },
+        partialFilterExpression: {
+          status: "activa",
+          "profile.clabe": { $type: "string" },
+        },
+      });
+      const dirty = db.collection<{
+        _id: string;
+        mode: "live";
+        status: "activa";
+        profile: { clabe: string };
+      }>(`accounts_dup_${randomUUID().slice(0, 8)}`);
+      const dup = clabe("01218000000001007");
+      await dirty.insertMany([
+        { _id: "x", mode: "live", status: "activa", profile: { clabe: dup } },
+        { _id: "y", mode: "live", status: "activa", profile: { clabe: dup } },
+      ]);
+      const lines: string[] = [];
+      await ensureActiveClabeIndex(
+        dirty as unknown as Parameters<typeof ensureActiveClabeIndex>[0],
+        (line) => lines.push(line),
+      );
+      expect(lines).toHaveLength(1);
+      // Sin CLABE ni datos en el log.
+      expect(lines[0]).not.toContain(dup);
+    });
   });
 });

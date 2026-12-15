@@ -107,6 +107,10 @@ export async function composeV1(input: {
   patientMessages?: boolean;
 }): Promise<V1Composition> {
   const { mongo, business, config } = input;
+  // D22: solo el hash viaja a /v1; los correos solo los usa el login.
+  const platformClabe = business.platformClabe
+    ? { sha256: business.platformClabe.sha256 }
+    : undefined;
   const outbox = await opening(
     "el outbox de eventos",
     ["app_events", "app_counters"],
@@ -127,6 +131,7 @@ export async function composeV1(input: {
         config,
         ...(input.accounts ? { accounts: input.accounts } : {}),
         ...(input.onActivated ? { onActivated: input.onActivated } : {}),
+        ...(platformClabe ? { platformClabe } : {}),
         ...(input.googleLogin ? { googleLogin: input.googleLogin } : {}),
         log: (line) => console.info(line),
       }),
@@ -148,6 +153,7 @@ export async function composeV1(input: {
     origin: business.origin,
     mode: input.mode,
     ...(profiles ? { accounts: profiles } : {}),
+    ...(platformClabe ? { platformClabe } : {}),
     ...(input.connections ? { connections: input.connections } : {}),
   });
   const plansCharges = composePlansCharges({

@@ -111,7 +111,13 @@ function resources() {
         };
       },
     },
-    me: { accounts: { get: async () => account, updateProfile } },
+    me: {
+      accounts: {
+        get: async () => account,
+        clabeInUse: async () => false,
+        updateProfile,
+      },
+    },
     memory: { open: async () => memory },
     connections: {
       open: async () => connections,

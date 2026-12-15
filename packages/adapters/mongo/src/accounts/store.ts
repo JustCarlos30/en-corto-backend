@@ -5,7 +5,7 @@ import {
   PROSPECT_DAILY_MESSAGES,
   type TestMode,
 } from "@encorto/application";
-import type { Db } from "mongodb";
+import type { Collection, Db } from "mongodb";
 import { publicBank, type StoredBank } from "./bank-registration.js";
 
 // Cuentas de la plataforma (ADR 0017): no van por consultorio, van por número del bot.
@@ -37,8 +37,46 @@ const toAccount = (doc: AccountDoc): Account => ({
   ...(doc.profile ? { profile: doc.profile } : {}),
   ...(doc.channel ? { channel: doc.channel } : {}),
   ...(doc.bank ? { bank: publicBank(doc.bank) } : {}),
+  ...(doc.platformClabeOwner === true ? { platformClabeOwner: true } : {}),
   createdAt: doc.createdAt.toISOString(),
 });
+
+/** Índice único de la CLABE de las cuentas activas (D22). */
+export const ACTIVE_CLABE_INDEX = "active_clabe_unique";
+
+/** E11000 de `ACTIVE_CLABE_INDEX`: otra cuenta activa ya tiene esa CLABE. */
+export const isClabeTaken = (error: unknown) =>
+  (error as { code?: number })?.code === 11000;
+
+/**
+ * Una CLABE, una cuenta activa (D22): índice único parcial por modo. Si ya
+ * hay CLABEs repetidas en cuentas activas el índice no se puede crear; el
+ * arranque sigue (la revisión previa de `clabeInUse` sigue valiendo, sin la
+ * garantía contra carreras) y queda una línea en el log sin datos.
+ */
+export async function ensureActiveClabeIndex(
+  accounts: Collection<AccountDoc>,
+  log: (line: string) => void = (line) => console.error(line),
+) {
+  try {
+    await accounts.createIndex(
+      { mode: 1, "profile.clabe": 1 },
+      {
+        name: ACTIVE_CLABE_INDEX,
+        unique: true,
+        partialFilterExpression: {
+          status: "activa",
+          "profile.clabe": { $type: "string" },
+        },
+      },
+    );
+  } catch (error) {
+    if (!isClabeTaken(error)) throw error;
+    log(
+      "accounts: no se creó el índice único de CLABE porque hay cuentas activas con la misma CLABE; la unicidad queda solo con la revisión previa (D22).",
+    );
+  }
+}
 
 export async function openAccountStore(
   db: Db,
@@ -49,6 +87,7 @@ export async function openAccountStore(
   await Promise.all([
     accounts.createIndex({ mode: 1, status: 1 }),
     daily.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 }),
+    ensureActiveClabeIndex(accounts),
   ]);
   const id = (operatorId: string) => ({ _id: operatorId, mode });
   return {
@@ -119,23 +158,53 @@ export async function openAccountStore(
         options,
       );
     },
-    async completeSignup(operatorId, profile, businessId, now) {
-      const doc = await accounts.findOneAndUpdate(
-        { ...id(operatorId), status: "prospecto" as const },
-        {
-          $set: {
-            status: "activa",
-            businessId,
-            profile,
-            channel: "en-corto",
-            bank: { status: "por-registrar" },
-            updatedAt: now,
+    async completeSignup(operatorId, profile, businessId, now, bank) {
+      try {
+        const doc = await accounts.findOneAndUpdate(
+          { ...id(operatorId), status: "prospecto" as const },
+          {
+            $set: {
+              status: "activa",
+              businessId,
+              profile,
+              channel: "en-corto",
+              bank: bank ?? { status: "por-registrar" },
+              updatedAt: now,
+            },
+            $unset: { draft: "", signup: "", usage: "" },
           },
-          $unset: { draft: "", signup: "", usage: "" },
+          { returnDocument: "after", ...options },
+        );
+        return doc ? toAccount(doc) : null;
+      } catch (error) {
+        // Otra cuenta activó la misma CLABE entre la revisión y la escritura.
+        if (isClabeTaken(error)) return "clabe_taken";
+        throw error;
+      }
+    },
+    async clabeInUse(clabe, operatorId) {
+      const other = await accounts.findOne(
+        {
+          mode,
+          status: "activa",
+          "profile.clabe": clabe,
+          _id: { $ne: operatorId },
         },
-        { returnDocument: "after", ...options },
+        { projection: { _id: 1 } },
       );
-      return doc ? toAccount(doc) : null;
+      return other !== null;
+    },
+    async setPlatformClabeOwner(operatorId, owner) {
+      // Sin cambio, sin escritura (la mayoría de los logins).
+      await accounts.updateOne(
+        owner
+          ? { ...id(operatorId), platformClabeOwner: { $ne: true } }
+          : { ...id(operatorId), platformClabeOwner: { $exists: true } },
+        owner
+          ? { $set: { platformClabeOwner: true } }
+          : { $unset: { platformClabeOwner: "" } },
+        options,
+      );
     },
     async setChannel(operatorId, channel) {
       await accounts.updateOne(

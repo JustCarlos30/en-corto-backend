@@ -10,11 +10,13 @@ import {
   type AppProfileStore,
   type BankRegistrar,
   type BankRegistrationStore,
+  clabeSha256,
   connectionAad,
   memoryAppSessions,
   memoryConnectionStore,
   memoryEventOutbox,
   memoryOtp,
+  type PlatformClabe,
   processNextBankRegistration,
   type TemplateStore,
 } from "@encorto/application";
@@ -39,6 +41,9 @@ const ORIGIN = "https://encorto.example";
 const PHONE = "5512345678";
 const OTHER = "5587654321";
 const CLABE = "002010077777777771";
+/** CLABEs sintéticas con dígito verificador válido (D22). */
+const OTHER_CLABE = "012180000000000662";
+const RESERVED_CLABE = "012180000000000772";
 const GOOGLE_CODE = "4/simulated-google-code";
 const business = {
   businessId: "platform",
@@ -94,9 +99,11 @@ function accountsDouble(now: () => Date) {
       const row = rows.get(id);
       if (row?.status === "prospecto" && draft) row.draft = draft;
     },
-    async completeSignup(id, profile, businessId) {
+    async completeSignup(id, profile, businessId, _now, bank) {
       const row = rows.get(id);
       if (row?.status !== "prospecto") return null;
+      // Como el índice único de Mongo (D22).
+      if (await accounts.clabeInUse(profile.clabe, id)) return "clabe_taken";
       const next: Account = {
         operatorId: id,
         phone: row.phone,
@@ -104,11 +111,26 @@ function accountsDouble(now: () => Date) {
         businessId,
         profile,
         channel: "en-corto",
-        bank: { status: "por-registrar" },
+        bank: bank ?? { status: "por-registrar" },
+        ...(row.platformClabeOwner ? { platformClabeOwner: true } : {}),
         createdAt: row.createdAt,
       };
       rows.set(id, next);
       return structuredClone(next);
+    },
+    async clabeInUse(clabe, id) {
+      return [...rows.values()].some(
+        (r) =>
+          r.operatorId !== id &&
+          r.status === "activa" &&
+          r.profile?.clabe === clabe,
+      );
+    },
+    async setPlatformClabeOwner(id, owner) {
+      const row = rows.get(id);
+      if (!row) return;
+      if (owner) row.platformClabeOwner = true;
+      else delete row.platformClabeOwner;
     },
     async setChannel() {},
     async setBank() {},
@@ -118,6 +140,7 @@ function accountsDouble(now: () => Date) {
   };
   const profiles: AppProfileStore = {
     get: accounts.get,
+    clabeInUse: accounts.clabeInUse,
     async updateProfile(id, expected, profile, resetBank) {
       const row = rows.get(id);
       if (
@@ -126,8 +149,16 @@ function accountsDouble(now: () => Date) {
         row.profile.holder !== expected.holder
       )
         return null;
+      if (
+        profile.clabe !== row.profile.clabe &&
+        (await accounts.clabeInUse(profile.clabe, id))
+      )
+        return "clabe_taken";
       row.profile = profile;
-      if (resetBank) {
+      if (typeof resetBank === "object") {
+        row.bank = structuredClone(resetBank);
+        delete row.claim;
+      } else if (resetBank) {
         row.bank = { status: "por-registrar" };
         delete row.claim;
       }
@@ -251,7 +282,7 @@ afterEach(async () => {
   );
 });
 
-async function fixture() {
+async function fixture(options: { platformClabe?: PlatformClabe } = {}) {
   let now = START;
   const clock = () => now;
   const advance = (ms: number) => {
@@ -298,8 +329,18 @@ async function fixture() {
       },
       log: vi.fn(),
     },
-    signup: { accounts },
-    me: { accounts: profiles },
+    signup: {
+      accounts,
+      ...(options.platformClabe
+        ? { platformClabe: options.platformClabe }
+        : {}),
+    },
+    me: {
+      accounts: profiles,
+      ...(options.platformClabe
+        ? { platformClabe: options.platformClabe }
+        : {}),
+    },
     connections: {
       open: async (businessId) =>
         createPanelConnections(tenantStore(businessId)),
@@ -392,6 +433,27 @@ async function fixture() {
     expect(confirmed.status).toBe(200);
     return token;
   };
+  /** Alta hasta el borrador; devuelve el token y la respuesta del «Sí». */
+  const trySignup = async (phone: string, clabe: string, again?: string) => {
+    const token = again ?? (await login(phone)).accessToken;
+    const draft = await call("/v1/signup/draft", {
+      method: "PUT",
+      token,
+      body: {
+        name: "Ana López",
+        clinic: "Nutri Ana",
+        priceMinor: 65_000,
+        clabe,
+        holder: "Ana López",
+      },
+    });
+    expect(draft.status).toBe(200);
+    const confirmed = await call("/v1/signup/confirm", {
+      method: "POST",
+      token,
+    });
+    return { token, confirmed };
+  };
   /** Un turno del worker (registro en pey con el simulador). */
   const workerTurn = (registrar: BankRegistrar) =>
     processNextBankRegistration({
@@ -423,6 +485,7 @@ async function fixture() {
     call,
     login,
     signup,
+    trySignup,
     workerTurn,
     googleReturn,
     advance,
@@ -683,7 +746,8 @@ describe("conectar con bearer: seguridad (DECISIONS.md, D8)", () => {
   it("el state de otra operadora (o de otra sesión) no se canjea", async () => {
     const f = await fixture();
     const victim = await f.signup(PHONE);
-    const attacker = await f.signup(OTHER, "002010077777777771");
+    // Otra CLABE: una CLABE, una cuenta (D22).
+    const attacker = await f.signup(OTHER, OTHER_CLABE);
     // La atacante empieza y manda su enlace; la víctima autoriza: el ticket
     // llega al navegador de la víctima.
     const mine = await started(f, attacker, "app");
@@ -817,5 +881,100 @@ describe("conectar con bearer: seguridad (DECISIONS.md, D8)", () => {
         })
       ).status,
     ).toBe(409);
+  });
+});
+
+describe("una CLABE, una cuenta y la CLABE reservada (D22)", () => {
+  const TAKEN = {
+    error: {
+      code: "clabe_taken",
+      message:
+        "Esa CLABE ya está registrada en otra cuenta. Si es tuya, escríbenos.",
+    },
+  };
+
+  it("otra cuenta no activa una CLABE ya activa, ni la pone con PATCH /me", async () => {
+    const f = await fixture();
+    await f.signup(PHONE);
+    const second = await f.trySignup(OTHER, CLABE);
+    expect(second.confirmed).toMatchObject({ status: 409, body: TAKEN });
+    // Sigue en alta y puede corregir la CLABE.
+    expect(
+      (await f.call("/v1/signup/draft", { token: second.token })).body,
+    ).toMatchObject({ status: "prospecto" });
+    const other = await f.trySignup(OTHER, OTHER_CLABE, second.token);
+    expect(other.confirmed.status).toBe(200);
+    const patched = await f.call("/v1/me", {
+      method: "PATCH",
+      token: other.token,
+      body: { clabe: CLABE },
+    });
+    expect(patched).toMatchObject({ status: 409, body: TAKEN });
+  });
+
+  it("la reservada: su dueña queda activa sin pey; cualquier otra recibe la misma respuesta que una ocupada", async () => {
+    const f = await fixture({
+      platformClabe: { sha256: clabeSha256(RESERVED_CLABE) },
+    });
+    // Alguien que no es la dueña: no se revela que es la de la plataforma.
+    const stranger = await f.trySignup(OTHER, RESERVED_CLABE);
+    expect(stranger.confirmed).toMatchObject({ status: 409, body: TAKEN });
+    // La dueña (el login con Google la marcó por su correo verificado).
+    const pair = await f.login(PHONE);
+    const ownerId = [...f.rows.values()].find(
+      (r) => r.status === "prospecto" && r.phone.endsWith(PHONE),
+    )?.operatorId as string;
+    const row = f.rows.get(ownerId);
+    if (row) row.platformClabeOwner = true;
+    await f.call("/v1/signup/draft", {
+      method: "PUT",
+      token: pair.accessToken,
+      body: {
+        name: "Ana López",
+        clinic: "Nutri Ana",
+        priceMinor: 65_000,
+        clabe: RESERVED_CLABE,
+        holder: "Ana López",
+      },
+    });
+    const confirmed = await f.call("/v1/signup/confirm", {
+      method: "POST",
+      token: pair.accessToken,
+    });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body?.bank).toEqual({
+      status: "activa",
+      updatedAt: START.toISOString(),
+      message: "Tu CLABE está activa: los cobros CoDi te llegan directo.",
+      canRetry: false,
+    });
+    expect(f.rows.get(ownerId)?.bank).not.toHaveProperty("peyId");
+    // El worker no la manda a pey (no hay nada en fila).
+    const registrar: BankRegistrar = {
+      register: vi.fn(),
+      lookup: vi.fn(),
+    };
+    expect(await f.workerTurn(registrar)).toBe(false);
+    expect(registrar.register).not.toHaveBeenCalled();
+    expect(registrar.lookup).not.toHaveBeenCalled();
+    // Ni el reintento.
+    expect(
+      (
+        await f.call("/v1/me/bank/retry", {
+          method: "POST",
+          token: pair.accessToken,
+        })
+      ).status,
+    ).toBe(409);
+    // La CLABE reservada tampoco se puede poner con PATCH en otra cuenta.
+    const other = await f.trySignup(OTHER, OTHER_CLABE, stranger.token);
+    expect(other.confirmed.status).toBe(200);
+    expect(
+      await f.call("/v1/me", {
+        method: "PATCH",
+        token: other.token,
+        body: { clabe: RESERVED_CLABE },
+      }),
+    ).toMatchObject({ status: 409, body: TAKEN });
   });
 });

@@ -120,6 +120,10 @@ async function main() {
                   accounts: accountStore,
                   accountId: (sub: string) =>
                     googleAccountId(business.businessId, sub),
+                  // CLABE reservada (D22): correo verificado de sus dueños.
+                  platformClabeOwner: (email: string) =>
+                    business.platformClabe?.ownerEmails.includes(email) ===
+                    true,
                 },
               }
             : {}),

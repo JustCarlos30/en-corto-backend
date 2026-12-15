@@ -7,6 +7,7 @@ import type {
 import type { AppSessionStore } from "../ports/app-session-store.js";
 import { confirmSignup, parseSignup } from "./accounts.js";
 import { appMe, maskClabe } from "./app-profile.js";
+import type { PlatformClabe } from "./clabe-owner.js";
 
 // Alta desde la app (ADR 0017 por otro canal): el formulario arma el borrador
 // con el mismo `parseSignup` del alta por chat y el «Sí» es POST /signup/confirm,
@@ -91,7 +92,8 @@ export async function saveSignupDraft(
 
 /**
  * El «Sí» del alta desde la app: activa la cuenta (mismo `confirmSignup`) y
- * sube las sesiones `signup` a `operator`. null = sin borrador o ya activa.
+ * sube las sesiones `signup` a `operator`. null = sin borrador o ya activa;
+ * `clabe_taken` = la CLABE es de otra cuenta o está reservada (D22).
  */
 export async function confirmAppSignup(
   deps: {
@@ -99,11 +101,19 @@ export async function confirmAppSignup(
     sessions: AppSessionStore;
     /** Registro en memoria del proceso (no esperar al refresco). */
     onActivated?: (account: Account) => void;
+    /** PLATFORM_CLABE_SHA256 (D22). */
+    platformClabe?: PlatformClabe;
   },
   operatorId: string,
   now: Date,
-): Promise<ReturnType<typeof appMe> | null> {
-  const activated = await confirmSignup(deps.accounts, operatorId, now);
+): Promise<ReturnType<typeof appMe> | null | "clabe_taken"> {
+  const activated = await confirmSignup(
+    deps.accounts,
+    operatorId,
+    now,
+    deps.platformClabe,
+  );
+  if (activated === "clabe_taken") return activated;
   if (!activated?.businessId) return null;
   deps.onActivated?.(activated);
   await deps.sessions.promote(operatorId, now);

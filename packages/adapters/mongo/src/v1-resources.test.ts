@@ -235,7 +235,10 @@ describe.skipIf(!uri)("stores de la API v1 contra Mongo real", () => {
       clabe: "012180015555555550",
     };
     const moved = await writer.updateProfile("p1", profile, next, true, now);
-    expect(moved?.bank).toEqual({ status: "por-registrar", peyId: "pey-1" });
+    expect(moved !== "clabe_taken" && moved?.bank).toEqual({
+      status: "por-registrar",
+      peyId: "pey-1",
+    });
     // Con la CLABE vieja como esperada ya no escribe.
     expect(
       await writer.updateProfile("p1", profile, profile, true, now),

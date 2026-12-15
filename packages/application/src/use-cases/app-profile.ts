@@ -11,10 +11,16 @@ import type {
   AccountStore,
 } from "../ports/account-store.js";
 import { parseSignup } from "./accounts.js";
+import {
+  clabeSha256,
+  clabeVerdict,
+  type PlatformClabe,
+  platformBank,
+} from "./clabe-owner.js";
 import { normalizePhone } from "./panel.js";
 
 /** `retryBank` es opcional: sin él, `POST /v1/me/bank/retry` responde 501. */
-export type AppProfileStore = Pick<AccountStore, "get"> &
+export type AppProfileStore = Pick<AccountStore, "get" | "clabeInUse"> &
   AccountProfileWriter &
   Partial<BankRetryWriter>;
 
@@ -149,30 +155,52 @@ export function patchProfile(
 
 /**
  * `PATCH /v1/me`. Cambiar CLABE o titular vuelve a registrar la cuenta en pey:
- * `bank.status` regresa a `por-registrar` en la misma escritura.
+ * `bank.status` regresa a `por-registrar` en la misma escritura. Una CLABE
+ * nueva pasa por `clabeVerdict` (D22): ocupada o reservada → `clabe_taken`;
+ * la reservada de su dueño queda `activa` sin pey (también si solo cambia el
+ * titular, para no registrarla otra vez).
  */
 export async function updateAppProfile(
   store: AppProfileStore,
   operatorId: string,
   patch: Record<string, unknown>,
   now: Date,
+  platform?: PlatformClabe,
 ): Promise<
-  { account: Account } | { error: string } | "no_profile" | "conflict"
+  | { account: Account }
+  | { error: string }
+  | "no_profile"
+  | "conflict"
+  | "clabe_taken"
 > {
   const account = await store.get(operatorId);
   const current = account?.status === "activa" ? account.profile : undefined;
-  if (!current) return "no_profile";
+  if (!account || !current) return "no_profile";
   const next = patchProfile(current, patch);
   if (typeof next === "string") return { error: next };
-  const resetBank =
-    next.clabe !== current.clabe || next.holder !== current.holder;
+  const clabeChanged = next.clabe !== current.clabe;
+  const resetBank = clabeChanged || next.holder !== current.holder;
+  // La CLABE se revisa solo si cambia: la que ya tiene es suya.
+  const verdict = clabeChanged
+    ? await clabeVerdict(store, account, next.clabe, platform)
+    : "ok";
+  if (verdict === "taken") return "clabe_taken";
+  // Solo cambia el titular de la CLABE reservada de su dueño: sigue sin pey.
+  const owned =
+    verdict === "platform" ||
+    (resetBank &&
+      !clabeChanged &&
+      account.platformClabeOwner === true &&
+      platform !== undefined &&
+      clabeSha256(next.clabe) === platform.sha256);
   const saved = await store.updateProfile(
     operatorId,
     { clabe: current.clabe, holder: current.holder },
     next,
-    resetBank,
+    owned ? platformBank(now) : resetBank,
     now,
   );
+  if (saved === "clabe_taken") return saved;
   return saved ? { account: saved } : "conflict";
 }
 

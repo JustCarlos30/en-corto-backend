@@ -27,7 +27,11 @@ function accountsDouble(over: Partial<AccountStore> = {}) {
     active: vi.fn(async () => [] as Account[]),
     saveLead: vi.fn(async () => {}),
     saveDraft: vi.fn(async () => {}),
-    completeSignup: vi.fn(async () => null),
+    completeSignup: vi.fn(
+      async (): Promise<Account | null | "clabe_taken"> => null,
+    ),
+    clabeInUse: vi.fn(async () => false),
+    setPlatformClabeOwner: vi.fn(async () => {}),
     setChannel: vi.fn(async () => {}),
     setBank: vi.fn(async () => {}),
     pendingBanks: vi.fn(async () => [] as Account[]),
