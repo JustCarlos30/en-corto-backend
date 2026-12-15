@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { Charge, NewAppEvent } from "@encorto/application";
+import {
+  type Charge,
+  deliverPaymentNotices,
+  type NewAppEvent,
+} from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openEventOutbox } from "./events/outbox.js";
@@ -132,7 +136,7 @@ describe.skipIf(!uri)("«¡Ya cayó!» pendiente contra Mongo real", () => {
     ...over,
   });
 
-  it("reclama el verificado sin sesión y el pendiente solo con sesión", async () => {
+  it("reclama el verificado y el pendiente sin ninguna sesión de WhatsApp ni Google", async () => {
     const store = await openPaymentStore(db, scope);
     await store.draft(charge("aaaaaaaaaaaaaaa1"));
     await store.approve("aaaaaaaaaaaaaaa1", "op-1", now);
@@ -158,15 +162,10 @@ describe.skipIf(!uri)("«¡Ya cayó!» pendiente contra Mongo real", () => {
     expect(claimed?.notification).toBe("sending");
     await store.finishNotification("aaaaaaaaaaaaaaa1", "pending");
     expect(await store.notification(now)).toBeNull();
-    expect(await store.pendingNotification(now)).toBeNull();
-    // Entra por WhatsApp: el pendiente sale.
-    await db.collection("business_auth_requests").insertOne({
-      ...scope,
-      operatorId: "op-1",
-      status: "active",
-      sessionExpiresAt: new Date(now.getTime() + 3_600_000),
-      purgeAt: new Date(now.getTime() + 86_400_000),
-    });
+    // Sin grant en business_auth_requests: el pendiente igual se reclama.
+    expect(await db.collection("business_auth_requests").countDocuments()).toBe(
+      0,
+    );
     const pending = await store.pendingNotification(now);
     expect(pending?.id).toBe("aaaaaaaaaaaaaaa1");
     expect(await store.pendingNotification(now)).toBeNull();
@@ -174,6 +173,53 @@ describe.skipIf(!uri)("«¡Ya cayó!» pendiente contra Mongo real", () => {
     expect((await store.get("aaaaaaaaaaaaaaa1"))?.notification).toBe(
       "accepted",
     );
+  });
+
+  it("operadora solo con sesión por código: payment.verified sale al outbox al verificarse", async () => {
+    const store = await openPaymentStore(db, scope);
+    const outbox = await openEventOutbox(db, scope.mode);
+    // Sesión de la app por código (app_sessions), sin grant de WhatsApp/Google.
+    await db.collection("app_sessions").insertOne({
+      ...scope,
+      operatorId: "op-code",
+      kind: "operator",
+    });
+    const id = "ccccccccccccccc3";
+    await store.draft(charge(id, { operatorId: "op-code" }));
+    await store.approve(id, "op-code", now);
+    const approved = (await store.get(id)) as Charge;
+    expect(
+      await store.settle(
+        approved,
+        {
+          id: "ev3",
+          transactionId: "tx-3",
+          amountMinor: 65_000,
+          apiKeyId: "k",
+          bankAccountId: "b",
+          datePaid: now.getTime() / 1000,
+        },
+        now,
+      ),
+    ).toBe(true);
+    const start = await outbox.since(scope.businessId, "op-code", null, 10);
+    await deliverPaymentNotices({
+      store,
+      now: () => now,
+      hasOperator: () => true,
+      events: { outbox, businessId: scope.businessId },
+    });
+    const after = await outbox.since(
+      scope.businessId,
+      "op-code",
+      start.cursor,
+      10,
+    );
+    expect(after.events.map((e) => e.type)).toEqual([
+      "charge.updated",
+      "payment.verified",
+    ]);
+    expect((await store.get(id))?.notification).toBe("accepted");
   });
 
   it("un cobro sin verificar nunca se reclama", async () => {

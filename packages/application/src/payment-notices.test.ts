@@ -35,8 +35,11 @@ const verified = (id: string, over: Partial<Charge> = {}): Charge => ({
   ...over,
 });
 
-/** Fake con la máquina de estados del aviso, como el adaptador Mongo. */
-function fakeStore(charges: Charge[], session: { open: boolean }) {
+/**
+ * Fake con la máquina de estados del aviso, como el adaptador Mongo. El
+ * segundo argumento queda de cuando el pendiente pedía sesión: ya no importa.
+ */
+function fakeStore(charges: Charge[], _session?: { open: boolean }) {
   const byId = new Map(charges.map((c) => [c.id, c]));
   const claim = (
     from: Charge["notification"],
@@ -55,9 +58,7 @@ function fakeStore(charges: Charge[], session: { open: boolean }) {
     reminders: vi.fn(async () => []),
     get: vi.fn(async (id: string) => byId.get(id) ?? null),
     notification: vi.fn(async () => claim("queued")),
-    pendingNotification: vi.fn(async () =>
-      session.open ? claim("pending") : null,
-    ),
+    pendingNotification: vi.fn(async () => claim("pending")),
     finishNotification: vi.fn(
       async (id: string, status: NonNullable<Charge["notification"]>) => {
         const c = byId.get(id);
@@ -243,6 +244,18 @@ describe("«¡Ya cayó!» sin texto libre por WhatsApp", () => {
     expect(
       outbox.events.filter((e) => e.type === "payment.verified"),
     ).toHaveLength(1);
+  });
+
+  it("un pendiente se cierra sin sesión de WhatsApp ni Google y sin repetir el aviso", async () => {
+    const { store, byId } = fakeStore([
+      verified("p7", { notification: "pending" }),
+    ]);
+    const outbox = memoryEventOutbox();
+    await runPaymentMaintenance(
+      deps(store, { events: { outbox, businessId: BIZ } }),
+    );
+    expect(byId.get("p7")?.notification).toBe("accepted");
+    expect(outbox.events).toHaveLength(0);
   });
 
   it("sin outbox ni plantilla no hay canal: queda pendiente, sin texto libre", async () => {

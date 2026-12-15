@@ -1,4 +1,4 @@
-import type { Collection, Db, Document } from "mongodb";
+import type { Collection, Db } from "mongodb";
 import type { ChargeDoc, EventDoc, PatientDoc, Scope } from "./documents.js";
 
 // Colecciones del alcance de pagos y clave de persistencia por negocio/modo.
@@ -7,7 +7,6 @@ export type PaymentContext = {
   charges: Collection<ChargeDoc>;
   events: Collection<EventDoc>;
   patients: Collection<PatientDoc>;
-  grants: Collection<Document>;
   key: (id: string) => string;
 };
 
@@ -17,7 +16,6 @@ export function paymentCollections(db: Db, scope: Scope): PaymentContext {
     charges: db.collection<ChargeDoc>("payment_charges"),
     events: db.collection<EventDoc>("payment_events"),
     patients: db.collection<PatientDoc>("payment_patients"),
-    grants: db.collection("business_auth_requests"),
     key: (id: string) => JSON.stringify([scope.businessId, scope.mode, id]),
   };
 }

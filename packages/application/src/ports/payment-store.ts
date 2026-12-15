@@ -101,8 +101,8 @@ export interface PaymentStore {
    */
   notification(now: Date): Promise<Charge | null>;
   /**
-   * Reclama un «¡Ya cayó!» que quedó `pending` (`pending` → `sending`) solo
-   * si su operadora tiene una sesión vigente; el worker lo cierra.
+   * Reclama un «¡Ya cayó!» que quedó `pending` (`pending` → `sending`), sin
+   * pedir sesión de la operadora; el worker lo cierra (su evento ya salió).
    */
   pendingNotification(now: Date): Promise<Charge | null>;
   /**
