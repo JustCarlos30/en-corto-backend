@@ -128,10 +128,7 @@ export type {
   BankRegistrationStore,
 } from "./ports/bank-registration.js";
 // Puertos.
-export type {
-  BusinessAuthStore,
-  BusinessUsage,
-} from "./ports/business-auth-store.js";
+export type { BusinessAuthStore } from "./ports/business-auth-store.js";
 // API v1: planes, cobros y agenda de la app y el dashboard.
 export type {
   ChargeRequest,

@@ -1,7 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  createLoginDecoder,
   createOperatorDecoder,
   operatorDirectory,
   sendKapsoText,
@@ -15,6 +14,19 @@ const options = {
   mode: "preview" as const,
 };
 const now = new Date("2026-12-07T12:00:00Z");
+// Solo «Entrar»: sirve para fijar remitente y llave del mensaje en las pruebas
+// (antes vivía en el adaptador; ya no hay login por WhatsApp).
+function createLoginDecoder(
+  config: Parameters<typeof createOperatorDecoder>[0],
+) {
+  const decode = createOperatorDecoder(config);
+  return (raw: Buffer, headers: Parameters<typeof decode>[1], at: Date) => {
+    const message = decode(raw, headers, at);
+    return message?.command === "entrar"
+      ? { operatorId: message.operatorId, messageKey: message.messageKey }
+      : null;
+  };
+}
 const fixture = () => ({
   phone_number_id: options.phoneNumberId,
   message: {

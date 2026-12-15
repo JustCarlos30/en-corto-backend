@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { validAppToken } from "@encorto/application";
-import type { OperatorCaller, V1Caller, V1Dependencies } from "./types.js";
+import type { V1Caller, V1Dependencies } from "./types.js";
 
 /** Digest con el que se guardan los tokens de la app (nunca en claro). */
 export const hashAppToken = (token: string) =>
@@ -48,14 +48,4 @@ export async function authenticate(
     via: "bearer",
     sessionId: session.id,
   };
-}
-
-/** Solo operadoras con cuenta activa (bearer `operator`). */
-export async function authenticateOperator(
-  req: IncomingMessage,
-  deps: Pick<V1Dependencies, "appSessions" | "operators">,
-  now: Date,
-): Promise<OperatorCaller | null> {
-  const caller = await authenticate(req, deps, now);
-  return caller?.kind === "operator" ? caller : null;
 }

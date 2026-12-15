@@ -5,7 +5,6 @@ import type {
   BankRegistrationStore,
   BankRetryWriter,
   BusinessAuthStore,
-  BusinessUsage,
   ChargeRequestQueue,
   ChargeRequestWorker,
   ConnectionCloseQueue,
@@ -36,7 +35,6 @@ import { OPEN_STEPS } from "./payments/flow.js";
 import { scopedStores } from "./scoped-stores.js";
 import { templateJobs } from "./templates/indexes.js";
 import { templateStore } from "./templates/store.js";
-import { templateUsage } from "./templates/usage.js";
 import { openWebLoginStore } from "./web-login/store.js";
 
 type Tenant = { businessId: string; mode: TestMode };
@@ -57,7 +55,6 @@ export async function connectTemplateStore(
     openReplyStore: () => Promise<TestReplyStore>;
     openBusinessAuthStore: () => Promise<BusinessAuthStore>;
     openOperatorChatStore: () => Promise<OperatorChatStore>;
-    usage: () => Promise<BusinessUsage>;
     close: () => Promise<void>;
     openPaymentStore: () => Promise<PaymentStore>;
     openAssistantStore: () => Promise<AssistantStore>;
@@ -311,7 +308,6 @@ export async function connectTemplateStore(
         return stores;
       },
       store: templateStore(collection, configuredTenant),
-      usage: () => templateUsage(db, collection, configuredTenant),
       close: () => client.close(),
     };
   } catch {

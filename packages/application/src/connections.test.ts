@@ -21,7 +21,6 @@ import {
 } from "./index.js";
 
 const now = new Date("2026-12-09T15:00:00Z");
-const later = (ms: number) => new Date(now.getTime() + ms);
 
 function memoryStore() {
   type Req = {

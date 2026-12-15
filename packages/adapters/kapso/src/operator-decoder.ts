@@ -207,18 +207,6 @@ export function createOperatorDecoder(options: {
   };
 }
 
-export function createLoginDecoder(
-  options: Parameters<typeof createOperatorDecoder>[0],
-) {
-  const decode = createOperatorDecoder(options);
-  return (raw: Buffer, headers: Headers, now: Date) => {
-    const message = decode(raw, headers, now);
-    return message?.command === "entrar"
-      ? { operatorId: message.operatorId, messageKey: message.messageKey }
-      : null;
-  };
-}
-
 /** El ID de WhatsApp viaja solo si tiene el formato esperado. */
 function waId(payload: InboundPayload): { waMessageId?: string } {
   const id = (payload.message as { id?: unknown }).id;

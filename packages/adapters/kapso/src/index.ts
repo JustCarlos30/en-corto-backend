@@ -1,7 +1,4 @@
-export {
-  createLoginDecoder,
-  createOperatorDecoder,
-} from "./operator-decoder.js";
+export { createOperatorDecoder } from "./operator-decoder.js";
 export { operatorDirectory } from "./operator-directory.js";
 export { createPatientDecoder } from "./patient-decoder.js";
 export { createPatientOptOutDecoder } from "./patient-opt-out.js";

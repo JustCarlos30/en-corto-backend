@@ -26,8 +26,8 @@ publicado en `/app/`.
 | --- | --- | --- |
 | `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada; quitarla obliga a montar `/v1` siempre (ver abajo) | Producción corre `API_V1=on` de forma estable |
 | Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
-| A nivel de adaptador, sin uso en producción: `OperatorChatStore.signOut`, `templateUsage`/`usage` de la conexión, decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`) | La suite de seguridad de Mongo (`operator-chat.test.ts`, CybOps) y el decodificador los cubren; el webhook sigue decodificando para saber quién escribe | Se reescriba el decodificador para devolver solo remitente y CEP |
-| Ramas de medios (audio, imagen) del intérprete (`apps/worker/src/payments/interpret.ts`) | El chat de la app solo manda texto; esas ramas venían del WhatsApp | El chat de la app acepte adjuntos, o se borren |
+| Decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`, `Operation` `kind: "media"`) | El webhook decodifica para saber quién escribe; el resultado siempre se vuelve el aviso «la app está en…» (D16). `OperatorChatStore.signOut`, `templateUsage`/`usage` y `createLoginDecoder` ya se borraron | Se reescriba el decodificador para devolver solo el remitente |
+| Imagen en el adaptador LLM (`propose(…, image)`, `plan({ image })`) y origen `media` de los planes | Ningún caller pasa imagen desde que el intérprete solo lee texto. El origen `media` además sostiene la regla de `Mensaje` («rechazado si llegó en medios», D17), así que no se tocó | El chat de la app acepte adjuntos, o se borre junto con la regla, con pruebas |
 
 `/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
 pruebas que lo fijan. Tampoco `/auth/me`, `/auth/logout` (cookie), `/conectar`,

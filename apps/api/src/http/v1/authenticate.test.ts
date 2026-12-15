@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { memoryAppSessions } from "@encorto/application";
 import { describe, expect, it } from "vitest";
-import { authenticateOperator, hashAppToken } from "./authenticate.js";
+import { authenticate, hashAppToken } from "./authenticate.js";
 
 const NOW = new Date("2026-12-14T18:00:00.000Z");
 const req = (headers: Record<string, string>) =>
@@ -28,26 +28,18 @@ async function sessions() {
   return appSessions;
 }
 
-describe("authenticateOperator", () => {
+describe("authenticate", () => {
   it("accepts a bearer and resolves the business", async () => {
     const deps = { appSessions: await sessions(), operators };
     expect(
-      await authenticateOperator(
-        req({ authorization: `Bearer ${token}` }),
-        deps,
-        NOW,
-      ),
+      await authenticate(req({ authorization: `Bearer ${token}` }), deps, NOW),
     ).toMatchObject({ businessId: "biz-1", via: "bearer" });
     expect(
-      await authenticateOperator(
-        req({ authorization: "Bearer bad" }),
-        deps,
-        NOW,
-      ),
+      await authenticate(req({ authorization: "Bearer bad" }), deps, NOW),
     ).toBeNull();
     // Vencido el acceso, ya no entra.
     expect(
-      await authenticateOperator(
+      await authenticate(
         req({ authorization: `Bearer ${token}` }),
         deps,
         new Date(NOW.getTime() + 61_000),
@@ -58,14 +50,14 @@ describe("authenticateOperator", () => {
   it("a cookie alone never authenticates (no web session since D19)", async () => {
     const deps = { appSessions: await sessions(), operators };
     for (const cookie of [
-      "__Host-yacayo-business=" + "a".repeat(43),
-      "yacayo-business-preview=" + "a".repeat(43),
+      `__Host-yacayo-business=${"a".repeat(43)}`,
+      `yacayo-business-preview=${"a".repeat(43)}`,
     ])
-      expect(await authenticateOperator(req({ cookie }), deps, NOW)).toBeNull();
+      expect(await authenticate(req({ cookie }), deps, NOW)).toBeNull();
   });
 
   it("rejects operators no longer in the registry", async () => {
-    const caller = await authenticateOperator(
+    const caller = await authenticate(
       req({ authorization: `Bearer ${token}` }),
       {
         appSessions: await sessions(),

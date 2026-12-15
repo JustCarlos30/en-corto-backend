@@ -1,9 +1,3 @@
-export type BusinessUsage = {
-  templateRequests: number;
-  acceptedTemplates: number;
-  replies: number;
-};
-
 /**
  * Tope de Entrar con Google (/login/start y /login/callback), ligado a un
  * negocio y modo. Ya no hay sesión web por cookie ni enlaces de «Entrar» por
