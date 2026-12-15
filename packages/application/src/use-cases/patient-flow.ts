@@ -82,9 +82,11 @@ export function promptFor(
   switch (step) {
     case "offer":
       return {
-        text: `Hola ${firstName(c)} 👋 Tu cita en ${clinic} es el ${formatWhen(c.appointmentAt)}. Para apartarla, paga ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
+        // Primero confirmar la cita; el pago es cómo se aparta. La plantilla
+        // aprobada («apartar») no cambia: esto es solo el mensaje libre.
+        text: `Hola ${firstName(c)} 👋 ¿Confirmas tu cita en ${clinic} el ${formatWhen(c.appointmentAt)}? Para apartarla puedes pagar ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
         buttons: [
-          { id: B.pagar, title: "Pagar ahora" },
+          { id: B.pagar, title: "Confirmar y apartar" },
           { id: B.cambiar, title: "Necesito cambiar" },
         ],
       };
@@ -134,11 +136,11 @@ export function promptFor(
       // uno con resultado desconocido pudo llegar a pey. No se cobra dos veces.
       if (c.status === "expired")
         return {
-          text: "Tu cobro venció sin pagarse. Para no cobrarte dos veces, el consultorio te contactará para mandarte uno nuevo.",
+          text: `Tu cobro venció sin pagarse. Para no cobrarte dos veces, ${clinic} te contactará para mandarte uno nuevo.`,
         };
       if (c.status === "rejected" || c.status === "unknown")
         return {
-          text: "Tu cobro no salió. No se te cobró nada; el consultorio te contactará para cobrarte.",
+          text: `Tu cobro no salió. No se te cobró nada; ${clinic} te contactará para cobrarte.`,
         };
       return {
         text: "Ya te mandé tu cobro. Cuando el banco lo confirme te aviso por aquí.",
@@ -168,14 +170,14 @@ export function promptFor(
             })),
           }
         : {
-            text: "¿Qué día y hora te acomodan? Escríbemelo y le aviso al consultorio.",
+            text: `¿Qué día y hora te acomodan? Escríbemelo y le aviso a ${clinic}.`,
           };
     case "moving":
       return {
-        text: "Le pedí al consultorio que confirme tu cambio. Te aviso por aquí.",
+        text: `Le pedí a ${clinic} que confirme tu cambio. Te aviso por aquí.`,
       };
     case "handoff":
-      return { text: "Ya le pasé tu mensaje al consultorio." };
+      return { text: `Ya le pasé tu mensaje a ${clinic}.` };
   }
 }
 
@@ -449,7 +451,7 @@ async function act(
 ): Promise<void> {
   switch (action.kind) {
     case "pay":
-      return pay(d, c, reply);
+      return pay(d, c, clinic, reply);
     case "slots":
       return reply(promptFor("reschedule", c, clinic));
     case "move": {
@@ -465,7 +467,7 @@ async function act(
           )
           .catch(() => undefined);
         return reply({
-          text: `Le pedí al consultorio que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
+          text: `Le pedí a ${clinic} que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
         });
       }
       // Sin plan no hay nada que esperar: la conversación pasa al
@@ -491,6 +493,7 @@ async function act(
 async function pay(
   d: PatientFlowDeps,
   c: Charge,
+  clinic: string,
   reply: (m: PatientMessage) => Promise<void>,
 ): Promise<void> {
   const amount = money(c.amountMinor);
@@ -519,13 +522,13 @@ async function pay(
         );
       else
         await reply({
-          text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo al consultorio o elige notificación.`,
+          text: `Tu QR de ${amount} está listo, pero no pude mandarte la imagen. Pídelo a ${clinic} o elige notificación.`,
         });
       await tell(d, charge, "payment_sent");
       return;
     }
     await reply({
-      text: "No pude generar tu QR. El consultorio te contactará para cobrarte.",
+      text: `No pude generar tu QR. ${clinic} te contactará para cobrarte.`,
     });
     await tell(d, charge, "payment_failed");
     return;
@@ -551,7 +554,7 @@ async function pay(
     return;
   }
   await reply({
-    text: "No pude mandarte el cobro. El consultorio te contactará.",
+    text: `No pude mandarte el cobro. ${clinic} te contactará.`,
   });
   await tell(
     d,
@@ -808,8 +811,8 @@ export async function releaseStaleMoves(
       .send(c.patient.phone, {
         text: `No se hizo el cambio de tu cita: ${
           plan?.rejectedAt
-            ? "el consultorio no pudo confirmarlo"
-            : "el consultorio no alcanzó a confirmarlo"
+            ? "no se pudo confirmar"
+            : "no se alcanzó a confirmar"
         }. Sigue el *${formatWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
         ...(prompt.buttons ? { buttons: prompt.buttons } : {}),
       })

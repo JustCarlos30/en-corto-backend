@@ -64,7 +64,7 @@ async function whyNot(
   found: Patient[],
 ): Promise<string> {
   if (found.length > 1)
-    return `hay ${found.length} pacientes con ese nombre: ${listed(found)}. Dime cuál.`;
+    return `hay ${found.length} clientes con ese nombre: ${listed(found)}. Dime cuál.`;
   if (found.length === 1)
     return "no tiene permiso para mensajes y cobros. Si te lo dio, dímelo y lo actualizo.";
   // Sin coincidencia: probar con el primer nombre para sugerir («Carla Elizabeth» → «Carla Liseth»).
@@ -108,7 +108,7 @@ export async function resolveDrafts(d: {
         ? {
             error: `No hay coincidencia única para ${entry.query}. Registra o usa el teléfono de 10 dígitos; no se crearon cobros.`,
           }
-        : { error: "Falta consentimiento del paciente. No se crearon cobros." };
+        : { error: "Falta consentimiento del cliente. No se crearon cobros." };
     skipped.push({
       query: entry.query,
       reason: await whyNot(d.store, entry.query, patients),

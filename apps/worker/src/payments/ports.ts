@@ -1,6 +1,7 @@
 import type { createProposalInterpreter } from "@encorto/adapter-llm";
 import type {
   AssistantStore,
+  BusinessFactsReader,
   Charge,
   ChargeRequestWorker,
   Operation,
@@ -56,6 +57,9 @@ export interface PaymentPorts {
   // Alma del equipo (D18): el asistente la lee en cada turno como preferencia
   // de la operadora. Solo lectura; ningún ejecutor la recibe.
   soul?: SoulReader;
+  // Precio, anticipo y tipo del negocio (perfil del alta). Solo cuentas
+  // propias; las fijas no tienen perfil.
+  business?: BusinessFactsReader;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

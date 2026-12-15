@@ -110,7 +110,7 @@ describe("«Mover cita» que pide un paciente", () => {
     expect(JSON.stringify(s.outbox.events)).not.toContain("5500001111");
     expect(JSON.stringify(s.outbox.events)).not.toContain("Valeria");
     expect(s.sent.at(-1)).toMatchObject({
-      text: expect.stringContaining("Le pedí al consultorio"),
+      text: expect.stringContaining("Le pedí a "),
     });
   });
 });
@@ -208,7 +208,7 @@ describe("planes de la app: Mensaje y Mover de la operadora (flows.ts)", () => {
     expect(r.sent).toEqual([
       {
         phone: ana.phone,
-        text: expect.stringContaining("El consultorio cambió tu cita"),
+        text: expect.stringContaining("Se cambió tu cita"),
       },
       { phone: ana.phone, text: "Te veo el jueves" },
     ]);
@@ -223,14 +223,14 @@ describe("planes de la app: Mensaje y Mover de la operadora (flows.ts)", () => {
         n: 1,
         state: "done",
         result: expect.stringContaining(
-          "⚠️ No le avisé a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+          "⚠️ No le avisé a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
         ),
       }),
       {
         n: 2,
         state: "failed",
         result:
-          "⚠️ No le escribí a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+          "⚠️ No le escribí a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
       },
     ]);
     expect(r.sent).toEqual([]);

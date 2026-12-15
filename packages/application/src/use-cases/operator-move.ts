@@ -140,7 +140,7 @@ export async function moveByOperator(
 async function tellPatient(d: OperatorMoveDeps, c: Charge): Promise<string> {
   const who = `*${c.patient.alias}*`;
   if (!d.send || !d.window)
-    return `⚠️ No le avisé a ${who}: los mensajes a pacientes no están activados en este consultorio. ${LATER}`;
+    return `⚠️ No le avisé a ${who}: los mensajes a clientes no están activados en tu negocio. ${LATER}`;
   const check = await messageRecipient(
     { store: d.store, window: d.window, now: d.now },
     c.patient.phone,
@@ -160,7 +160,7 @@ async function tellPatient(d: OperatorMoveDeps, c: Charge): Promise<string> {
       : undefined;
   try {
     await d.send.send(c.patient.phone, {
-      text: `📅 El consultorio cambió tu cita: ahora es el *${formatWhen(c.appointmentAt)}*.`,
+      text: `📅 Se cambió tu cita: ahora es el *${formatWhen(c.appointmentAt)}*.`,
       ...(buttons ? { buttons } : {}),
     });
   } catch {

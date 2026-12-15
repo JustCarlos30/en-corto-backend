@@ -81,3 +81,21 @@ it("sin remitente a pacientes el Mensaje se rechaza y sin alma no hay bloque", a
   expect(p.assistant.plans).toEqual([]);
   expect(reply).toMatch(/Descarté 1 paso/);
 });
+
+it("pasa los datos del negocio de la operadora al asistente", async () => {
+  const business = vi.fn(async () => ({
+    priceMinor: 50000,
+    depositMinor: 20000,
+    specialty: "estudio o taller",
+  }));
+  const p = ports({ business });
+  await createInterpreter(p.value)(proposal, task, allowed);
+  expect(business).toHaveBeenCalledWith("op-1");
+  expect(JSON.parse(p.seen[0]?.business ?? "{}")).toMatchObject({
+    datos_del_negocio: {
+      llamar_a_quien_atiende: "cliente",
+      precio_habitual: "500.00",
+      anticipo_habitual: "200.00",
+    },
+  });
+});

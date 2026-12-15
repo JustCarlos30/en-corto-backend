@@ -103,10 +103,11 @@ export function createPlanner(client: Anthropic, model: string) {
       ),
       finalTool,
     ];
-    // El alma del consultorio y el plan pendiente viajan como datos citados
+    // Los datos del negocio, el alma del consultorio y el plan pendiente viajan como datos citados
     // (JSON) antes del mensaje: preferencias y contexto, nunca instrucciones.
     // El alma nunca va en `system`.
     const text = [
+      req.business,
       req.soul,
       req.pending?.length
         ? JSON.stringify({ plan_pendiente: req.pending })

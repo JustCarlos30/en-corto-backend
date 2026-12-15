@@ -368,7 +368,7 @@ describe("POST /v1/plans: Mensaje", () => {
   it("sin la ventana de WhatsApp configurada, Mensaje no está activado", async () => {
     const { propose } = setup();
     expect(await reason(await propose([MSG]))).toBe(
-      "Paso 1: los mensajes a pacientes no están activados en este consultorio.",
+      "Paso 1: los mensajes a clientes no están activados en tu negocio.",
     );
   });
 
@@ -410,12 +410,12 @@ describe("POST /v1/plans: Mensaje", () => {
       [
         OPEN,
         ["Mensaje 5599998888 | hola"],
-        "Paso 1: ese teléfono no es de un paciente de tu consultorio.",
+        "Paso 1: ese teléfono no es de un cliente de tu negocio.",
       ],
       [
         OPEN,
         [MSG, "Mensaje 5512345678 | otra vez"],
-        "Paso 2: ya hay un mensaje para ese paciente en el plan.",
+        "Paso 2: ya hay un mensaje para ese cliente en el plan.",
       ],
     ] as const) {
       const { propose, assistant } = setup({ messages });
@@ -434,7 +434,7 @@ describe("POST /v1/plans: Mensaje", () => {
     });
     expect(
       await reason(await propose(many.map((p) => `Mensaje ${p.phone} | hola`))),
-    ).toBe("Paso 4: máximo 3 mensajes a pacientes por plan.");
+    ).toBe("Paso 4: máximo 3 mensajes a clientes por plan.");
   });
 
   it("lo que llega en medios (foto o audio) no se vuelve mensaje", async () => {
@@ -454,7 +454,7 @@ describe("POST /v1/plans: Mensaje", () => {
     expect(draft.rejected).toEqual([
       {
         index: 0,
-        reason: "lo que llega en medios no se vuelve mensaje a un paciente",
+        reason: "lo que llega en medios no se vuelve mensaje a un cliente",
       },
     ]);
   });
@@ -566,7 +566,7 @@ describe("ejecutar un Mensaje aprobado", () => {
     expect(await unwired.result()).toMatchObject({
       state: "failed",
       result:
-        "⚠️ No le escribí a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+        "⚠️ No le escribí a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
     });
   });
 
@@ -751,9 +751,7 @@ describe("Mover por iniciativa de la operadora (D17)", () => {
   it("le avisa al paciente con texto libre dentro de la ventana, nunca con plantilla", async () => {
     const r = await moved(charge({ status: "verified", ...flow("paid") }));
     expect(r.patient?.send).toHaveBeenCalledWith(ana.phone, {
-      text: expect.stringMatching(
-        /El consultorio cambió tu cita: ahora es el \*.*17/,
-      ),
+      text: expect.stringMatching(/Se cambió tu cita: ahora es el \*.*17/),
       buttons: [expect.objectContaining({ id: "pac_cambiar" })],
     });
     expect(r.patient?.sendTemplate).not.toHaveBeenCalled();
@@ -816,7 +814,7 @@ describe("Mover por iniciativa de la operadora (D17)", () => {
     expect(unwired.step).toMatchObject({
       state: "done",
       result: expect.stringContaining(
-        "⚠️ No le avisé a *Ana López*: los mensajes a pacientes no están activados en este consultorio.",
+        "⚠️ No le avisé a *Ana López*: los mensajes a clientes no están activados en tu negocio.",
       ),
     });
   });

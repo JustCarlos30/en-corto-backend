@@ -19,6 +19,12 @@ export type PlannerRequest = {
    * una regla del sistema.
    */
   soul?: string;
+  /**
+   * Datos del negocio ya citados como dato (`businessForPrompt`, JSON):
+   * precio y anticipo del alta y cómo llamar a quien atiende. Va en el
+   * mensaje de la operadora, como el alma.
+   */
+  business?: string;
   image?: { data: Buffer; mime: string };
   now: Date;
   instructions: string;
