@@ -14,7 +14,12 @@ import {
   validOtpCode,
   verifyAppOtp,
 } from "@encorto/application";
-import { clientIp } from "../../client-ip.js";
+import {
+  clientIp,
+  forwardedFor,
+  proxyFallbackWarning,
+  warnAtMostEvery,
+} from "../../client-ip.js";
 import { V1Error } from "../errors.js";
 import { need, readJson, send, throttle } from "../http.js";
 import { operation, type V1Context, type V1Operation } from "../types.js";
@@ -55,9 +60,34 @@ export function bodyPhone(value: unknown): string {
   return phone;
 }
 
-/** IP del cliente detrás del ALB (TRUST_PROXY_HOPS), para los topes. */
+/** IP del cliente detrás de CloudFront + ALB (TRUST_PROXY_HOPS), para los topes. */
 const peer = (ctx: Pick<V1Context, "req" | "deps">) =>
-  clientIp(ctx.req, ctx.deps.trustProxyHops ?? 0);
+  clientIp(
+    ctx.req,
+    ctx.deps.trustProxyHops ?? 0,
+    proxyFallbackWarning(ctx.deps.trustProxyHops ?? 0, ctx.deps.auth?.log),
+  );
+
+/**
+ * Tope por IP de los códigos. Al pasarse deja una línea (a lo más una por
+ * minuto, sin la IP): si mucha gente lo ve a la vez, TRUST_PROXY_HOPS no
+ * corresponde con los proxies reales y todos comparten la misma IP.
+ */
+async function throttleOtpIp(ctx: V1Context) {
+  try {
+    await throttle(ctx, "otp.ip", peer(ctx));
+  } catch (error) {
+    if (error instanceof V1Error && error.code === "rate_limited")
+      warnAtMostEvery(
+        "otp.ip",
+        `Tope por IP de códigos alcanzado (otp.ip, 20/h) con TRUST_PROXY_HOPS=${ctx.deps.trustProxyHops ?? 0} y ${forwardedFor(ctx.req).length} entrada(s) en X-Forwarded-For. Si les pasa a muchos usuarios a la vez, revisa TRUST_PROXY_HOPS (CloudFront + ALB = 2).`,
+        ctx.deps.auth?.log,
+        ctx.clock.date().getTime(),
+        60_000,
+      );
+    throw error;
+  }
+}
 
 // POST /v1/auth/otp
 export const requestOtp = operation<"public">({
@@ -69,7 +99,7 @@ export const requestOtp = operation<"public">({
     const auth = need(ctx.deps.auth);
     const body = only(await readJson(ctx), ["phone"]);
     const phone = bodyPhone(body.phone);
-    await throttle(ctx, "otp.ip", peer(ctx));
+    await throttleOtpIp(ctx);
     await throttle(ctx, "otp.phone", phone);
     const now = ctx.clock.date();
     const result = await requestAppOtp(

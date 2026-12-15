@@ -108,7 +108,7 @@ export interface V1Dependencies {
   };
   /** Orígenes del dashboard web con permiso CORS (API_CORS_ORIGINS). */
   corsOrigins?: readonly string[];
-  /** Proxies de confianza delante del api (TRUST_PROXY_HOPS; 1 en AWS). */
+  /** Proxies de confianza delante del api (TRUST_PROXY_HOPS; 2 con CloudFront + ALB). */
   trustProxyHops?: number;
   /**
    * Tope por ventana (D3 de DECISIONS.md). 0 = permitido; si no, segundos de

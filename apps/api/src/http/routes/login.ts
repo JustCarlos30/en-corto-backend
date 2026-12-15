@@ -6,7 +6,7 @@ import type {
 } from "../../business-access.js";
 import { linkPage, linkScript } from "../../login-page.js";
 import { readRawBody } from "../body.js";
-import { clientIp } from "../client-ip.js";
+import { clientIp, proxyFallbackWarning } from "../client-ip.js";
 import { HttpError, reply } from "../respond.js";
 import { throttledSignal } from "../throttle.js";
 import type { ApiDependencies, Clock, Route } from "../types.js";
@@ -125,6 +125,7 @@ export function loginRoute(
   trustProxyHops = 0,
 ): Route {
   const signal = throttledSignal<Signal>();
+  const proxyWarning = proxyFallbackWarning(trustProxyHops);
   const binding = loginBinding(business.origin);
   const back = loginReturn(business.origin);
   /** Tope por minuto; devuelve los segundos de espera o 0. */
@@ -163,7 +164,10 @@ export function loginRoute(
       const body = await startToken(await readRawBody(req, START_BODY_LIMIT));
       if (!body) throw new HttpError(400);
       const at = clock.date();
-      const retry = await limited(clientIp(req, trustProxyHops), at);
+      const retry = await limited(
+        clientIp(req, trustProxyHops, proxyWarning),
+        at,
+      );
       if (retry > 0) {
         res.setHeader("retry-after", String(retry));
         reply(res, 429, { error: "Request rejected" });
@@ -189,7 +193,9 @@ export function loginRoute(
         : "/panel";
       const fail = (outcome: string) => `${home}#login=${outcome}`;
       const at = clock.date();
-      if ((await limited(clientIp(req, trustProxyHops), at)) > 0) {
+      if (
+        (await limited(clientIp(req, trustProxyHops, proxyWarning), at)) > 0
+      ) {
         redirect(res, fail("limite"), clear);
         return true;
       }
