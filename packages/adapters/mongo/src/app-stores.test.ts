@@ -226,6 +226,7 @@ describe.skipIf(!uri)("stores de la app contra Mongo real", () => {
       planCreated: true,
       chatMessage: true,
       chargeUpdated: false,
+      patientAlert: true,
     });
     expect(
       await devices.savePreferences("op-1", { chargeUpdated: true }),

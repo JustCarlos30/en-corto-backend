@@ -21,14 +21,23 @@ export function createOperatorChatTask(deps: {
   typing?: CommandDeps["typing"];
   prospect?: CommandDeps["prospect"];
   webLogin?: CommandDeps["webLogin"];
+  /** OPERATOR_WHATSAPP=pointer: solo «la app está en…», una vez por ventana. */
+  pointer?: CommandDeps["pointer"];
   // Última respuesta del paciente de prueba, si hay destinatario configurado.
   patientReplies?: {
     store: TestReplyStore;
     scope: Parameters<TestReplyStore["latest"]>[0];
   };
 }): () => Promise<boolean> {
-  const { patientReplies, operation, typing, prospect, webLogin, ...rest } =
-    deps;
+  const {
+    patientReplies,
+    operation,
+    typing,
+    prospect,
+    webLogin,
+    pointer,
+    ...rest
+  } = deps;
   return () =>
     processNextOperatorCommand({
       ...rest,
@@ -36,6 +45,7 @@ export function createOperatorChatTask(deps: {
       ...(typing ? { typing } : {}),
       ...(prospect ? { prospect } : {}),
       ...(webLogin ? { webLogin } : {}),
+      ...(pointer ? { pointer } : {}),
       hasPatient: deps.mode === "preview" || Boolean(deps.sender),
       latestReply: () =>
         patientReplies

@@ -24,6 +24,8 @@ export type NotificationPreferences = {
   planCreated: boolean;
   chatMessage: boolean;
   chargeUpdated: boolean;
+  /** Avisos del flujo de cita del paciente (`patient.alert`). */
+  patientAlert: boolean;
 };
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
@@ -31,4 +33,5 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   planCreated: true,
   chatMessage: true,
   chargeUpdated: false,
+  patientAlert: true,
 };

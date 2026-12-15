@@ -229,3 +229,74 @@ describe("«¡Ya cayó!» sin perderse", () => {
     ]);
   });
 });
+
+describe("«¡Ya cayó!» con OPERATOR_WHATSAPP=pointer", () => {
+  it("sin plantilla: push/SSE y queda entregado, nunca pendiente de un «Entrar»", async () => {
+    const { store, byId } = fakeStore([verified("p1")], { open: false });
+    const outbox = memoryEventOutbox();
+    const d = deps(store, {
+      events: { outbox, businessId: BIZ },
+      pointer: true,
+    });
+    await runPaymentMaintenance(d);
+    expect(outbox.events.map((e) => e.type)).toEqual([
+      "charge.updated",
+      "payment.verified",
+    ]);
+    expect(d.notify).not.toHaveBeenCalled();
+    expect(byId.get("p1")?.notification).toBe("accepted");
+  });
+
+  it("con plantilla: push/SSE y además la plantilla; aunque WhatsApp la rechace ya llegó por la app", async () => {
+    const { store, byId } = fakeStore([verified("p2"), verified("p3")], {
+      open: false,
+    });
+    const outbox = memoryEventOutbox();
+    const template = vi
+      .fn()
+      .mockResolvedValueOnce("accepted")
+      .mockResolvedValueOnce("failed");
+    const d = deps(store, {
+      events: { outbox, businessId: BIZ },
+      template,
+      pointer: true,
+    });
+    await runPaymentMaintenance(d);
+    expect(template).toHaveBeenCalledTimes(2);
+    expect(d.notify).not.toHaveBeenCalled();
+    expect(byId.get("p2")?.notification).toBe("accepted");
+    expect(byId.get("p3")?.notification).toBe("accepted");
+  });
+
+  it("con una sesión vieja abierta tampoco manda texto libre", async () => {
+    const { store, byId } = fakeStore(
+      [verified("p4"), verified("p5", { notification: "pending" })],
+      { open: true },
+    );
+    const outbox = memoryEventOutbox();
+    const template = vi.fn(async () => "unknown" as const);
+    const d = deps(store, {
+      events: { outbox, businessId: BIZ },
+      template,
+      pointer: true,
+    });
+    await runPaymentMaintenance(d);
+    expect(d.notify).not.toHaveBeenCalled();
+    expect(byId.get("p4")?.notification).toBe("unknown");
+    expect(byId.get("p5")?.notification).toBe("accepted");
+    expect(template).toHaveBeenCalledTimes(1);
+    // El pendiente de antes del cambio no publica otro «¡Ya cayó!».
+    expect(
+      outbox.events.filter((e) => e.type === "payment.verified"),
+    ).toHaveLength(1);
+  });
+
+  it("sin outbox ni plantilla no hay canal: queda pendiente, sin texto libre", async () => {
+    const { store, byId } = fakeStore([verified("p6")], { open: true });
+    const d = deps(store, { pointer: true });
+    await runPaymentMaintenance(d);
+    await runPaymentMaintenance(d);
+    expect(d.notify).not.toHaveBeenCalled();
+    expect(byId.get("p6")?.notification).toBe("pending");
+  });
+});

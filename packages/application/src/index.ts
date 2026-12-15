@@ -35,7 +35,9 @@ export {
   OTP_MAX_ATTEMPTS,
   OTP_MS,
   OTP_RESEND_MS,
+  PATIENT_ALERT_KINDS,
   type Patient,
+  type PatientAlertKind,
   type PaymentEvent,
   type PaymentStatus,
   type PaymentTransaction,
@@ -394,6 +396,7 @@ export {
 } from "./use-cases/conversation.js";
 export {
   createPushDelivery,
+  PATIENT_ALERT_PUSH,
   type PushData,
   type PushDeliveryDeps,
   pushContent,
@@ -413,6 +416,11 @@ export {
   mcpCalendarWriter,
   mcpSkills,
 } from "./use-cases/mcp-skills.js";
+export {
+  operatorPointer,
+  POINTER_WINDOW_MS,
+  strangerPointer,
+} from "./use-cases/operator-chat-replies.js";
 export {
   createOperatorRegistry,
   type OperatorEntry,
@@ -446,14 +454,17 @@ export {
   decide,
   freeSlots,
   handlePatientMessage,
+  MOVE_STALE_MS,
   moveAppointment,
   offerToPatient,
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
   promptFor,
+  releaseStaleMoves,
   sendConfirmation,
   sendReceipt,
+  stepBeforeMove,
 } from "./use-cases/patient-flow.js";
 export {
   deliverPaymentNotices,

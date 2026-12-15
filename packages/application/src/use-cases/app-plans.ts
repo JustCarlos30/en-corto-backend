@@ -27,7 +27,10 @@ export function planStatus(plan: PlanRecord, now: Date): PlanStatus {
   return planClaimable(plan, now) ? "pending" : "expired";
 }
 
-/** Todavía se pueden aprobar o rechazar pasos (el plan vigente más reciente). */
+/**
+ * Todavía se pueden aprobar o rechazar pasos: vigente y sin reemplazar. Puede
+ * haber varios a la vez (el de la operadora y cada «Mover cita» de paciente).
+ */
 export const planClaimable = (plan: PlanRecord, now: Date) =>
   !plan.rejectedAt &&
   !plan.supersededAt &&
@@ -297,7 +300,8 @@ const GONE = "El plan venció, ya se aprobó o fue reemplazado.";
 
 /**
  * `POST /v1/plans/{id}/approve`: el toque en «Aprobar» es el «Sí». Reclama los
- * pasos de forma atómica (solo si es el plan vigente más reciente) y los deja
+ * pasos de forma atómica (solo si ese plan sigue vigente: sin vencer, sin
+ * decidir y sin que otro de su carril lo reemplazara) y los deja
  * en cola para que el worker los ejecute con `runPlanSteps`, el mismo código
  * del «Sí» de WhatsApp: el api no tiene credenciales de pey ni de WhatsApp.
  */

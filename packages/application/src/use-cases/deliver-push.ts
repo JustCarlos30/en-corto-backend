@@ -2,6 +2,7 @@ import {
   type AppEvent,
   formatPesos,
   type NotificationPreferences,
+  type PatientAlertKind,
 } from "@encorto/domain";
 import type {
   DeviceStore,
@@ -29,7 +30,50 @@ const MAX_PENDING_RECEIPTS = 10_000;
 export type PushData =
   | { type: "payment.verified"; chargeId: string }
   | { type: "plan.created"; planId: string }
-  | { type: "chat.message"; messageId: string };
+  | { type: "chat.message"; messageId: string }
+  | {
+      type: "patient.alert";
+      chargeId: string;
+      kind: PatientAlertKind;
+      planId?: string;
+    };
+
+/**
+ * Título y texto del push de cada aviso del flujo de cita. Sin nombre ni
+ * teléfono del paciente: la app los muestra al abrir el cobro.
+ */
+export const PATIENT_ALERT_PUSH: Readonly<
+  Record<PatientAlertKind, { title: string; body: string }>
+> = {
+  payment_sent: {
+    title: "Cobro enviado",
+    body: "Un paciente eligió cómo pagar y ya le mandé su cobro CoDi.",
+  },
+  payment_failed: {
+    title: "Cobro no enviado",
+    body: "No pude mandarle el cobro a un paciente. No se cobró nada.",
+  },
+  payment_unknown: {
+    title: "Revisa un cobro",
+    body: "No sé si un cobro llegó a pey. No lo repitas; revísalo en la app.",
+  },
+  patient_message: {
+    title: "Mensaje de un paciente",
+    body: "Un paciente escribió y necesita respuesta del consultorio.",
+  },
+  move_requested: {
+    title: "Cambio de cita",
+    body: "Un paciente quiere cambiar su cita. Escríbele para acordarlo.",
+  },
+  move_released: {
+    title: "Cambio de cita sin confirmar",
+    body: "Un cambio de cita venció o se rechazó; la cita sigue igual.",
+  },
+  attendance_confirmed: {
+    title: "Asistencia confirmada",
+    body: "Un paciente confirmó que viene a su cita.",
+  },
+};
 
 type Content = {
   pref: keyof NotificationPreferences;
@@ -40,8 +84,8 @@ type Content = {
 
 /**
  * Texto del push de un evento, o null si ese evento no avisa. Solo
- * «¡Ya cayó!», plan por aprobar y respuestas del asistente, cada uno con su
- * preferencia. Nada de teléfonos ni CLABE: alias e importe ya los muestra la
+ * «¡Ya cayó!», plan por aprobar, respuestas del asistente y avisos del flujo
+ * de cita del paciente, cada uno con su preferencia. Nada de teléfonos ni CLABE: alias e importe ya los muestra la
  * app. `charge.updated` y `plan.updated` llegan solo por SSE.
  */
 export function pushContent(event: AppEvent): Content | null {
@@ -69,6 +113,25 @@ export function pushContent(event: AppEvent): Content | null {
         body: "Te respondió el asistente.",
         data: { type: "chat.message", messageId: event.data.messageId },
       };
+    case "patient.alert": {
+      // «Mover cita» con plan: ya avisa `plan.created` («Tienes un plan por
+      // aprobar»); no se manda un segundo push por lo mismo.
+      if (event.data.kind === "move_requested" && event.data.planId)
+        return null;
+      const text = PATIENT_ALERT_PUSH[event.data.kind];
+      if (!text) return null;
+      return {
+        pref: "patientAlert",
+        title: text.title,
+        body: text.body,
+        data: {
+          type: "patient.alert",
+          chargeId: event.data.chargeId,
+          kind: event.data.kind,
+          ...(event.data.planId ? { planId: event.data.planId } : {}),
+        },
+      };
+    }
     default:
       return null;
   }

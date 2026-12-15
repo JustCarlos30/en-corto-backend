@@ -12,6 +12,9 @@ import type { PaymentStore } from "../ports/payment-store.js";
 //      vigente; si no, la plantilla aprobada (KAPSO_TEMPLATE_YA_CAYO) cuando
 //      está configurada; si tampoco, queda `pending` y sale en su próximo
 //      «Entrar». Nunca se descarta en silencio.
+//   3. Con OPERATOR_WHATSAPP=pointer no hay texto libre ni «Entrar»: llega por
+//      push/SSE (paso 1) y, si está configurada, también por la plantilla.
+//      Nunca queda `pending` esperando un «Entrar» que ya no va a llegar.
 // Un cobro que no está `verified` nunca genera aviso.
 
 /** Outbox del consultorio dueño de este PaymentStore. */
@@ -34,6 +37,8 @@ export type PaymentNoticeDeps = {
   simulated: boolean;
   events?: PaymentEvents;
   template?: YaCayoTemplate;
+  /** OPERATOR_WHATSAPP=pointer: sin texto libre a la operadora. */
+  pointer?: boolean;
 };
 
 /** Avisos por ciclo, para no acaparar el bucle del worker. */
@@ -73,6 +78,8 @@ export async function deliverPaymentNotices(
     const notice = await d.store.notification(d.now());
     if (!notice || !(await announce(d, notice))) break;
   }
+  // `pointer` sin outbox no tiene a dónde entregar los pendientes.
+  if (d.pointer && !d.events) return;
   for (let i = 0; i < MAX_PER_TICK; i++) {
     const notice = await d.store.pendingNotification(d.now());
     if (!notice || !(await deliverPending(d, notice))) break;
@@ -110,6 +117,7 @@ async function announce(d: PaymentNoticeDeps, notice: Charge) {
       return false;
     }
   }
+  if (d.pointer) return announceWithoutChat(d, notice);
   let status: "accepted" | "unknown" | "pending" = "pending";
   try {
     const operator = notice.operatorId;
@@ -137,10 +145,47 @@ async function announce(d: PaymentNoticeDeps, notice: Charge) {
   return true;
 }
 
+/**
+ * OPERATOR_WHATSAPP=pointer: el evento ya salió (push/SSE); por WhatsApp solo
+ * la plantilla aprobada, si la hay. `accepted` = le llegó por algún canal.
+ * Sin outbox ni plantilla no hay canal: queda `pending` (sin texto libre).
+ */
+async function announceWithoutChat(
+  d: PaymentNoticeDeps,
+  notice: Charge,
+): Promise<boolean> {
+  const viaApp = Boolean(d.events);
+  let status: "accepted" | "unknown" | "pending" = viaApp
+    ? "accepted"
+    : "pending";
+  try {
+    if (d.template && d.hasOperator(notice.operatorId)) {
+      status = "unknown";
+      const sent = await d.template(notice.operatorId, notice);
+      status =
+        sent === "accepted" || (sent === "failed" && viaApp)
+          ? "accepted"
+          : sent === "failed"
+            ? "pending"
+            : "unknown";
+    }
+  } finally {
+    await d.store.finishNotification(notice.id, status);
+  }
+  return true;
+}
+
 /** Aviso que esperaba a WhatsApp: la operadora acaba de «Entrar». */
 async function deliverPending(d: PaymentNoticeDeps, notice: Charge) {
   if (!isVerified(notice)) {
     await d.store.finishNotification(notice.id, "unknown");
+    return true;
+  }
+  // En `pointer` no hay texto libre: los pendientes de antes del cambio ya
+  // tuvieron su evento (push/SSE) al verificarse. Se cierran sin reintentar
+  // nada por WhatsApp (ni texto ni plantilla en cada ciclo).
+  if (d.pointer) {
+    await d.store.finishNotification(notice.id, "accepted");
     return true;
   }
   if (!d.hasOperator(notice.operatorId)) {

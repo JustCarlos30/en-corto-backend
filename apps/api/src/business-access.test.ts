@@ -1091,3 +1091,135 @@ describe("OAuth connections (ADR 0015)", () => {
     ).toThrow();
   });
 });
+
+describe("OPERATOR_WHATSAPP=pointer (WhatsApp solo para pacientes)", () => {
+  it("«Entrar» no abre sesión: se encola solo quién y cuándo, sin texto", async () => {
+    const api = await fixture();
+    api.business.operatorWhatsApp = "pointer";
+    vi.mocked(api.business.decodeOperator).mockReturnValue({
+      operatorId: "operator-1",
+      messageKey: "m-entrar",
+      sentAt: at,
+      command: "entrar",
+      waMessageId: "wamid.ABCDEFGHIJ",
+    });
+    const response = await api.post("/webhooks/kapso", {});
+    expect(await response.json()).toEqual({ status: "queued" });
+    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
+      {
+        operatorId: "operator-1",
+        messageKey: "m-entrar",
+        sentAt: at,
+        command: "ayuda",
+      },
+      new Date(at),
+    );
+    expect(api.sessions.size).toBe(0);
+  });
+
+  it("texto, comandos y medios de una operadora se encolan sin la operación", async () => {
+    const api = await fixture();
+    api.business.operatorWhatsApp = "pointer";
+    for (const message of [
+      {
+        operatorId: "operator-1",
+        messageKey: "m-texto",
+        sentAt: at,
+        command: "operacion" as const,
+        operation: { kind: "proposal" as const, text: "cobra a Ana 500" },
+      },
+      {
+        operatorId: "operator-1",
+        messageKey: "m-media",
+        sentAt: at,
+        command: "operacion" as const,
+        operation: {
+          kind: "media" as const,
+          mediaId: "media-1",
+          mediaType: "audio" as const,
+          caption: "",
+        },
+      },
+      {
+        operatorId: "operator-1",
+        messageKey: "m-salir",
+        sentAt: at,
+        command: "salir" as const,
+      },
+    ]) {
+      vi.mocked(api.business.decodeOperator).mockReturnValue(message);
+      expect((await api.post("/webhooks/kapso", {})).status).toBe(200);
+      expect(api.business.chat.enqueue).toHaveBeenLastCalledWith(
+        {
+          operatorId: "operator-1",
+          messageKey: message.messageKey,
+          sentAt: at,
+          command: "ayuda",
+        },
+        new Date(at),
+      );
+    }
+    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+  });
+
+  it("un número desconocido no llega al agente prospecto; respeta el tope diario", async () => {
+    const api = await fixture();
+    api.business.operatorWhatsApp = "pointer";
+    api.removeMember();
+    const touch = vi.fn(async () => "ok" as "ok" | "limit");
+    api.business.accounts = {
+      store: { touch } as unknown as NonNullable<
+        BusinessApiAccess["accounts"]
+      >["store"],
+      registry: {} as NonNullable<BusinessApiAccess["accounts"]>["registry"],
+    };
+    vi.mocked(api.business.decodeOperator).mockReturnValue({
+      operatorId: "prospect-1",
+      phone: "15555550100",
+      messageKey: "m-hola",
+      sentAt: at,
+      command: "entrar",
+    });
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "queued",
+    });
+    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
+      {
+        operatorId: "prospect-1",
+        messageKey: "m-hola",
+        sentAt: at,
+        command: "ayuda",
+      },
+      new Date(at),
+    );
+    touch.mockResolvedValue("limit");
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "limited",
+    });
+    expect(api.business.chat.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("los pacientes con cita abierta siguen en su flujo", async () => {
+    const enqueue = vi.fn(async () => "queued" as const);
+    const api = await fixture({
+      patients: {
+        decode: vi.fn(() => ({
+          phone: "5512345678",
+          messageKey: "p-1",
+          input: { kind: "button" as const, id: "pac_pagar" },
+        })),
+        owner: vi.fn(async () => "configured-business"),
+        isOperator: vi.fn(() => false),
+        enqueue,
+      },
+    });
+    api.business.operatorWhatsApp = "pointer";
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "queued",
+    });
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(api.business.chat.enqueue).not.toHaveBeenCalled();
+  });
+});

@@ -16,6 +16,25 @@ export const help = [
   "_Otros: Uso · Salir_",
 ].join("\n");
 
+/**
+ * OPERATOR_WHATSAPP=pointer: cuánto espera el worker antes de volver a
+ * contestar dónde está la app al mismo número (una vez al día).
+ */
+export const POINTER_WINDOW_MS = 24 * 3_600_000;
+
+/** Respuesta única a una operadora que escribe al WhatsApp de pacientes. */
+export const operatorPointer = (origin?: string) =>
+  `Este WhatsApp ahora es solo para tus pacientes: por aquí les llegan sus recordatorios y cobros CoDi. Tus cobros, agenda, planes y avisos están en la app de En Corto${
+    origin ? ` y en ${origin}/app/` : ""
+  }. Por aquí ya no atiendo mensajes del consultorio.`;
+
+/**
+ * Respuesta única a un número sin cuenta ni cita abierta: puede ser un
+ * paciente, así que no habla de cuentas ni de ventas.
+ */
+export const strangerPointer =
+  "Hola. Este número solo envía avisos de citas y cobros de consultorios. Si tienes una cita, tu consultorio te escribirá por aquí. Para no recibir mensajes, responde BAJA.";
+
 /** La web ya no usa enlaces mágicos: se entra con Google (ADR 0020). */
 export const webHelp = (panel: string) =>
   `\n\nPara la web: *Entrar con Google* en ${panel}. La primera vez escribe *Vincular Google*.`;

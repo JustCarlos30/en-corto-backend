@@ -7,7 +7,8 @@ export type AppEventType =
   | "payment.verified"
   | "plan.created"
   | "plan.updated"
-  | "chat.message";
+  | "chat.message"
+  | "patient.alert";
 
 export const APP_EVENT_TYPES: readonly AppEventType[] = [
   "charge.updated",
@@ -15,6 +16,39 @@ export const APP_EVENT_TYPES: readonly AppEventType[] = [
   "plan.created",
   "plan.updated",
   "chat.message",
+  "patient.alert",
+];
+
+/**
+ * Qué pasó en el flujo de cita del paciente que la operadora debe saber
+ * (antes solo le llegaba como texto libre por WhatsApp):
+ * - `payment_sent`: eligió cómo pagar y ya se le mandó el cobro CoDi;
+ * - `payment_failed`: no se pudo generar el QR o pey rechazó el cobro (no se
+ *   cobró nada);
+ * - `payment_unknown`: no se sabe si el cobro llegó a pey (no repetirlo);
+ * - `patient_message`: el paciente escribió algo que el bot no atiende;
+ * - `move_requested`: quiere cambiar su cita (con `planId` si quedó un plan
+ *   «Mover cita» por aprobar; sin él, hay que escribirle);
+ * - `move_released`: el cambio venció o se rechazó; la cita sigue igual;
+ * - `attendance_confirmed`: confirmó que viene.
+ */
+export type PatientAlertKind =
+  | "payment_sent"
+  | "payment_failed"
+  | "payment_unknown"
+  | "patient_message"
+  | "move_requested"
+  | "move_released"
+  | "attendance_confirmed";
+
+export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
+  "payment_sent",
+  "payment_failed",
+  "payment_unknown",
+  "patient_message",
+  "move_requested",
+  "move_released",
+  "attendance_confirmed",
 ];
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */
@@ -34,6 +68,12 @@ export type AppEventData = {
     status: "pending" | "done" | "rejected" | "expired";
   };
   "chat.message": { messageId: string; role: "operadora" | "asistente" };
+  /** Flujo de cita: solo el cobro, el tipo y, si lo hay, el plan. */
+  "patient.alert": {
+    chargeId: string;
+    kind: PatientAlertKind;
+    planId?: string;
+  };
 };
 
 export type AppEvent<T extends AppEventType = AppEventType> = {

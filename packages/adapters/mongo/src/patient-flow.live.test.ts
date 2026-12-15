@@ -94,7 +94,9 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
       now,
     );
     expect(await s.reschedule(id, "2026-12-12T10:00-06:00", now)).toBeNull();
+    expect(await s.movingFlows(now)).toEqual([]);
     await s.advanceFlow(id, "reschedule", { step: "moving" }, now);
+    expect((await s.movingFlows(now)).map((c) => c.id)).toEqual([id]);
     const moved = await s.reschedule(id, "2026-12-12T10:00-06:00", now);
     expect(moved).toMatchObject({
       appointmentAt: "2026-12-12T10:00-06:00",

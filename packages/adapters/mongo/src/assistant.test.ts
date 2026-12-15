@@ -162,6 +162,62 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
     expect(await store.listPlans("op2", { limit: 10 }, t2)).toEqual([]);
   });
 
+  it("lanes: a patient move plan and the operator's plan are both pending and approvable by id", async () => {
+    const store = await openAssistantStore(db, {
+      businessId: "lanes",
+      mode: "live",
+    });
+    const move = (id: string, chargeId: string, at: Date): AssistantPlan => ({
+      id,
+      operatorId: "op",
+      createdAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + 2 * 3_600_000).toISOString(),
+      source: "patient",
+      steps: [
+        {
+          n: 1,
+          kind: "move",
+          chargeId,
+          at: "2026-12-16T10:00-06:00",
+          summary: "Mover",
+        },
+      ],
+    });
+    const t = (ms: number) => new Date(now.getTime() + ms);
+    await store.savePlan({ ...plan("mine-1", now), source: "app" });
+    await store.savePlan(move("move-a1", "charge-a", t(1_000)));
+    await store.savePlan(move("move-b", "charge-b", t(2_000)));
+    await store.savePlan(move("move-a2", "charge-a", t(3_000)));
+    await store.savePlan(plan("mine-2", t(4_000)));
+    const at = t(5_000);
+    const pending = (
+      await store.listPlans("op", { status: "pending", limit: 10 }, at)
+    )
+      .map((p) => p.id)
+      .sort();
+    expect(pending).toEqual(["mine-2", "move-a2", "move-b"]);
+    expect((await store.getPlan("mine-1"))?.supersededAt).toBeDefined();
+    expect((await store.getPlan("move-a1"))?.supersededAt).toBeDefined();
+    // Por id, cualquiera vigente; uno reemplazado no.
+    expect(
+      await store.claimPlanSteps("op", "all", at, { planId: "move-a1" }),
+    ).toEqual([]);
+    expect(
+      (
+        await store.claimPlanSteps("op", "all", at, {
+          planId: "move-b",
+          queue: true,
+        })
+      ).map((s) => s.kind),
+    ).toEqual(["move"]);
+    expect(await store.rejectPlan("op", at, { planId: "move-a2" })).toBe(1);
+    // Sin id (el «Sí» de WhatsApp): el vigente más reciente.
+    expect((await store.claimPlanSteps("op", [1], at)).map((s) => s.n)).toEqual(
+      [1],
+    );
+    expect((await store.getPlan("mine-2"))?.approved).toEqual([1]);
+  });
+
   it("conversation keeps the last turns of one session and expires", async () => {
     const store = await openAssistantStore(db, {
       businessId: "c",
