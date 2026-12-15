@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connectTemplateStore } from "./index.js";
 import { openPatientInbox, openPatientWindow } from "./patient-inbox.js";
 
 // Ventana de WhatsApp (pasos `Mensaje`): último mensaje entrante por
@@ -40,5 +41,65 @@ describe.skipIf(!uri)("patient window against real Mongo", () => {
     expect(await window.lastInbound("nope")).toBeNull();
     const live = await openPatientWindow(db, "live", "b1");
     expect(await live.lastInbound("5512345678")).toBeNull();
+  });
+
+  it("un «Hola» sin cita abierta abre la ventana, sin texto y sin que el worker lo atienda", async () => {
+    // Otro modo: la prueba anterior deja mensajes en cola en preview.
+    const inbox = await openPatientInbox(db, "live");
+    const at = new Date(Date.UTC(2026, 11, 14, 16));
+    const hola = { id: "hola-1", businessId: "b3", phone: "5598765432" };
+    expect(await inbox.recordInbound(hola, at)).toBe("recorded");
+    // Kapso reintenta la entrega: no se duplica.
+    expect(await inbox.recordInbound(hola, at)).toBe("duplicate");
+    const window = await openPatientWindow(db, "live", "b3");
+    expect(await window.lastInbound("5598765432")).toEqual(at);
+    // Ya atendido: el worker no lo reclama ni le contesta.
+    expect(await inbox.claim(new Date(at.getTime() + 300_000))).toBeNull();
+    // Solo quién y cuándo: nada del texto del mensaje.
+    const doc = await db
+      .collection("patient_inbox")
+      .findOne({ id: "hola-1" }, { projection: { _id: 0 } });
+    expect(doc).toEqual({
+      id: "hola-1",
+      businessId: "b3",
+      phone: "5598765432",
+      mode: "live",
+      status: "done",
+      receivedAt: at,
+    });
+  });
+
+  it("patientBusiness: el consultorio con la ficha más reciente del teléfono, con o sin permiso", async () => {
+    const mongo = await connectTemplateStore(uri as string, {
+      businessId: "platform",
+      mode: "preview",
+    });
+    try {
+      const phone = `55${Date.now().toString().slice(-8)}`;
+      const a = "c0123456789abcdef0a01";
+      const b = "c0123456789abcdef0b02";
+      const t = (h: number) => new Date(Date.UTC(2026, 11, 14, h));
+      expect(await mongo.patientBusiness(phone)).toBeUndefined();
+      const storeA = await mongo.forBusiness(a).openPaymentStore();
+      const storeB = await mongo.forBusiness(b).openPaymentStore();
+      await storeA.savePatient(
+        { alias: "Ana", phone, consent: true, reminders: true },
+        "op-a",
+        t(9),
+      );
+      expect(await mongo.patientBusiness(phone)).toBe(a);
+      // Sin permiso (o tras la BAJA) su mensaje igual abre la ventana.
+      await storeB.savePatient(
+        { alias: "Ana", phone, consent: false, reminders: false },
+        "op-b",
+        t(11),
+      );
+      expect(await mongo.patientBusiness(phone)).toBe(b);
+      // Sin cita abierta no hay dueño del flujo de cita.
+      expect(await mongo.patientOwner(phone)).toBeUndefined();
+      expect(await mongo.patientBusiness("nope")).toBeUndefined();
+    } finally {
+      await mongo.close();
+    }
   });
 });

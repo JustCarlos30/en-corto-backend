@@ -33,7 +33,10 @@ export const APP_EVENT_TYPES: readonly AppEventType[] = [
  * - `move_requested`: quiere cambiar su cita (con `planId` si quedó un plan
  *   «Mover cita» por aprobar; sin él, hay que escribirle);
  * - `move_released`: el cambio venció o se rechazó; la cita sigue igual;
- * - `attendance_confirmed`: confirmó que viene.
+ * - `attendance_confirmed`: confirmó que viene;
+ * - `patient_unreachable`: un aviso automático (invitación, recordatorio,
+ *   comprobante, cambio de cita) no salió porque el paciente no ha escrito en
+ *   las últimas 24 h y no hay plantilla aprobada para ese aviso.
  */
 export type PatientAlertKind =
   | "payment_sent"
@@ -42,7 +45,8 @@ export type PatientAlertKind =
   | "patient_message"
   | "move_requested"
   | "move_released"
-  | "attendance_confirmed";
+  | "attendance_confirmed"
+  | "patient_unreachable";
 
 export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "payment_sent",
@@ -52,6 +56,7 @@ export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "move_requested",
   "move_released",
   "attendance_confirmed",
+  "patient_unreachable",
 ];
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */

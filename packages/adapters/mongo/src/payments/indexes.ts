@@ -54,6 +54,9 @@ export async function ensurePaymentIndexes({
     events.createIndex({ businessId: 1, mode: 1, status: 1, dueAt: 1 }),
     events.createIndex({ businessId: 1, mode: 1, transactionId: 1 }),
     patients.createIndex({ businessId: 1, mode: 1, aliasKey: 1 }),
+    // BAJA en todos los consultorios y ventana de 24 h de un paciente sin
+    // cita abierta: por teléfono, sin consultorio.
+    patients.createIndex({ mode: 1, phone: 1, updatedAt: -1 }),
     // Flujo de cita: cita abierta por teléfono y recordatorios de asistencia.
     charges.createIndex(
       { mode: 1, "patient.phone": 1, "flow.updatedAt": -1 },

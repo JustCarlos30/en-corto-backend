@@ -104,6 +104,7 @@ export async function runPlanSteps(
       now: d.now,
       simulated: d.simulated,
       ...(d.offer ? { offer: d.offer } : {}),
+      ...(d.reminderDelivery ? { reminderDelivery: d.reminderDelivery } : {}),
     });
   const results: PlanStepResult[] = [];
   const messages = steps.filter((s) => s.kind === "message").length;

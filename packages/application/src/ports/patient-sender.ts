@@ -27,6 +27,8 @@ export interface PatientSender {
   send(phone: string, message: PatientMessage): Promise<void>;
   /** QR CoDi como imagen PNG en base64. */
   sendImage(phone: string, pngBase64: string, caption: string): Promise<void>;
+  /** ¿Esa plantilla está configurada (aprobada y con nombre en Kapso)? */
+  hasTemplate(name: PatientTemplate): boolean;
   /**
    * Plantilla aprobada por Meta con variables y botones de respuesta rápida
    * (sus ids viajan como payload). false si esa plantilla no está configurada.
@@ -44,6 +46,15 @@ export interface PatientInbox {
     message: Omit<PatientInboxMessage, "receivedAt">,
     now: Date,
   ): Promise<"queued" | "duplicate">;
+  /**
+   * Solo la hora del mensaje entrante de un paciente del consultorio sin una
+   * cita abierta: abre la ventana de 24 h. Se guarda ya atendido y sin texto
+   * (el worker no lo reclama ni le contesta).
+   */
+  recordInbound(
+    message: Pick<PatientInboxMessage, "id" | "businessId" | "phone">,
+    now: Date,
+  ): Promise<"recorded" | "duplicate">;
   claim(now: Date): Promise<PatientInboxMessage | null>;
   finish(id: string, now: Date): Promise<void>;
 }

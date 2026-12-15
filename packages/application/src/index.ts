@@ -484,6 +484,17 @@ export {
   requestPanelDisconnect,
 } from "./use-cases/panel-connections.js";
 export {
+  OPEN_WINDOW_HINT,
+  type PatientDelivery,
+  type PatientPurpose,
+  patientChannel,
+  skippedLogLine,
+  unreachableText,
+  WINDOW_CLOSED_FREE_ONLY_REASON,
+  WINDOW_CLOSED_REASON,
+  windowRemaining,
+} from "./use-cases/patient-channel.js";
+export {
   decide,
   freeSlots,
   handlePatientMessage,
@@ -493,9 +504,11 @@ export {
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
+  type PatientUnreachable,
   promptFor,
   releaseStaleMoves,
   sendConfirmation,
+  sendPaymentReminder,
   sendReceipt,
   stepBeforeMove,
 } from "./use-cases/patient-flow.js";

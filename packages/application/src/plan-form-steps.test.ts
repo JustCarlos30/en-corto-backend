@@ -311,7 +311,12 @@ describe("POST /v1/plans: Mover", () => {
       selection: "all",
     });
     const send = vi.fn(async () => {});
-    const sender = { send, sendImage: vi.fn(), sendTemplate: vi.fn() };
+    const sender = {
+      send,
+      sendImage: vi.fn(),
+      sendTemplate: vi.fn(),
+      hasTemplate: vi.fn(() => false),
+    };
     const after = vi.fn(async () => {});
     await runQueuedPlan({
       store,
@@ -323,7 +328,16 @@ describe("POST /v1/plans: Mover", () => {
       // Lo mismo que arma el worker (flows.ts) con el flujo de cita.
       move: (step) =>
         moveAppointment(
-          { send: sender, store, now: () => NOW, simulated: false },
+          {
+            send: sender,
+            store,
+            now: () => NOW,
+            simulated: false,
+            // El paciente pidió el cambio hace poco: ventana abierta.
+            window: {
+              lastInbound: async () => new Date(NOW.getTime() - 60_000),
+            },
+          },
           step,
         ),
       after,
@@ -450,7 +464,12 @@ describe("ejecutar un Mensaje aprobado", () => {
   const sender = () => {
     const send = vi.fn<PatientSender["send"]>(async () => {});
     const sendTemplate = vi.fn<PatientSender["sendTemplate"]>(async () => true);
-    return { send, sendImage: vi.fn(), sendTemplate };
+    return {
+      send,
+      sendImage: vi.fn(),
+      sendTemplate,
+      hasTemplate: vi.fn(() => true),
+    };
   };
 
   async function approved(messages: PatientWindow) {
@@ -573,6 +592,7 @@ describe("Mover por iniciativa de la operadora (D17)", () => {
     send: vi.fn<PatientSender["send"]>(async () => {}),
     sendImage: vi.fn<PatientSender["sendImage"]>(async () => {}),
     sendTemplate: vi.fn<PatientSender["sendTemplate"]>(async () => true),
+    hasTemplate: vi.fn(() => true),
   });
   const flow = (step: NonNullable<Charge["flow"]>["step"], more = {}) => ({
     flow: { step, updatedAt: NOW.toISOString(), ...more },

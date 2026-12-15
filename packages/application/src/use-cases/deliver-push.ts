@@ -73,6 +73,10 @@ export const PATIENT_ALERT_PUSH: Readonly<
     title: "Asistencia confirmada",
     body: "Un paciente confirmó que viene a su cita.",
   },
+  patient_unreachable: {
+    title: "No le pude escribir a un paciente",
+    body: "No te ha escrito en las últimas 24 horas y la plantilla aún no está aprobada. Pídele que te escriba al WhatsApp del negocio.",
+  },
 };
 
 type Content = {

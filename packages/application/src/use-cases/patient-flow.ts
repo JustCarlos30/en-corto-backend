@@ -4,6 +4,13 @@
 // anticipo, horarios libres); mover una cita siempre lo aprueba ella (plan
 // «Mover cita» en la app). Lo que la operadora debe saber sale como
 // `patient.alert` (app: SSE y push); por WhatsApp no se le escribe.
+//
+// Lo que sale por iniciativa del consultorio (invitación, recordatorio,
+// comprobante, avisos de cambio) pasa por `patientChannel`: plantilla aprobada
+// si la hay; si no, mensaje libre dentro de la ventana de 24 h; si tampoco,
+// no se manda y la operadora lo sabe. Las respuestas a un mensaje del paciente
+// (`handlePatientMessage`, incluido el QR) van dentro de la ventana por
+// construcción: él acaba de escribir.
 import {
   type Charge,
   type FlowStep,
@@ -18,8 +25,10 @@ import type {
   PatientMessage,
   PatientSender,
 } from "../ports/patient-sender.js";
+import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { FlowChange, PaymentStore } from "../ports/payment-store.js";
+import { type PatientPurpose, patientChannel } from "./patient-channel.js";
 
 /** IDs de los botones del paciente; la API solo enruta estos. */
 export const PATIENT_BUTTONS = {
@@ -134,8 +143,16 @@ export function promptFor(
       return {
         text: "Ya te mandé tu cobro. Cuando el banco lo confirme te aviso por aquí.",
       };
-    case "paid":
     case "remind":
+      // Recordatorio del día anterior: se repite si contesta otra cosa.
+      return {
+        text: `Hola ${firstName(c)} 👋 Te recuerdo tu cita en ${clinic} el *${formatWhen(c.appointmentAt)}*. ¿Nos vemos?`,
+        buttons: [
+          { id: B.vengo, title: "Ahí estaré" },
+          { id: B.cambiar, title: "Necesito cambiar" },
+        ],
+      };
+    case "paid":
     case "closed":
       return {
         text: `Tu cita del ${formatWhen(c.appointmentAt)} está apartada ✅. Si necesitas cambiarla, avísame.`,
@@ -300,7 +317,17 @@ export type PatientFlowDeps = {
    * plan (o true) si quedó guardado; false si no se pudo.
    */
   proposeMove?: (c: Charge, at: string) => Promise<boolean | string>;
+  /**
+   * Ventana de 24 h de WhatsApp (`patient_inbox`). Sin ella los mensajes
+   * libres por iniciativa del consultorio no salen (solo plantillas).
+   */
+  window?: PatientWindow;
+  /** Un aviso no salió por ventana cerrada sin plantilla (log sin datos). */
+  skipped?: (purpose: PatientPurpose) => void;
 };
+
+/** No se le pudo escribir: el motivo va al resultado que ve la operadora. */
+export type PatientUnreachable = { reason: string };
 
 /** Avisa a la operadora en la app (`patient.alert`: SSE y push), si hay outbox. */
 async function tell(
@@ -318,23 +345,37 @@ async function hasConsent(store: PaymentStore, c: Charge): Promise<boolean> {
   return Boolean(patient?.consent);
 }
 
-/** Manda la invitación a apartar: plantilla aprobada o, sin ella, mensaje libre. */
+/**
+ * Manda la invitación a apartar: plantilla aprobada; sin ella, el mismo
+ * mensaje con botones dentro de la ventana de 24 h; si tampoco, no se manda y
+ * devuelve el motivo. false si WhatsApp no lo aceptó.
+ */
 export async function offerToPatient(
-  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated">,
+  d: Pick<
+    PatientFlowDeps,
+    "send" | "clinic" | "simulated" | "now" | "window" | "skipped"
+  >,
   c: Charge,
-): Promise<boolean> {
+): Promise<boolean | PatientUnreachable> {
   if (d.simulated) return true;
+  const channel = await patientChannel(
+    d,
+    c.patient.phone,
+    d.send.hasTemplate("apartar"),
+  );
+  if (channel.kind === "none") {
+    d.skipped?.("offer");
+    return { reason: channel.reason };
+  }
   const clinic = await d.clinic(c);
   try {
-    if (
-      await d.send.sendTemplate(
+    if (channel.kind === "template")
+      return await d.send.sendTemplate(
         c.patient.phone,
         "apartar",
         offerParams(c, clinic),
         [B.pagar, B.cambiar],
-      )
-    )
-      return true;
+      );
     await d.send.send(c.patient.phone, promptFor("offer", c, clinic));
     return true;
   } catch {
@@ -519,9 +560,23 @@ async function pay(
   );
 }
 
-/** Comprobante al paciente cuando el banco confirma el pago. */
+/**
+ * Comprobante al paciente cuando el banco confirma el pago. Solo existe como
+ * mensaje libre: con la ventana cerrada no se intenta y la operadora recibe
+ * `patient_unreachable` (el «¡Ya cayó!» le llega igual).
+ */
 export async function sendReceipt(
-  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated" | "store" | "now">,
+  d: Pick<
+    PatientFlowDeps,
+    | "send"
+    | "clinic"
+    | "simulated"
+    | "store"
+    | "now"
+    | "window"
+    | "skipped"
+    | "alert"
+  >,
   c: Charge,
 ): Promise<void> {
   if (!c.flow) return;
@@ -529,6 +584,11 @@ export async function sendReceipt(
   if (!(await d.store.advanceFlow(c.id, step, { step: "paid" }, d.now())))
     return;
   if (d.simulated) return;
+  if ((await patientChannel(d, c.patient.phone)).kind === "none") {
+    d.skipped?.("receipt");
+    await tell(d, c, "patient_unreachable");
+    return;
+  }
   const clinic = await d.clinic(c);
   await d.send
     .send(c.patient.phone, {
@@ -537,30 +597,104 @@ export async function sendReceipt(
     .catch(() => undefined);
 }
 
-/** Recordatorio del día anterior con «Ahí estaré» / «Necesito cambiar». */
+/**
+ * Recordatorio del día anterior con «Ahí estaré» / «Necesito cambiar»:
+ * plantilla aprobada; sin ella, el mismo recordatorio con botones dentro de
+ * la ventana de 24 h. Si no se puede ninguno, se marca como intentado (no se
+ * repite cada ciclo) y la operadora recibe `patient_unreachable`. Si el
+ * paciente escribe después, el flujo le contesta con el mismo recordatorio.
+ */
 export async function sendConfirmation(
-  d: Pick<PatientFlowDeps, "send" | "clinic" | "simulated" | "store" | "now">,
+  d: Pick<
+    PatientFlowDeps,
+    | "send"
+    | "clinic"
+    | "simulated"
+    | "store"
+    | "now"
+    | "window"
+    | "skipped"
+    | "alert"
+  >,
   c: Charge,
 ): Promise<boolean> {
   if (!(await hasConsent(d.store, c))) return false;
   if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
   if (d.simulated) return true;
+  const channel = await patientChannel(
+    d,
+    c.patient.phone,
+    d.send.hasTemplate("recordatorio"),
+  );
+  if (channel.kind === "none") {
+    d.skipped?.("confirmation");
+    await tell(d, c, "patient_unreachable");
+    return false;
+  }
   const clinic = await d.clinic(c);
   try {
-    return await d.send.sendTemplate(
-      c.patient.phone,
-      "recordatorio",
-      [firstName(c), clinic, formatWhen(c.appointmentAt)],
-      [B.vengo, B.cambiar],
-    );
+    if (channel.kind === "template")
+      return await d.send.sendTemplate(
+        c.patient.phone,
+        "recordatorio",
+        [firstName(c), clinic, formatWhen(c.appointmentAt)],
+        [B.vengo, B.cambiar],
+      );
+    await d.send.send(c.patient.phone, promptFor("remind", c, clinic));
+    return true;
   } catch {
     return false;
   }
 }
 
-/** Ejecuta el «Mover cita» que aprobó la operadora y avisa al paciente. */
+/**
+ * Recordatorio de pago que programó la operadora (`Recordar`): plantilla de
+ * recordatorio aprobada; sin ella, un texto libre dentro de la ventana de
+ * 24 h; si tampoco, no sale y la operadora recibe `patient_unreachable`.
+ * Consentimiento y estado del cobro los revisa `runPaymentMaintenance`.
+ */
+export async function sendPaymentReminder(
+  d: Pick<PatientFlowDeps, "now" | "window" | "skipped" | "alert"> & {
+    /** Plantilla aprobada de recordatorio; sin ella, undefined. */
+    template?: (phone: string) => Promise<boolean>;
+    /** Mensajes libres al paciente; sin ellos, solo plantilla. */
+    send?: Pick<PatientSender, "send">;
+  },
+  c: Charge,
+): Promise<boolean> {
+  const channel = await patientChannel(
+    // Sin cómo mandar texto libre, la ventana no sirve: cuenta como cerrada.
+    d.send && d.window ? { window: d.window, now: d.now } : { now: d.now },
+    c.patient.phone,
+    Boolean(d.template),
+  );
+  if (channel.kind === "template" && d.template)
+    return d.template(c.patient.phone).catch(() => false);
+  if (channel.kind !== "window" || !d.send) {
+    d.skipped?.("payment_reminder");
+    await tell(d, c, "patient_unreachable");
+    return false;
+  }
+  try {
+    await d.send.send(c.patient.phone, {
+      text: `Hola ${firstName(c)} 👋 Te recuerdo tu pago pendiente de *${money(c.amountMinor)}* (${c.concept}) con CoDi. Ábrelo en la app de tu banco y toca *Pagar*.`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ejecuta el «Mover cita» que aprobó la operadora y avisa al paciente (solo
+ * mensaje libre, dentro de la ventana de 24 h). Si no se le pudo avisar, el
+ * resultado lo dice.
+ */
 export async function moveAppointment(
-  d: Pick<PatientFlowDeps, "send" | "store" | "now" | "simulated">,
+  d: Pick<
+    PatientFlowDeps,
+    "send" | "store" | "now" | "simulated" | "window" | "skipped"
+  >,
   step: { chargeId: string; at: string },
   calendar?: (c: Charge) => Promise<string>,
 ): Promise<string> {
@@ -568,19 +702,30 @@ export async function moveAppointment(
   const charge = await d.store.reschedule(step.chargeId, step.at, d.now());
   if (!charge) return "⚠️ Esa cita ya no se puede mover.";
   const when = formatWhen(step.at);
-  if (!d.simulated)
-    await d.send
-      .send(charge.patient.phone, {
-        text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
-      })
-      .catch(() => undefined);
+  let told = " y le avisé";
+  if (!d.simulated) {
+    const channel = await patientChannel(d, charge.patient.phone);
+    if (channel.kind === "none") {
+      d.skipped?.("move");
+      told = `. ⚠️ No le avisé: ${channel.reason}. Avísale tú del nuevo horario`;
+    } else
+      told = await d.send
+        .send(charge.patient.phone, {
+          text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
+        })
+        .then(
+          () => " y le avisé",
+          () =>
+            ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
+        );
+  }
   // El calendario conectado solo acepta crear eventos (no se guarda el id del
   // anterior ni hay herramienta para borrarlo): se agenda el nuevo y se le
   // pide a la operadora quitar el viejo si lo tenía.
   const agenda = calendar
     ? `\n${await calendar(charge)}\nSi tenías la cita anterior${previous ? ` (${formatWhen(previous.appointmentAt)})` : ""} en tu calendario, bórrala: no puedo quitarla por ti.`
     : "";
-  return `📅 Moví la cita de *${charge.patient.alias}* al ${when} y le avisé.${agenda}`;
+  return `📅 Moví la cita de *${charge.patient.alias}* al ${when}${told}.${agenda}`;
 }
 
 /**
@@ -604,7 +749,14 @@ export function stepBeforeMove(c: Charge): FlowStep {
 export async function releaseStaleMoves(
   d: Pick<
     PatientFlowDeps,
-    "store" | "send" | "clinic" | "simulated" | "now" | "alert"
+    | "store"
+    | "send"
+    | "clinic"
+    | "simulated"
+    | "now"
+    | "alert"
+    | "window"
+    | "skipped"
   > & { plans?: Pick<AssistantStore, "listPlans"> },
 ): Promise<number> {
   const now = d.now();
@@ -641,6 +793,12 @@ export async function releaseStaleMoves(
     released++;
     await d.alert?.(c, "move_released").catch(() => undefined);
     if (d.simulated) continue;
+    // Solo mensaje libre: con la ventana cerrada no se intenta (el aviso
+    // `move_released` ya le llegó a la operadora).
+    if ((await patientChannel(d, c.patient.phone)).kind === "none") {
+      d.skipped?.("move_released");
+      continue;
+    }
     const next: Charge = {
       ...c,
       flow: { ...c.flow, step: back, updatedAt: now.toISOString() },

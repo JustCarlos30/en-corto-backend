@@ -2,13 +2,11 @@
 // Solo texto libre dentro de la ventana de 24 h de WhatsApp, a un paciente del
 // consultorio con consentimiento y sin BAJA; nunca como plantilla de marketing.
 import type { Patient } from "@encorto/domain";
-import {
-  MAX_MESSAGE_CHARS,
-  WHATSAPP_WINDOW_MS,
-} from "../operations/operation.js";
+import { MAX_MESSAGE_CHARS } from "../operations/operation.js";
 import type { PatientSender } from "../ports/patient-sender.js";
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentStore } from "../ports/payment-store.js";
+import { windowRemaining } from "./patient-channel.js";
 
 export type PatientMessageDeps = {
   /** Cobros y pacientes del consultorio de la operadora. */
@@ -34,8 +32,8 @@ export async function messageRecipient(
     return {
       reason: `*${patient.alias}* no tiene permiso para recibir mensajes (sin consentimiento o pidió BAJA)`,
     };
-  const last = await d.window.lastInbound(phone).catch(() => null);
-  if (!last || d.now().getTime() - last.getTime() >= WHATSAPP_WINDOW_MS)
+  // Mensaje libre sin plantilla: la misma regla que el resto (patient-channel).
+  if ((await windowRemaining(d.window, phone, d.now())) <= 0)
     return {
       reason: `la ventana de 24 h de WhatsApp con *${patient.alias}* está cerrada: solo se le puede escribir si te escribió en las últimas 24 horas`,
     };

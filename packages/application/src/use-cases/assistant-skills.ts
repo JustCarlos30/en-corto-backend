@@ -3,6 +3,7 @@
 // - Persona: ASSISTANT_PERSONA, versionada aquí y probada; no la cambia el modelo.
 // - Skills: ASSISTANT_SKILLS, catálogo cerrado de consultas de solo lectura.
 import type { Charge } from "@encorto/domain";
+import type { ReminderDelivery } from "../operations/context.js";
 import { executeOperation } from "../operations/execute.js";
 import { formatPhone } from "../operations/handlers/drafts.js";
 import {
@@ -152,7 +153,9 @@ export type AssistantDeps = {
    */
   connect?: (provider: ConnectionProvider) => Promise<string>;
   /** Flujo de cita: Aprobar invita al paciente en vez de mandar el push. */
-  offer?: (charge: Charge) => Promise<boolean>;
+  offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
+  /** Cómo saldrán los recordatorios de pago (ver `OperationContext`). */
+  reminderDelivery?: ReminderDelivery;
   /** Ejecuta un «Mover cita» que pidió el paciente y aprobó la operadora. */
   move?: (step: { chargeId: string; at: string }) => Promise<string>;
   /**

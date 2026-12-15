@@ -496,6 +496,7 @@ describe("/v1/plans: Mensaje de punta a punta (api propone, worker envía)", () 
       }),
       sendImage: vi.fn(async () => {}),
       sendTemplate: vi.fn(async () => true),
+      hasTemplate: vi.fn(() => true),
     };
     const inbound: PatientWindow = {
       lastInbound: async (phone) => window.get("biz-1")?.get(phone) ?? null,

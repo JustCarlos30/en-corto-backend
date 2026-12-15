@@ -220,6 +220,7 @@ function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
     }),
     sendImage: vi.fn(async () => {}),
     sendTemplate: vi.fn(async () => false),
+    hasTemplate: vi.fn(() => false),
   };
   const deps: PatientFlowDeps = {
     store,
@@ -236,6 +237,8 @@ function harness(charge: Charge, gateway: Partial<PaymentGateway> = {}) {
     now: () => now,
     simulated: false,
     clinic: async () => "Consultorio Dra. López",
+    // El paciente escribió hace un minuto: ventana de 24 h abierta.
+    window: { lastInbound: async () => new Date(now.getTime() - 60_000) },
     // Lo que la operadora debe saber llega a la app como `patient.alert`.
     alert: vi.fn(async (_c, kind) => {
       notes.push(kind);

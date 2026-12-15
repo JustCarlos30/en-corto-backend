@@ -8,6 +8,13 @@ import type {
   Operation,
 } from "./operation.js";
 
+/**
+ * Cómo saldrá un recordatorio de pago programado: plantilla aprobada, mensaje
+ * libre si el paciente escribió en las 24 h previas al envío, o de ninguna
+ * forma (sin plantilla y sin mensajes a pacientes activados).
+ */
+export type ReminderDelivery = "template" | "window" | "none";
+
 /** Dependencias que recibe executeOperation y comparten los handlers. */
 export type OperationContext = {
   operation: Operation;
@@ -29,5 +36,7 @@ export type OperationContext = {
    * Flujo de cita: al aprobar, el paciente recibe la invitación a apartar y él
    * elige monto y forma de pago. Sin él, Aprobar manda el push directo.
    */
-  offer?: (charge: Charge) => Promise<boolean>;
+  offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
+  /** Sin él, `Recordar` no agrega nota (simulación y pruebas). */
+  reminderDelivery?: ReminderDelivery;
 };

@@ -10,6 +10,7 @@ import {
   offerToPatient,
   type PatientFlowDeps,
   type PatientInboxMessage,
+  type PatientPurpose,
   publishExpiredPlans,
   publishLatestPlanUpdated,
   recordConversation,
@@ -19,7 +20,9 @@ import {
   runQueuedPlan,
   sendConfirmation,
   sendPatientMessage,
+  sendPaymentReminder,
   sendReceipt,
+  skippedLogLine,
 } from "@encorto/application";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
@@ -28,6 +31,18 @@ import type { PaymentPorts } from "./ports.js";
 export function createPaymentFlows(ports: PaymentPorts) {
   const { store, gateway, now, simulated, assistant, connections } = ports;
   const interpret = createInterpreter(ports);
+  // Un aviso al paciente que no salió (ventana cerrada y sin plantilla): una
+  // línea sin datos personales; el detalle lo ve la operadora en la app.
+  const skipped = (purpose: PatientPurpose) =>
+    ports.log?.(`patient-skip ${purpose}`, skippedLogLine(purpose));
+  // Cómo saldrán los recordatorios de pago que programe la operadora.
+  const reminderDelivery = simulated
+    ? undefined
+    : ports.reminderTemplate
+      ? ("template" as const)
+      : ports.patients && ports.patientWindow
+        ? ("window" as const)
+        : ("none" as const);
   const day = (d: Date) =>
     new Date(d.getTime() - 6 * 3_600_000).toISOString().slice(0, 10);
   // Flujo de cita: solo si está activado y hay cómo escribirle al paciente.
@@ -39,6 +54,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
         now,
         simulated,
         clinic: ports.patients.clinic,
+        // Ventana de 24 h: mensajes libres por iniciativa del consultorio.
+        ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
+        skipped,
         ...(ports.events
           ? {
               // `patient.alert` para la app: solo el cobro, el tipo y el plan.
@@ -173,12 +191,6 @@ export function createPaymentFlows(ports: PaymentPorts) {
     allowed: () => Promise<boolean>,
   ): Promise<string> => {
     if (!task.operation) return "Solicitud inválida.";
-    if (
-      task.operation.kind === "remind" &&
-      !simulated &&
-      !ports.reminderTemplate
-    )
-      return "Configura primero una plantilla aprobada de recordatorio en Kapso.";
     const reply = await executeOperation({
       operation: task.operation,
       task,
@@ -189,6 +201,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
       simulated,
       interpret: (input) => interpret(input, task, allowed),
       ...(offer ? { offer } : {}),
+      ...(reminderDelivery ? { reminderDelivery } : {}),
       ...(assistant
         ? {
             assistant: (op) =>
@@ -220,6 +233,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                   ? { calendar: connections.calendar }
                   : {}),
                 ...(offer ? { offer } : {}),
+                ...(reminderDelivery ? { reminderDelivery } : {}),
                 ...(move ? { move } : {}),
                 moveByOperator: moveByOperatorStep,
                 ...(message ? { message } : {}),
@@ -254,6 +268,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
           hasOperator: ports.hasOperator,
           ...(connections?.calendar ? { calendar: connections.calendar } : {}),
           ...(offer ? { offer } : {}),
+          ...(reminderDelivery ? { reminderDelivery } : {}),
           ...(move ? { move } : {}),
           moveByOperator: moveByOperatorStep,
           ...(message ? { message } : {}),
@@ -293,9 +308,23 @@ export function createPaymentFlows(ports: PaymentPorts) {
         simulated,
         ...(ports.events ? { events: ports.events } : {}),
         ...(ports.yaCayoTemplate ? { template: ports.yaCayoTemplate } : {}),
-        remind: async (phone) => {
+        // Plantilla aprobada; sin ella, texto libre dentro de la ventana de
+        // 24 h; si tampoco, no sale y la operadora recibe el aviso.
+        remind: async (charge) => {
           if (simulated) return true;
-          return ports.sendReminder(phone);
+          return sendPaymentReminder(
+            {
+              now,
+              skipped,
+              ...(ports.reminderTemplate
+                ? { template: ports.sendReminder }
+                : {}),
+              ...(ports.patients ? { send: ports.patients.send } : {}),
+              ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
+              ...(patient?.alert ? { alert: patient.alert } : {}),
+            },
+            charge,
+          );
         },
       });
       if (!patient) return;

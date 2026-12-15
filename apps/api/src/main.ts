@@ -215,6 +215,12 @@ async function main() {
                 }),
               enqueue: async (message, now) =>
                 (await mongo.openPatientInbox()).enqueue(message, now),
+              // Ventana de 24 h: un paciente sin cita abierta que escribe
+              // («Hola») también la abre. Mismos permisos de Atlas de hoy
+              // (FIND payment_patients, INSERT patient_inbox).
+              known: (phone: string) => mongo.patientBusiness(phone),
+              recordInbound: async (message, now) =>
+                (await mongo.openPatientInbox()).recordInbound(message, now),
             },
           }
         : {}),

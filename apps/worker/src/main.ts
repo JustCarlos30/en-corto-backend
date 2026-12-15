@@ -115,6 +115,7 @@ function paymentFlows(
     },
     hasOperator,
     now: () => new Date(),
+    log: logOnce,
     ...extras,
     // Flujo de cita (PATIENT_FLOW=on): en preview no se escribe a nadie.
     ...(patientFlow && (kapsoApiKey || cfg.mode === "preview")

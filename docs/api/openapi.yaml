@@ -1689,9 +1689,13 @@ components:
         su cita (con `planId` si quedó un plan «Mover cita» por aprobar; sin
         él, hay que escribirle). `move_released`: el cambio venció o se
         rechazó; la cita sigue igual y el paciente ya lo sabe.
-        `attendance_confirmed`: confirmó que viene. Los clientes deben ignorar
+        `attendance_confirmed`: confirmó que viene. `patient_unreachable`: un
+        aviso automático (invitación a apartar, recordatorio, comprobante o
+        cambio de cita) no salió porque el paciente no ha escrito en las
+        últimas 24 horas y no hay plantilla aprobada para ese aviso; hay que
+        pedirle que escriba al WhatsApp del negocio. Los clientes deben ignorar
         valores que no conozcan.
-      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed]
+      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed, patient_unreachable]
     PushData:
       description: |
         `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).

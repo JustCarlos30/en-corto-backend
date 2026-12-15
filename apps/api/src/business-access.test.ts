@@ -957,4 +957,92 @@ describe("WhatsApp solo para pacientes", () => {
     expect(enqueue).toHaveBeenCalledOnce();
     expect(api.business.chat.enqueue).not.toHaveBeenCalled();
   });
+
+  // Ventana de 24 h de WhatsApp: un paciente que escribe «Hola» sin cita
+  // abierta la abre (solo la hora, sin texto) y nadie le contesta por eso.
+  function windowFixture(o: {
+    owner?: string;
+    known?: string;
+    fromOperator?: boolean;
+    recordFails?: boolean;
+  }) {
+    const enqueue = vi.fn(async () => "queued" as const);
+    const recordInbound = vi.fn(async () => {
+      if (o.recordFails) throw new Error("not authorized");
+      return "recorded" as const;
+    });
+    const known = vi.fn(async () => o.known);
+    return {
+      enqueue,
+      recordInbound,
+      known,
+      api: fixture({
+        patients: {
+          decode: vi.fn(() => ({
+            phone: "5512345678",
+            messageKey: "p-hola",
+            input: { kind: "text" as const, text: "Hola" },
+          })),
+          owner: vi.fn(async () => o.owner),
+          isOperator: vi.fn(() => o.fromOperator ?? false),
+          enqueue,
+          known,
+          recordInbound,
+        },
+      }),
+    };
+  }
+
+  it("«Hola» de un paciente sin cita abierta: abre la ventana sin texto y no entra a ningún flujo", async () => {
+    const w = windowFixture({ known: "biz-1" });
+    const api = await w.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    api.business.validDelivery = vi.fn(() => true);
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "ignored",
+    });
+    expect(w.recordInbound).toHaveBeenCalledWith(
+      { id: "p-hola", businessId: "biz-1", phone: "5512345678" },
+      new Date(at),
+    );
+    expect(JSON.stringify(w.recordInbound.mock.calls)).not.toContain("Hola");
+    expect(w.enqueue).not.toHaveBeenCalled();
+    expect(api.business.chat.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("un número que no es paciente de nadie no deja registro", async () => {
+    const w = windowFixture({});
+    const api = await w.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    api.business.validDelivery = vi.fn(() => true);
+    await api.post("/webhooks/kapso", {});
+    expect(w.known).toHaveBeenCalledWith("5512345678");
+    expect(w.recordInbound).not.toHaveBeenCalled();
+    expect(w.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("una operadora que se escribe como paciente abre su ventana y sigue su camino de siempre", async () => {
+    const w = windowFixture({ owner: "biz-1", fromOperator: true });
+    const api = await w.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    api.business.validDelivery = vi.fn(() => true);
+    await api.post("/webhooks/kapso", {});
+    expect(w.enqueue).not.toHaveBeenCalled();
+    // Con cita abierta ya se sabe el consultorio: no se busca otro.
+    expect(w.known).not.toHaveBeenCalled();
+    expect(w.recordInbound).toHaveBeenCalledWith(
+      { id: "p-hola", businessId: "biz-1", phone: "5512345678" },
+      new Date(at),
+    );
+  });
+
+  it("si no se puede guardar la hora, el webhook responde igual", async () => {
+    const w = windowFixture({ known: "biz-1", recordFails: true });
+    const api = await w.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(null);
+    api.business.validDelivery = vi.fn(() => true);
+    const response = await api.post("/webhooks/kapso", {});
+    expect(response.status).toBe(200);
+    expect(w.recordInbound).toHaveBeenCalledOnce();
+  });
 });
