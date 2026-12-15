@@ -39,3 +39,14 @@ it("keeps the scope rule in both the persona and AGENTS.md", () => {
   expect(spec).toContain("**Reactivo:**");
   expect(spec).toContain("**Nada destructivo:**");
 });
+
+it("agendar a alguien de la lista es Cobrar, no Evento, y lo habitual se recuerda", () => {
+  expect(ASSISTANT_PERSONA).toContain("AGENDAR:");
+  expect(ASSISTANT_PERSONA).toContain("SIEMPRE un paso Cobrar por persona");
+  expect(ASSISTANT_PERSONA).toContain("RECORDAR LO HABITUAL:");
+  expect(ASSISTANT_PERSONA).toContain("VOCABULARIO:");
+  expect(ASSISTANT_PERSONA).not.toContain(
+    "asistente por WhatsApp de un consultorio",
+  );
+  expect(spec).toContain("**Agendar es cobrar.**");
+});
