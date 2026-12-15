@@ -112,28 +112,6 @@ export async function openConnectionStore(
       );
       return doc ? { provider: doc.provider } : null;
     },
-    async complete(stateHash, bindingHash, now) {
-      const doc = await requests.findOneAndUpdate(
-        {
-          ...scope,
-          stateHash,
-          bindingHash,
-          status: "started",
-          // Las solicitudes con bearer nunca se completan con cookie.
-          returnTo: { $exists: false },
-          expiresAt: { $gt: now },
-        },
-        { $set: { status: "done" }, $unset: { verifier: "" } },
-        { returnDocument: "before", includeResultMetadata: false, ...options },
-      );
-      return doc?.verifier
-        ? {
-            operatorId: doc.operatorId,
-            provider: doc.provider,
-            verifier: doc.verifier,
-          }
-        : null;
-    },
     async capture(stateHash, outcome, now) {
       const filter = {
         ...scope,

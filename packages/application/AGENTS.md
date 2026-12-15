@@ -164,7 +164,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 | Alta de paciente | `Paciente Nombre \| teléfono de 10 dígitos \| si o no` |
 | Cita en el calendario | `Evento Título \| inicio ISO con zona horaria \| fin ISO con zona horaria` (solo con calendario conectado; máx. 12 h) |
 | Mensaje a un paciente | `Mensaje teléfono de 10 dígitos \| texto` (solo si la operadora pide escribirle; uno por paciente, máx. 3 por plan y 250 caracteres; [D17](../../docs/api/DECISIONS.md)). El servidor lo rechaza sin consentimiento, con BAJA, con la ventana de 24 h cerrada o si llegó en medios; el worker lo revisa otra vez antes de mandarlo |
-| Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le manda a ella su enlace de un uso y la autorización la da ella en Google |
+| Conectar el calendario | `Conectar calendario` (solo si la operadora pide conectar su Google Calendar). No entra al plan: el servidor le indica que conecte desde Conexiones en Ajustes (app o dashboard) |
 
 Nunca: `Aprobar` ni `Cancelar`. La operadora aprueba aparte.
 

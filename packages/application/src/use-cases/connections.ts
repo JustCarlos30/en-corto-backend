@@ -1,7 +1,7 @@
-// Flujo de conexión OAuth (ADR 0015): enlace de un uso, PKCE y token cifrado.
-import { createHash, randomBytes } from "node:crypto";
+// Flujo de conexión OAuth (ADR 0015): PKCE y token cifrado. Se conecta desde
+// la app o el dashboard con bearer (D8, app-connections.ts).
+import { createHash } from "node:crypto";
 import {
-  CONNECTION_LINK_MS,
   type ConnectionProvider,
   type ConnectionStore,
   type ConnectionSummary,
@@ -10,7 +10,6 @@ import {
 } from "../ports/connection-store.js";
 import type { OAuthProvider } from "../ports/oauth-provider.js";
 
-const b64url = (bytes: Buffer) => bytes.toString("base64url");
 export const hashSecret = (raw: string) =>
   createHash("sha256").update(raw).digest("hex");
 const secretPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -23,110 +22,20 @@ export const connectionAad = (
   provider: ConnectionProvider,
 ) => JSON.stringify(["encorto.oauth.v1", businessId, mode, provider]);
 
-/** Worker: responde `Conectar calendario` con un enlace de un solo uso. */
-export async function requestConnection(d: {
-  store: ConnectionStore;
-  provider: ConnectionProvider;
-  operatorId: string;
-  origin: string;
-  now: Date;
-}): Promise<string> {
-  const token = b64url(randomBytes(32));
-  await d.store.issue(
-    {
-      tokenHash: hashSecret(token),
-      operatorId: d.operatorId,
-      provider: d.provider,
-      expiresAt: new Date(d.now.getTime() + CONNECTION_LINK_MS),
-    },
-    d.now,
-  );
-  return `Para conectar ${providerLabel(d.provider)}, abre este enlace en el navegador donde ya entraste a tu panel con Google. En Corto podrá leer tu agenda y solo agendará citas que apruebes con Sí. Vence en 10 minutos y sirve una vez:\n${d.origin}/conectar#${token}\nNo lo reenvíes.`;
-}
-
-/** API: el navegador con sesión cambia el enlace por la URL del proveedor. */
-export async function startConnection(d: {
-  store: ConnectionStore;
-  providers: ReadonlyMap<ConnectionProvider, OAuthProvider>;
-  token: string;
-  operatorId: string;
-  now: Date;
-}): Promise<{ url: string; binding: string } | null> {
-  if (!isLinkSecret(d.token)) return null;
-  const state = b64url(randomBytes(32));
-  const binding = b64url(randomBytes(32));
-  const verifier = b64url(randomBytes(32));
-  const started = await d.store.start(
-    hashSecret(d.token),
-    d.operatorId,
-    {
-      stateHash: hashSecret(state),
-      bindingHash: hashSecret(binding),
-      verifier,
-    },
-    d.now,
-  );
-  const provider = started && d.providers.get(started.provider);
-  if (!provider) return null;
-  const challenge = b64url(createHash("sha256").update(verifier).digest());
-  return { url: provider.authorizeUrl({ state, challenge }), binding };
-}
-
 /** Dónde se guarda la conexión: el consultorio de quien la pidió (ADR 0017). */
 export type ConnectionTenant = { store: ConnectionStore; businessId: string };
 
 /**
- * API: regreso del proveedor. Guarda la conexión con el token cifrado.
- * `store` guarda las solicitudes (plataforma); `tenant` decide en qué
- * consultorio queda la conexión. Sin `tenant`, va a `store` y `businessId`.
+ * `Conectar calendario` en el chat de la app: la autorización se da desde
+ * Conexiones (D8). Ya no hay enlace /conectar (exigía la cookie del panel).
  */
-export async function completeConnection(d: {
-  store: ConnectionStore;
-  providers: ReadonlyMap<ConnectionProvider, OAuthProvider>;
-  cipher: TokenCipher;
-  businessId: string;
-  mode: string;
-  state: string;
-  binding: string;
-  code: string;
-  hasOperator: (id: string) => boolean;
-  tenant?: (operatorId: string) => Promise<ConnectionTenant | null>;
-  now: Date;
-}): Promise<"connected" | "rejected" | "failed"> {
-  if (
-    !isLinkSecret(d.state) ||
-    !isLinkSecret(d.binding) ||
-    !/^[\x21-\x7e]{1,512}$/.test(d.code)
-  )
-    return "rejected";
-  const pending = await d.store.complete(
-    hashSecret(d.state),
-    hashSecret(d.binding),
-    d.now,
-  );
-  const provider = pending && d.providers.get(pending.provider);
-  if (!pending || !provider || !d.hasOperator(pending.operatorId))
-    return "rejected";
-  const target = d.tenant
-    ? await d.tenant(pending.operatorId)
-    : { store: d.store, businessId: d.businessId };
-  if (!target) return "rejected";
-  return finishConnection({
-    provider,
-    target,
-    cipher: d.cipher,
-    mode: d.mode,
-    operatorId: pending.operatorId,
-    verifier: pending.verifier,
-    code: d.code,
-    now: d.now,
-  });
-}
+export const CONNECT_FROM_SETTINGS = (provider: ConnectionProvider) =>
+  `Para conectar ${providerLabel(provider)}, ve a Conexiones en Ajustes, en la app o en el dashboard, y toca Conectar. En Corto podrá leer tu agenda y solo agendará citas que apruebes.`;
 
 /**
  * Canjea el código (PKCE), exige exactamente los scopes pedidos y guarda la
  * conexión con el refresh token cifrado en el consultorio `target`. Lo usan el
- * regreso con cookie (`completeConnection`) y el de la app (`completeFromApp`).
+ * regreso de la app y el dashboard (`completeFromApp`).
  */
 export async function finishConnection(d: {
   provider: OAuthProvider;

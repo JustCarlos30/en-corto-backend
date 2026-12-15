@@ -11,58 +11,37 @@ const operators = {
     return id === "op-1" ? { businessId: "biz-1", phone: "5512345678" } : null;
   },
 };
-const cookie = {
-  async operator(r: IncomingMessage) {
-    return r.headers.cookie === "ok" ? "op-1" : null;
-  },
-  sameOrigin: () => true,
-};
+const token = "t".repeat(43);
+
+async function sessions() {
+  const appSessions = memoryAppSessions();
+  await appSessions.open({
+    operatorId: "op-1",
+    phone: "5512345678",
+    scope: "operator",
+    accessHash: hashAppToken(token),
+    refreshHash: "r",
+    now: NOW,
+    accessExpiresAt: new Date(NOW.getTime() + 60_000),
+    refreshExpiresAt: new Date(NOW.getTime() + 120_000),
+  });
+  return appSessions;
+}
 
 describe("authenticateOperator", () => {
-  it("accepts the panel cookie and resolves the business", async () => {
-    const caller = await authenticateOperator(
-      req({ cookie: "ok" }),
-      { appSessions: memoryAppSessions(), operators },
-      cookie,
-      NOW,
-    );
-    expect(caller).toEqual({
-      kind: "operator",
-      operatorId: "op-1",
-      businessId: "biz-1",
-      role: "operator",
-      phone: "5512345678",
-      via: "cookie",
-    });
-  });
-
-  it("accepts a bearer and never falls back to the cookie", async () => {
-    const appSessions = memoryAppSessions();
-    const token = "t".repeat(43);
-    await appSessions.open({
-      operatorId: "op-1",
-      phone: "5512345678",
-      scope: "operator",
-      accessHash: hashAppToken(token),
-      refreshHash: "r",
-      now: NOW,
-      accessExpiresAt: new Date(NOW.getTime() + 60_000),
-      refreshExpiresAt: new Date(NOW.getTime() + 120_000),
-    });
-    const deps = { appSessions, operators };
+  it("accepts a bearer and resolves the business", async () => {
+    const deps = { appSessions: await sessions(), operators };
     expect(
       await authenticateOperator(
         req({ authorization: `Bearer ${token}` }),
         deps,
-        cookie,
         NOW,
       ),
     ).toMatchObject({ businessId: "biz-1", via: "bearer" });
     expect(
       await authenticateOperator(
-        req({ authorization: "Bearer bad", cookie: "ok" }),
+        req({ authorization: "Bearer bad" }),
         deps,
-        cookie,
         NOW,
       ),
     ).toBeNull();
@@ -71,20 +50,27 @@ describe("authenticateOperator", () => {
       await authenticateOperator(
         req({ authorization: `Bearer ${token}` }),
         deps,
-        cookie,
         new Date(NOW.getTime() + 61_000),
       ),
     ).toBeNull();
   });
 
+  it("a cookie alone never authenticates (no web session since D19)", async () => {
+    const deps = { appSessions: await sessions(), operators };
+    for (const cookie of [
+      "__Host-yacayo-business=" + "a".repeat(43),
+      "yacayo-business-preview=" + "a".repeat(43),
+    ])
+      expect(await authenticateOperator(req({ cookie }), deps, NOW)).toBeNull();
+  });
+
   it("rejects operators no longer in the registry", async () => {
     const caller = await authenticateOperator(
-      req({ cookie: "ok" }),
+      req({ authorization: `Bearer ${token}` }),
       {
-        appSessions: memoryAppSessions(),
+        appSessions: await sessions(),
         operators: { resolve: async () => null },
       },
-      cookie,
       NOW,
     );
     expect(caller).toBeNull();

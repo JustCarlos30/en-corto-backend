@@ -12,7 +12,6 @@ export {
   type AppSession,
   type AppSessionScope,
   type Attendance,
-  BUSINESS_SESSION_MS,
   CHAT_CLIENT_ID_MAX,
   CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
@@ -28,7 +27,6 @@ export {
   isAppEventType,
   isTemplateName,
   type JobOutcome,
-  LOGIN_LINK_MS,
   moneyMinor,
   type NotificationPreferences,
   OTP_LENGTH,
@@ -410,16 +408,14 @@ export {
 } from "./use-cases/bank-registration.js";
 export {
   accessToken,
+  CONNECT_FROM_SETTINGS,
   type ConnectionTenant,
-  completeConnection,
   connectionAad,
   describeConnections,
   disconnect,
   finishConnection,
   hashSecret,
   isLinkSecret,
-  requestConnection,
-  startConnection,
 } from "./use-cases/connections.js";
 export {
   isPlanPrompt,
@@ -473,7 +469,6 @@ export {
   panelPatient,
 } from "./use-cases/panel.js";
 export {
-  connectFromSession,
   forgetPanelFact,
   isPanelProvider,
   listPanelMemory,

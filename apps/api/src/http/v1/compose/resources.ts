@@ -19,7 +19,6 @@ import {
   createAppConnections,
   createPanelConnections,
 } from "../../../connections.js";
-import { oauthBinding } from "../../routes/connections.js";
 import type { PanelTenant } from "../../types.js";
 import type { ConnectionsDeps } from "../routes/connections.js";
 import type { MeDeps } from "../routes/me.js";
@@ -103,16 +102,8 @@ export function composeV1Resources(d: {
       ...(soul ? { soul } : {}),
       ...(d.connections && own
         ? {
-            // Las solicitudes de un uso viven en la plataforma, donde las
-            // completa /oauth/callback; la conexión queda en su consultorio.
-            connections: platform
-              ? createPanelConnections(d.connections.config, own, d.origin)
-              : createPanelConnections(
-                  d.connections.config,
-                  own,
-                  d.origin,
-                  d.connections.requests,
-                ),
+            // Listar y desconectar en su consultorio; conectar es `app`.
+            connections: createPanelConnections(own),
           }
         : {}),
     };
@@ -127,7 +118,6 @@ export function composeV1Resources(d: {
     }
     return found;
   };
-  const { bindingCookie } = oauthBinding(d.origin);
   // Conectar con bearer desde la app y el dashboard (DECISIONS.md, D8): las
   // mismas solicitudes de la plataforma que completa /oauth/callback. No abre
   // nada al componer: un store que falle aquí no tumba /v1.
@@ -156,7 +146,6 @@ export function composeV1Resources(d: {
     soul: { open: async (businessId) => (await tenant(businessId)).soul },
     connections: {
       open: async (businessId) => (await tenant(businessId)).connections,
-      bindingCookie,
       ...(app ? { app } : {}),
     },
   };

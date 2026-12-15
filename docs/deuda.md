@@ -26,12 +26,17 @@ publicado en `/app/`.
 | --- | --- | --- |
 | `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada; quitarla obliga a montar `/v1` siempre (ver abajo) | Producción corre `API_V1=on` de forma estable |
 | Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
-| `GET /auth/me` | Lo usan como sonda de la cookie las pruebas del api y el e2e del repo padre (`testing/e2e/business-access.mjs`); el dashboard no lo llama | El e2e del padre deje de usarlo |
 | A nivel de adaptador, sin uso en producción: `OperatorChatStore.signOut`, `templateUsage`/`usage` de la conexión, decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`) | La suite de seguridad de Mongo (`operator-chat.test.ts`, CybOps) y el decodificador los cubren; el webhook sigue decodificando para saber quién escribe | Se reescriba el decodificador para devolver solo remitente y CEP |
 | Ramas de medios (audio, imagen) del intérprete (`apps/worker/src/payments/interpret.ts`) | El chat de la app solo manda texto; esas ramas venían del WhatsApp | El chat de la app acepte adjuntos, o se borren |
 
 `/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
-pruebas que lo fijan.
+pruebas que lo fijan. Tampoco `/auth/me`, `/auth/logout` (cookie), `/conectar`,
+`/conectar.js` ni `POST /oauth/start`: `/v1` solo acepta bearer.
+
+| Lo que deben seguir otros repos | Qué cambia |
+| --- | --- |
+| Dashboard (PR #13) | Borrar el «modo cookie» (`cookieSession.ts`, `cookieCapable`/`mode: "cookie"` en `AuthProvider`, ramas en `calendar.tsx` y `Ajustes.tsx`, `cookieLogouts` del mock): `GET /v1/me` con cookie ya es 401 y `POST /auth/logout` 404. El dashboard desplegado antes de #13 depende de la cookie: desplegar este backend junto con #13 |
+| E2E del repo padre | `testing/e2e/operator-pointer.mjs` espera 401 de `GET /auth/me`; ahora es 404 |
 
 ## Colecciones y variables que quedan huérfanas
 
@@ -40,7 +45,7 @@ No se borró ningún dato ni hay migraciones destructivas.
 | Qué | Estado |
 | --- | --- |
 | `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…») y la cola del chat de la app (`channel: "app"`). Lo de WhatsApp ya no guarda operación ni `grantId`; los documentos viejos se purgan solos (`purgeAt`) |
-| `business_auth_requests` | Sigue en uso: sesiones de cookie de Entrar con Google. Ya no se crean sesiones por «Entrar» de WhatsApp |
+| `business_auth_requests` | Ya no se usa: la sesión web por cookie (8 h), `/auth/me`, `/auth/logout` (cookie), `/conectar` y `POST /oauth/start` se borraron. El api y el worker ya no la leen ni le crean índices; los documentos viejos quedan (sesiones vencidas). Infra puede quitar los permisos y, cuando quiera, borrar la colección. `business_exchange_limits` (topes `AUTH_EXCHANGE_PER_*`) sigue en uso: limita los regresos de Entrar con Google |
 | `web_login_requests` | Sigue en uso: `state`/PKCE de Entrar con Google y códigos de canje (`kind: "exchange"`, D19), TTL corto. Los enlaces viejos de «Vincular Google» (`kind: "link"`) ya no se leen y se purgan solos |
 | `web_identities` | Sigue en uso para las identidades activas. Ya no se crean vinculaciones `pending`; las que hubiera de antes vencen solas (`expiresAt`) |
 | Variable `OPERATOR_WHATSAPP` | Ya no se lee (no estaba en `en-corto-infra`) |

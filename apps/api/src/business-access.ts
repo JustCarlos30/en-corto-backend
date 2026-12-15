@@ -1,26 +1,24 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import {
-  type AccountStore,
-  BUSINESS_SESSION_MS,
-  type BusinessAuthStore,
-  type OperatorChatStore,
-  type OperatorMessage,
-  type OperatorRegistry,
+import type {
+  AccountStore,
+  BusinessAuthStore,
+  OperatorChatStore,
+  OperatorMessage,
+  OperatorRegistry,
 } from "@encorto/application";
 
 export interface BusinessApiAccess {
   businessId: string;
   origin: string;
-  store: BusinessAuthStore;
   /**
    * Tope por minuto (por cliente y por negocio) de los intentos de entrar a la
    * web: /login/start y /login/callback. 0 = permitido; si no, segundos.
    */
   reserveExchange: (peer: string | undefined, now: Date) => Promise<number>;
   /**
-   * Operadoras fijas y cuentas activas (ADR 0017). Vale para el chat y para la
-   * web: cada cuenta ve solo su consultorio (ADR 0020).
+   * Operadoras fijas y cuentas activas (ADR 0017): a quién le contesta el
+   * aviso «la app está en…» (D16).
    */
   hasOperator: (operatorId: string) => boolean;
   chat: OperatorChatStore;
@@ -36,9 +34,6 @@ export interface BusinessApiAccess {
     headers: Record<string, string | string[] | undefined>,
   ) => boolean;
 }
-
-export const hashToken = (raw: string) =>
-  createHash("sha256").update(raw).digest("hex");
 
 export function createExchangeGate(
   store: BusinessAuthStore,
@@ -70,86 +65,26 @@ export function createExchangeGate(
 }
 
 /**
- * `identityOwner` (ADR 0020): operadora que hoy tiene vinculada esa identidad
- * de Google, o null. Una sesión abierta con Google solo vale mientras su
- * identidad siga vinculada a la misma operadora: si deja de estarlo, se
- * cierra en el siguiente uso.
+ * Valida el origen público configurado (https; http solo en preview y en
+ * localhost) y devuelve la comprobación de mismo origen que exige
+ * `POST /login/start`. Ya no hay cookie de sesión web: la operadora entra a
+ * `/v1` solo con bearer (D19).
  */
-export function businessSessions(
-  business: BusinessApiAccess,
-  mode: string,
-  identityOwner?: (sub: string) => Promise<string | null>,
-) {
-  if (typeof business.reserveExchange !== "function") {
-    throw new Error("Business exchange gate required");
-  }
-  const origin = new URL(business.origin);
-  const secure = origin.protocol === "https:";
+export function sameOriginGuard(origin: string, mode: string) {
+  const url = new URL(origin);
+  const secure = url.protocol === "https:";
   if (
-    origin.origin !== business.origin ||
-    origin.username ||
-    origin.password ||
+    url.origin !== origin ||
+    url.username ||
+    url.password ||
     (!secure &&
       !(
         mode === "preview" &&
-        origin.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)
+        url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
       ))
   ) {
     throw new Error("Invalid business origin configuration");
   }
-  const name = secure ? "__Host-yacayo-business" : "yacayo-business-preview";
-  const cookie = (token: string, maxAge: number) =>
-    `${name}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
-  const tokenFrom = (req: IncomingMessage) => {
-    const matches = (req.headers.cookie ?? "")
-      .split(";")
-      .map((part) => part.trim())
-      .filter((part) => part.startsWith(`${name}=`));
-    if (matches.length !== 1) return null;
-    const token = matches[0]?.slice(name.length + 1) ?? "";
-    return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
-  };
-  return {
-    sameOrigin: (req: IncomingMessage) =>
-      req.headers.origin === business.origin,
-    /** Operadora de la sesión web; se revalida contra el registro en cada uso. */
-    async operator(req: IncomingMessage, now: Date) {
-      const token = tokenFrom(req);
-      if (!token) return null;
-      const session = await business.store.session(hashToken(token), now);
-      if (!session || !business.hasOperator(session.operatorId)) return null;
-      if (
-        session.identity !== undefined &&
-        (!identityOwner ||
-          (await identityOwner(session.identity)) !== session.operatorId)
-      )
-        return null;
-      return session.operatorId;
-    },
-    /**
-     * Abre la sesión web de una operadora que ya probó quién es (Entrar con
-     * Google, ADR 0020). Misma cookie y misma revocación que el resto; queda
-     * atada a la identidad (`sub`) con la que entró.
-     */
-    async open(operatorId: string, now: Date, identity: string) {
-      if (!business.hasOperator(operatorId) || !identity) return null;
-      const raw = randomBytes(32).toString("base64url");
-      const opened = await business.store.openSignupSession(
-        operatorId,
-        hashToken(raw),
-        now,
-        new Date(now.getTime() + BUSINESS_SESSION_MS),
-        identity,
-      );
-      return opened
-        ? cookie(raw, Math.floor(BUSINESS_SESSION_MS / 1000))
-        : null;
-    },
-    async logout(req: IncomingMessage) {
-      const token = tokenFrom(req);
-      if (token) await business.store.revoke(hashToken(token));
-      return cookie("", 0);
-    },
-  };
+  return (req: IncomingMessage) => req.headers.origin === origin;
 }

@@ -138,9 +138,6 @@ async function main() {
       cfg.mode === "live" && cfg.kapso
         ? createKapsoTemplateSender(cfg.kapso)
         : null;
-    // La sesión del chat y la web comparten business_auth_requests: el
-    // almacén abre sus índices aunque el worker ya no emite enlaces.
-    business && (await mongo.openBusinessAuthStore());
     // Prospectos y cuentas propias (ADR 0017).
     const accounts = business?.signup
       ? await mongo.openAccountStore()
@@ -236,23 +233,19 @@ async function main() {
         : undefined;
     const platformAssistant =
       cfg.payments && business ? await mongo.openAssistantStore() : undefined;
-    // Los enlaces de Conectar viven en la plataforma; cada consultorio guarda
-    // sus propias conexiones (ADR 0017 y 0018).
+    // Conexiones de la plataforma (operadoras fijas); cada cuenta propia
+    // guarda las suyas en su consultorio (ADR 0017 y 0018).
     const connectionRequests =
       business && cfg.connections
         ? await mongo.openConnectionStore()
         : undefined;
-    // Las desconexiones pedidas desde el panel web (solo la plataforma tiene
-    // panel) se atienden aquí: el worker es el único que descifra el token.
+    // Las desconexiones pedidas desde /v1 se atienden aquí: el worker es el
+    // único que descifra el token.
     const platformConnections =
       business && cfg.connections && connectionRequests
         ? createConnectionFlows(
             cfg.connections,
-            {
-              requests: connectionRequests,
-              connections: connectionRequests,
-              queue: connectionRequests,
-            },
+            { connections: connectionRequests, queue: connectionRequests },
             business,
             cfg.mode,
           )
@@ -308,7 +301,7 @@ async function main() {
           const own = await mongo.forBusiness(businessId).openConnectionStore();
           return createConnectionFlows(
             cfg.connections,
-            { requests: connectionRequests, connections: own, queue: own },
+            { connections: own, queue: own },
             { businessId, origin: business.origin },
             cfg.mode,
           );

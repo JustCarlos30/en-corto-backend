@@ -10,7 +10,6 @@ import {
   type AppProfileStore,
   type BankRegistrar,
   type BankRegistrationStore,
-  type BusinessAuthStore,
   connectionAad,
   memoryAppSessions,
   memoryConnectionStore,
@@ -27,7 +26,6 @@ import {
   createPanelConnections,
 } from "../../connections.js";
 import { createApi } from "../../index.js";
-import { oauthBinding } from "../routes/connections.js";
 import { createOperatorResolver, phoneCandidates } from "./compose/auth.js";
 import type { V1Dependencies } from "./types.js";
 
@@ -304,30 +302,13 @@ async function fixture() {
     me: { accounts: profiles },
     connections: {
       open: async (businessId) =>
-        createPanelConnections(
-          oauthConfig,
-          tenantStore(businessId),
-          ORIGIN,
-          requests,
-        ),
-      bindingCookie: oauthBinding(ORIGIN).bindingCookie,
+        createPanelConnections(tenantStore(businessId)),
       app: appConnect,
     },
   };
-  const auth = {
-    reserveExchange: vi.fn(async () => 0),
-    queueLogin: vi.fn(async () => "queued" as const),
-    claimLogin: vi.fn(async () => null),
-    issueLink: vi.fn(async () => true),
-    exchangeLink: vi.fn(async () => null),
-    session: vi.fn(async () => null),
-    openSignupSession: vi.fn(async () => true),
-    revoke: vi.fn(async () => {}),
-  } satisfies BusinessAuthStore;
   const access: BusinessApiAccess = {
     businessId: business.businessId,
     origin: ORIGIN,
-    store: auth,
     reserveExchange: vi.fn(async () => 0),
     hasOperator: () => false,
     decodeOperator: vi.fn(() => null),
@@ -342,15 +323,8 @@ async function fixture() {
     mode: "preview",
     now: () => now.toISOString(),
     business: access,
-    // /oauth/callback: el mismo regreso de siempre, ahora con `capture`.
-    connections: createApiConnections(
-      oauthConfig,
-      requests,
-      { businessId: business.businessId, origin: ORIGIN },
-      "preview",
-      () => false,
-      async () => null,
-    ),
+    // /oauth/callback: regreso con `capture`.
+    connections: createApiConnections(requests, ORIGIN),
     v1,
   });
   servers.push(server);
@@ -805,38 +779,10 @@ describe("conectar con bearer: seguridad (DECISIONS.md, D8)", () => {
     ).toBe(401);
   });
 
-  it("el regreso con cookie no toca solicitudes con bearer y viceversa", async () => {
+  it("un regreso de Google con un state desconocido es 400, sin redirigir", async () => {
     const f = await fixture();
-    const token = await f.signup(PHONE);
-    const { url, binding } = await started(f, token, "app");
-    const state = f.google.authorize(url);
-    // Con la cookie de vínculo puesta (aunque fuera el binding correcto), una
-    // solicitud con bearer nunca se canjea en el navegador.
-    expect(
-      await f.requests.complete(
-        createHash("sha256").update(state).digest("hex"),
-        createHash("sha256").update(binding).digest("hex"),
-        START,
-      ),
-    ).toBeNull();
-    // Una solicitud del panel (cookie) no se captura: sigue su flujo.
-    const operatorId = [...f.rows.keys()][0] as string;
-    const businessId = f.rows.get(operatorId)?.businessId as string;
-    const panel = createPanelConnections(
-      oauthConfig,
-      f.tenantStore(businessId),
-      ORIGIN,
-      f.requests,
-    );
-    const cookieFlow = await panel.connect(
-      "google-calendar",
-      operatorId,
-      START,
-    );
-    if (!cookieFlow || cookieFlow === "connected") throw new Error("no start");
-    const cookieState = new URL(cookieFlow.url).searchParams.get("state");
     const res = await f.call(
-      `/oauth/callback?state=${cookieState}&code=${encodeURIComponent(GOOGLE_CODE)}`,
+      `/oauth/callback?state=${"s".repeat(43)}&code=${encodeURIComponent(GOOGLE_CODE)}`,
     );
     expect(res.status).toBe(400);
     expect(res.headers.get("location")).toBeNull();

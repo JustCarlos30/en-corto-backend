@@ -4,7 +4,6 @@ import {
   type CompleteGoogleLoginDeps,
   clientChallengeOf,
   completeGoogleLogin,
-  connectFromSession,
   type GoogleLoginProvider,
   googleIdentity,
   maskEmail,
@@ -426,42 +425,5 @@ describe("entrar con Google (ADR 0020)", () => {
       kind: "unverified",
       client: "dashboard",
     });
-  });
-});
-
-describe("panel de una cuenta propia: conectar Google Calendar", () => {
-  it("la solicitud va a la plataforma y la conexión vigente se mira en su consultorio", async () => {
-    const tenant = {
-      get: vi.fn(async () => null),
-      issue: vi.fn(),
-      start: vi.fn(),
-    };
-    const requests = {
-      issue: vi.fn(async () => {}),
-      start: vi.fn(async () => ({ provider: "google-calendar" as const })),
-    };
-    const provider = {
-      provider: "google-calendar" as const,
-      scopes: [],
-      authorizeUrl: () => "https://accounts.google.com/x",
-      exchange: vi.fn(),
-      account: vi.fn(),
-      refresh: vi.fn(),
-      revoke: vi.fn(),
-    };
-    const result = await connectFromSession({
-      store: tenant as never,
-      requests: requests as never,
-      providers: new Map([["google-calendar", provider]]),
-      provider: "google-calendar",
-      operatorId: "cuenta",
-      now,
-    });
-    expect(result).toMatchObject({ url: "https://accounts.google.com/x" });
-    expect(tenant.get).toHaveBeenCalledWith("google-calendar");
-    expect(requests.issue).toHaveBeenCalledOnce();
-    expect(requests.start).toHaveBeenCalledOnce();
-    expect(tenant.issue).not.toHaveBeenCalled();
-    expect(tenant.start).not.toHaveBeenCalled();
   });
 });

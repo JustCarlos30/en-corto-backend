@@ -7,15 +7,11 @@ import {
   type ConnectionProvider,
   type ConnectionReturnStore,
   type ConnectionStore,
-  type ConnectionTenant,
   captureAppReturn,
-  completeConnection,
   completeFromApp,
   connectFromApp,
-  connectFromSession,
   panelConnections,
   requestPanelDisconnect,
-  startConnection,
   type TestMode,
 } from "@encorto/application";
 import type { readApiConfig } from "@encorto/config";
@@ -72,36 +68,15 @@ function appReturnLocation(
   return `${origin}/app/#${params}`;
 }
 
+/** Regreso de Google (`/oauth/callback`) de las solicitudes con bearer (D8). */
 export function createApiConnections(
-  config: Config,
-  requests: ConnectionStore & ConnectionReturnStore,
-  business: { businessId: string; origin: string },
-  mode: TestMode,
-  hasOperator: (id: string) => boolean,
-  tenant: (operatorId: string) => Promise<ConnectionTenant | null>,
+  requests: ConnectionReturnStore,
+  origin: string,
 ): NonNullable<ApiDependencies["connections"]> {
-  const providers = oauthProviders(config, business.origin);
-  const cipher = createSealedBoxCipher({ publicKey: config.keys.publicKey });
   return {
-    start: (token, operatorId, now) =>
-      startConnection({ store: requests, providers, token, operatorId, now }),
-    complete: (state, binding, code, now) =>
-      completeConnection({
-        store: requests,
-        providers,
-        cipher,
-        businessId: business.businessId,
-        mode,
-        state,
-        binding,
-        code,
-        hasOperator,
-        tenant,
-        now,
-      }),
     capture: async (state, code, now) => {
       const back = await captureAppReturn({ requests, state, code, now });
-      return back ? appReturnLocation(business.origin, back) : null;
+      return back ? appReturnLocation(origin, back) : null;
     },
   };
 }
@@ -178,29 +153,15 @@ export function createAppConnections(d: {
 }
 
 /**
- * Conexiones del consultorio de la sesión (/v1). `store` es el de
- * la plataforma para las operadoras fijas y el suyo para cada cuenta propia
- * (ADR 0020). Las solicitudes de un uso van a `requests` (plataforma), que es
- * donde las completa /oauth/callback; la conexión queda en su consultorio.
+ * Conexiones del consultorio de la sesión (/v1): listar y pedir la
+ * desconexión. `store` es el de la plataforma para las operadoras fijas y el
+ * suyo para cada cuenta propia (ADR 0020).
  */
 export function createPanelConnections(
-  config: Config,
   store: ConnectionStore & ConnectionCloseQueue,
-  origin: string,
-  requests: ConnectionStore = store,
 ): SessionConnections {
-  const providers = oauthProviders(config, origin);
   return {
     list: async () => panelConnections(await store.list()),
-    connect: (provider, operatorId, now) =>
-      connectFromSession({
-        store,
-        requests,
-        providers,
-        provider,
-        operatorId,
-        now,
-      }),
     disconnect: (provider, operatorId, now) =>
       requestPanelDisconnect({ queue: store, provider, operatorId, now }),
   };

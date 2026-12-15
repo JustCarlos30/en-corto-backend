@@ -35,10 +35,10 @@ debe pedir otro código. TTL index en `refreshExpiresAt`.
 - Necesitamos revocar al instante: teléfono perdido, cuenta dada de baja,
   «cerrar sesión en otros dispositivos». Con JWT eso exige una lista negra en
   Mongo, que es la misma consulta que un token opaco pero con más piezas.
-- Ya revalidamos a la operadora contra el registro en cada petición (como el
-  panel con su cookie): la lectura a Mongo se hace igual.
-- Mismo patrón que la cookie del panel (`hashToken`, ADR 0020): una sola forma
-  de pensar las sesiones.
+- Ya revalidamos a la operadora contra el registro en cada petición: la
+  lectura a Mongo se hace igual.
+- Mismo patrón que tenía la cookie del panel (ADR 0020, ya retirada): una sola
+  forma de pensar las sesiones.
 - Sin llaves de firma que rotar ni ataques de algoritmo; nada legible en el
   token.
 
@@ -51,16 +51,14 @@ entropía (no hay fuerza bruta posible); el OTP sí lleva HMAC (D2).
 `AppSessionStore.promote` sube las sesiones `signup` a `operator` sin pedir otro
 código.
 
-**Cookie de sesión.** `/v1` también acepta la cookie de 8 h que abre Entrar con
-Google (la del panel viejo, que ya no existe), para que el dashboard servido en
-el mismo origen no necesite otro login. Con cookie, los métodos con efecto
-exigen `Origin` del mismo origen. Con
-`Authorization` presente solo cuenta el bearer: un bearer malo nunca cae a la
-cookie.
+**Cookie de sesión (retirada).** `/v1` aceptaba la cookie de 8 h que abría
+Entrar con Google. Desde D19 el dashboard usa los tokens del canje, así que
+`/v1` solo acepta bearer: la cookie, `/auth/me`, `/auth/logout` (cookie) y la
+colección `business_auth_requests` ya no existen en el código.
 
 **Entrar con Google desde el dashboard.** Lo que sigue es el comportamiento
-anterior; desde D19 el callback deja además un código de canje y abre la
-cookie solo a operadoras que vienen del dashboard. El dashboard (`/app/`) usa el mismo
+anterior; desde D19 el callback solo deja un código de canje (sin cookie de
+sesión). El dashboard (`/app/`) usa el mismo
 login web de ADR 0020: `POST /login/start` con `{ "return": "app" }` (cualquier
 otro valor es 400; `return` se acepta pero ya no cambia nada). `GET
 /login/callback` vuelve siempre a `/app/` (sesión abierta) o
@@ -224,7 +222,7 @@ Como contexto del modelo, el `sessionId` de la app hace el papel del `grantId`.
   El procesador de WhatsApp la excluye (`channel: { $ne: "app" }`), así que su
   respuesta nunca sale por WhatsApp. Su propio procesador revalida al atender:
   operadora activa, mismo consultorio y, con bearer, que la sesión de la app
-  siga vigente (con la cookie del panel basta el registro).
+  siga vigente.
 - **Siempre texto libre:** el mensaje de la app entra como propuesta al
   planner; los comandos exactos de WhatsApp no aplican. Los planes que
   propone se aprueban con `POST /v1/plans/{id}/approve` o con el «Sí» de
@@ -258,10 +256,10 @@ vigente y de la ventana de 24 h de WhatsApp. Con la app:
 
 ## D8 · Conectar desde la app sin cookie de vínculo
 
-**Cookie (sin cambios).** `POST /v1/connections/{provider}/connect` con la
-cookie de sesión sigue el flujo web de `/conectar` y `POST /oauth/start`: `state` +
-PKCE + cookie de vínculo `__Host-encorto-oauth`, y `/oauth/callback` canjea en
-el navegador.
+**Cookie (retirada).** El flujo web con cookie de sesión (`/conectar`,
+`POST /oauth/start`, cookie de vínculo `__Host-encorto-oauth` y canje en el
+navegador) ya no existe: solo queda el flujo con bearer de abajo. En el chat,
+«Conectar calendario» manda a Conexiones en Ajustes (app o dashboard).
 
 **Amenaza.** La app abre la URL de Google en el navegador del sistema, que no
 comparte cookies con la app; sin cookie, `/oauth/callback` solo tendría `state`.
@@ -286,9 +284,8 @@ que empezó, y el código nunca se canjea en el navegador:
    el sellado y el digest del ticket, da 5 min más y responde 303 a la vuelta
    fija con `conexion=autorizado&proveedor=…&state=…&ticket=…`. Con error de
    Google: `conexion=cancelado` (la solicitud queda usada). Vencida o ya
-   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, sigue
-   el flujo con cookie sin cambios (y ese flujo nunca completa una solicitud
-   con `returnTo`).
+   usada: `conexion=vencido`. Si el `state` no es de esas solicitudes, es 400
+   (página «No se conectó»), sin efectos.
 3. La app llama `POST /v1/connections/{provider}/complete` con bearer,
    `state`, `ticket` y `binding`. Un `findOneAndUpdate` atómico exige: mismo
    `state`, `ticket` y `binding`, misma operadora, misma sesión, mismo
@@ -510,8 +507,8 @@ comportamiento es el que era `pointer`:
   pendiente. El asistente ya no ofrece «Vincular Google» y `/vincular` ya no
   existe. Vincular (y desvincular) una cuenta desde una sesión con código está
   pendiente (`docs/deuda.md`).
-- El panel viejo (`/panel`) ya no existe: el login con Google y su cookie
-  vuelven siempre al dashboard (`/app/`), que usa `/v1` con esa cookie.
+- El panel viejo (`/panel`) ya no existe: el login con Google vuelve siempre
+  al dashboard (`/app/`), que usa `/v1` con los tokens del canje (D19).
 
 **Avisos a la operadora.** Todo lo que el flujo de cita le decía por texto
 libre ahora sale también como `patient.alert` (solo `chargeId`, `kind` y, si
@@ -758,10 +755,10 @@ confirmó entre el callback y el canje entra como `operator`. Cualquier falla es
 Sin Entrar con Google configurado (sin cliente OAuth, cobros o permisos de
 Atlas), 501 `not_implemented`. Funciona igual en preview y en live.
 
-**Cookie del dashboard.** Para no romper el dashboard ya desplegado, una
-operadora (`operator`) que vuelve al dashboard también recibe la cookie de 8 h
-de siempre; si no se puede abrir, el código basta. La app y las altas no
-reciben cookie.
+**Cookie del dashboard (retirada).** Al principio una operadora que volvía al
+dashboard también recibía la cookie de 8 h. Ya no: nadie recibe cookie de
+sesión; el dashboard entra solo con el código (dashboard PR #13). Desplegar
+este backend junto con ese dashboard.
 
 **Log.** Nada con tokens, códigos, correos ni `sub`: el callback solo emite las
 señales fijas `web_login_limited` / `web_login_unavailable`.

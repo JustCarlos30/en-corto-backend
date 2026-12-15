@@ -9,9 +9,8 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type BusinessApiAccess,
-  businessSessions,
   createExchangeGate,
-  hashToken,
+  sameOriginGuard,
 } from "./business-access.js";
 import { type ApiDependencies, createApi } from "./index.js";
 
@@ -41,12 +40,6 @@ async function fixture(
   withBusiness = true,
 ) {
   let member = true;
-  const sessions = new Map<
-    string,
-    { operatorId: string; expiresAt: Date; identity?: string }
-  >();
-  /** Vinculaciones activas: sub de Google → operadora. */
-  const identities = new Map<string, string>([["sub-1", "operator-1"]]);
   const auth = {
     reserveExchange: vi.fn(
       async (
@@ -55,38 +48,6 @@ async function fixture(
         _limits: { perPeer: number; perBusiness: number },
       ) => 0,
     ),
-    queueLogin: vi.fn(async () => "queued" as const),
-    claimLogin: vi.fn(async () => null),
-    issueLink: vi.fn(async () => true),
-    exchangeLink: vi.fn(async () => null),
-    session: vi.fn(async (hash: string, now: Date) => {
-      const session = sessions.get(hash);
-      return session && session.expiresAt > now
-        ? {
-            operatorId: session.operatorId,
-            ...(session.identity ? { identity: session.identity } : {}),
-          }
-        : null;
-    }),
-    openSignupSession: vi.fn(
-      async (
-        operatorId: string,
-        hash: string,
-        _now: Date,
-        expiresAt: Date,
-        identity?: string,
-      ) => {
-        sessions.set(hash, {
-          operatorId,
-          expiresAt,
-          ...(identity ? { identity } : {}),
-        });
-        return true;
-      },
-    ),
-    revoke: vi.fn(async (hash: string) => {
-      sessions.delete(hash);
-    }),
   } satisfies BusinessAuthStore;
   const jobs = new Map<string, TemplateJob>();
   const store: TemplateStore = {
@@ -104,7 +65,6 @@ async function fixture(
   const business: BusinessApiAccess = {
     businessId: "configured-business",
     origin,
-    store: auth,
     reserveExchange: createExchangeGate(auth, "synthetic-webhook-secret", {
       perPeer: 2,
       perBusiness: 10,
@@ -140,7 +100,7 @@ async function fixture(
       }),
     ),
     owner: vi.fn<NonNullable<ApiDependencies["webLogin"]>["owner"]>(
-      async (sub) => identities.get(sub) ?? null,
+      async () => null,
     ),
   };
   const deps: ApiDependencies = {
@@ -173,28 +133,14 @@ async function fixture(
     : "encorto-login-preview";
   const callback = (query: string, cookie = `${bindingName}=${loginBinding}`) =>
     request(`/login/callback?${query}`, { headers: cookie ? { cookie } : {} });
-  /** Entra con Google (simulado): start + callback; devuelve la cookie de sesión. */
-  const login = async (headers: Record<string, string> = {}) => {
-    const started = await post("/login/start", {}, headers);
-    expect(started.status).toBe(200);
-    const response = await callback(`state=${state}&code=abc`);
-    expect(response.status).toBe(303);
-    const session = response.headers
-      .getSetCookie()
-      .find((c) => /yacayo-business/.test(c));
-    return session?.split(";")[0] ?? "";
-  };
   return {
     request,
     post,
     callback,
-    login,
     auth,
     business,
     webLogin,
     jobs,
-    sessions,
-    identities,
     removeMember: () => {
       member = false;
     },
@@ -257,15 +203,6 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(api.webLogin.start).not.toHaveBeenCalled();
       expect(api.webLogin.complete).not.toHaveBeenCalled();
       expect(warn.mock.calls).toEqual([["web_login_unavailable"]]);
-      expect(() =>
-        businessSessions(
-          {
-            ...api.business,
-            reserveExchange: undefined,
-          } as unknown as BusinessApiAccess,
-          "preview",
-        ),
-      ).toThrow("Business exchange gate required");
     } finally {
       warn.mockRestore();
     }
@@ -293,7 +230,7 @@ describe("entrar con Google (ADR 0020)", () => {
   it("start requires exact Origin and a strict, small body", async () => {
     const api = await fixture();
     for (const badOrigin of ["", "null", "https://evil.example", `${origin}/`])
-      for (const path of ["/login/start", "/auth/logout"])
+      for (const path of ["/login/start"])
         expect(
           (
             await api.post(
@@ -344,7 +281,7 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.webLogin.start).toHaveBeenLastCalledWith(new Date(at));
   });
 
-  it("callback delivers the one-time code in the fragment and keeps the revocable cookie session", async () => {
+  it("callback delivers the one-time code in the fragment and opens no cookie session (D19)", async () => {
     const api = await fixture();
     const response = await api.callback(`state=${state}&code=abc`);
     expect(response.status).toBe(303);
@@ -353,39 +290,21 @@ describe("entrar con Google (ADR 0020)", () => {
       "default-src 'none'",
     );
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    const cookies = response.headers.getSetCookie();
-    const session = cookies.find((c) => c.startsWith("__Host-yacayo-business"));
-    expect(session).toMatch(
-      /^__Host-yacayo-business=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=28800; Secure$/,
-    );
-    expect(cookies).toContain(
+    expect(response.headers.getSetCookie()).toEqual([
       "__Host-encorto-login=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
-    );
+    ]);
     expect(api.webLogin.complete).toHaveBeenCalledWith(
       state,
       loginBinding,
       "abc",
       new Date(at),
     );
-    const raw = session?.split(";")[0]?.split("=")[1] ?? "";
-    // Solo se guarda el hash de la sesión.
-    expect(api.auth.openSignupSession).toHaveBeenCalledWith(
-      "operator-1",
-      hashToken(raw),
-      new Date(at),
-      new Date("2026-12-07T20:00:00.000Z"),
-      "sub-1",
-    );
-    const cookie = session?.split(";")[0] ?? "";
+    // Ya no existen la sonda ni la salida de la cookie del panel.
+    const cookie = `__Host-yacayo-business=${"a".repeat(43)}`;
     expect(
       (await api.request("/auth/me", { headers: { cookie } })).status,
-    ).toBe(200);
-    // «Salir» la revoca igual que antes.
-    const logout = await api.post("/auth/logout", {}, { cookie });
-    expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
-    expect(
-      (await api.request("/auth/me", { headers: { cookie } })).status,
-    ).toBe(401);
+    ).toBe(404);
+    expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(404);
   });
 
   it.each([
@@ -406,7 +325,6 @@ describe("entrar con Google (ADR 0020)", () => {
           .getSetCookie()
           .some((c) => c.includes("yacayo-business")),
       ).toBe(false);
-      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     },
   );
 
@@ -460,7 +378,7 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(response.headers.get("location")).toBe(okLocation);
       const cookies = response.headers.getSetCookie();
       expect(cookies.some((c) => c.startsWith("__Host-yacayo-business="))).toBe(
-        true,
+        false,
       );
       expect(cookies).toContain(
         "__Host-encorto-login=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
@@ -581,7 +499,6 @@ describe("entrar con Google (ADR 0020)", () => {
           .getSetCookie()
           .some((c) => c.includes("yacayo-business")),
       ).toBe(false);
-      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     });
 
     it("app failures go to encorto://login?error=…, even before the request is found", async () => {
@@ -620,75 +537,19 @@ describe("entrar con Google (ADR 0020)", () => {
       });
       const response = await api.callback(`state=${state}&code=abc`);
       expect(response.headers.get("location")).toBe(okLocation);
-      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     });
   });
 
-  it("if the cookie session cannot open (e.g. E11000), the code still goes; if Google's step throws, error, not a 500", async () => {
+  it("if Google's step throws, the callback goes back with error, not a 500", async () => {
     const api = await fixture();
-    api.auth.openSignupSession.mockRejectedValueOnce(
-      Object.assign(new Error("E11000 duplicate key"), { code: 11000 }),
-    );
-    const error = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const response = await api.callback(`state=${state}&code=abc`);
-      expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe(okLocation);
-      const cookies = response.headers.getSetCookie();
-      expect(cookies.some((c) => c.includes("yacayo-business"))).toBe(false);
-      expect(cookies.join()).toContain("Max-Age=0");
-      api.webLogin.complete.mockRejectedValueOnce(new Error("detalle"));
-      const thrown = await api.callback(`state=${state}&code=abc`);
-      expect(thrown.status).toBe(303);
-      expect(thrown.headers.get("location")).toBe("/app/#login=error");
-    } finally {
-      error.mockRestore();
-    }
+    api.webLogin.complete.mockRejectedValueOnce(new Error("detalle"));
+    const thrown = await api.callback(`state=${state}&code=abc`);
+    expect(thrown.status).toBe(303);
+    expect(thrown.headers.get("location")).toBe("/app/#login=error");
     // El siguiente intento sí entra.
-    expect(await api.login()).toMatch(/yacayo-business=/);
-  });
-
-  it("Desvincular Google or a new link closes the web sessions opened with the old identity", async () => {
-    const api = await fixture();
-    const cookie = await api.login();
-    const me = () => api.request("/auth/me", { headers: { cookie } });
-    expect((await me()).status).toBe(200);
-    // Desvincular: la identidad ya no está activa.
-    api.identities.delete("sub-1");
-    expect((await me()).status).toBe(401);
-    // Volver a vincularla reabre solo si es de la misma operadora.
-    api.identities.set("sub-1", "operator-2");
-    expect((await me()).status).toBe(401);
-    api.identities.set("sub-1", "operator-1");
-    expect((await me()).status).toBe(200);
-    // Una vinculación nueva (otro sub) reemplaza la anterior.
-    api.identities.delete("sub-1");
-    api.identities.set("sub-2", "operator-1");
-    expect((await me()).status).toBe(401);
-    expect(api.webLogin.owner).toHaveBeenCalledWith("sub-1");
-  });
-
-  it("without Google login configured, a session opened with Google is not valid", async () => {
-    const auth = (await fixture()).auth;
-    const sessions = businessSessions(
-      {
-        businessId: "configured-business",
-        origin,
-        store: auth,
-        reserveExchange: async () => 0,
-        hasOperator: () => true,
-        decodeOperator: () => null,
-        chat: {} as BusinessApiAccess["chat"],
-      },
-      "preview",
-    );
-    const opened = await sessions.open("operator-1", new Date(at), "sub-1");
-    const token = opened?.split(";")[0]?.split("=")[1] ?? "";
-    const req = {
-      headers: { cookie: `__Host-yacayo-business=${token}` },
-    } as never;
-    expect(await sessions.operator(req, new Date(at))).toBeNull();
-    expect(await sessions.open("operator-1", new Date(at), "")).toBeNull();
+    expect(
+      (await api.callback(`state=${state}&code=abc`)).headers.get("location"),
+    ).toBe(okLocation);
   });
 
   it("callback requires exactly one binding cookie, state and code; Google errors are failures", async () => {
@@ -712,26 +573,6 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.webLogin.complete).not.toHaveBeenCalled();
   });
 
-  it("rechecks the operator when opening the session and on every protected operation", async () => {
-    const api = await fixture();
-    const cookie = await api.login();
-    api.removeMember();
-    expect(
-      (await api.request("/auth/me", { headers: { cookie } })).status,
-    ).toBe(401);
-    expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
-    // completeGoogleLogin ya revisa la operadora; aquí la cookie tampoco se
-    // abre y el canje de /v1 la vuelve a revisar (D19).
-    const response = await api.callback(`state=${state}&code=abc`);
-    expect(response.headers.get("location")).toBe(okLocation);
-    expect(
-      response.headers
-        .getSetCookie()
-        .some((c) => c.includes("yacayo-business")),
-    ).toBe(false);
-    expect(api.auth.openSignupSession).toHaveBeenCalledOnce();
-  });
-
   it("the magic link is gone: no /acceso page and no exchange", async () => {
     const api = await fixture();
     for (const path of ["/acceso", "/acceso.js", "/acceso.css"])
@@ -739,7 +580,6 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(
       (await api.post("/auth/exchange", { token: linkToken })).status,
     ).toBe(404);
-    expect(api.auth.exchangeLink).not.toHaveBeenCalled();
   });
 
   it("the /alta page is gone: signup only happens in the chat (ADR 0017)", async () => {
@@ -768,7 +608,7 @@ describe("entrar con Google (ADR 0020)", () => {
 
 describe("business portal", () => {
   it.each(["preview", "live"] as const)(
-    "hides operational routes in business %s even with session or bearer, and revokes logout",
+    "hides operational routes in business %s even with a bearer or an old cookie",
     async (mode) => {
       const api = await fixture({
         mode,
@@ -781,8 +621,8 @@ describe("business portal", () => {
             headers: { authorization: "Bearer old-bearer" },
           })
         ).status,
-      ).toBe(401);
-      const cookie = await api.login();
+      ).toBe(404);
+      const cookie = `__Host-yacayo-business=${"a".repeat(43)}`;
       for (const headers of [
         {},
         { authorization: "Bearer old-bearer" },
@@ -809,12 +649,7 @@ describe("business portal", () => {
         }
       }
       expect(api.jobs.size).toBe(0);
-      const headers = { cookie };
-      expect((await api.request("/auth/me", { headers })).status).toBe(200);
       expect((await api.request("/health")).status).toBe(200);
-      const logout = await api.post("/auth/logout", {}, { cookie });
-      expect(logout.status).toBe(200);
-      expect((await api.request("/auth/me", { headers })).status).toBe(401);
     },
   );
 
@@ -870,23 +705,21 @@ describe("business portal", () => {
       "https://example.com/path",
       "ftp://localhost",
     ]) {
+      expect(() => sameOriginGuard(bad, "preview")).toThrow();
       expect(() =>
-        businessSessions({ ...api.business, origin: bad }, "preview"),
+        createApi({
+          store: {} as TemplateStore,
+          mode: "preview",
+          business: { ...api.business, origin: bad },
+        }),
       ).toThrow();
     }
-    expect(() =>
-      businessSessions(
-        { ...api.business, origin: "http://localhost:3000" },
-        "live",
-      ),
-    ).toThrow();
+    expect(() => sameOriginGuard("http://localhost:3000", "live")).toThrow();
     for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
       const fresh = await fixture();
       const preview = await fixture({
         business: { ...fresh.business, origin: `http://${host}:3000` },
       });
-      const cookie = await preview.login({ origin: `http://${host}:3000` });
-      expect(cookie).toMatch(/^yacayo-business-preview=/);
       const started = await preview.post(
         "/login/start",
         {},
@@ -905,73 +738,37 @@ describe("business portal", () => {
   });
 });
 
-describe("OAuth connections (ADR 0015)", () => {
-  const binding = Buffer.alloc(32, 9).toString("base64url");
+describe("OAuth connections (ADR 0015, D8)", () => {
   const connections = () => ({
-    start: vi.fn<NonNullable<ApiDependencies["connections"]>["start"]>(
-      async () => ({
-        url: "https://accounts.google.com/o/oauth2/v2/auth?state=x",
-        binding,
-      }),
-    ),
-    complete: vi.fn<NonNullable<ApiDependencies["connections"]>["complete"]>(
-      async () => "connected",
+    capture: vi.fn<NonNullable<ApiDependencies["connections"]>["capture"]>(
+      async () => null,
     ),
   });
 
-  it("starts only with an operator session (Google login) from the same origin", async () => {
-    const c = connections();
-    const api = await fixture({ connections: c });
+  it("/conectar and POST /oauth/start are gone: connect only with bearer from /v1", async () => {
+    const api = await fixture({ connections: connections() });
     const token = Buffer.alloc(32, 1).toString("base64url");
-    const page = await api.request("/conectar");
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain('href="/portal.css"');
-    expect((await api.post("/oauth/start", { token })).status).toBe(401);
-    const cookie = await api.login();
-    expect(
-      (
-        await api.post(
-          "/oauth/start",
-          { token },
-          { cookie, origin: "https://evil.example" },
-        )
-      ).status,
-    ).toBe(403);
-    expect(c.start).not.toHaveBeenCalled();
-    const ok = await api.post("/oauth/start", { token }, { cookie });
-    expect(ok.status).toBe(200);
-    expect(c.start).toHaveBeenCalledWith(token, "operator-1", new Date(at));
-    expect(ok.headers.get("set-cookie")).toBe(
-      `__Host-encorto-oauth=${binding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
-    );
-    c.start.mockResolvedValueOnce(null);
-    expect((await api.post("/oauth/start", { token }, { cookie })).status).toBe(
-      410,
-    );
+    for (const path of ["/conectar", "/conectar.js"])
+      expect((await api.request(path)).status).toBe(404);
+    expect((await api.post("/oauth/start", { token })).status).toBe(404);
   });
 
-  it("callback requires exactly one binding cookie and always clears it", async () => {
+  it("callback redirects a captured request and otherwise answers 400 without effects", async () => {
     const c = connections();
     const api = await fixture({ connections: c });
-    const callback = (query: string, cookie?: string) =>
-      api.request(`/oauth/callback?${query}`, {
-        headers: cookie ? { cookie } : {},
-      });
-    const missing = await callback(`state=${state}&code=abc`);
+    const missing = await api.request(
+      `/oauth/callback?state=${state}&code=abc`,
+    );
     expect(missing.status).toBe(400);
-    expect(missing.headers.get("set-cookie")).toContain("Max-Age=0");
-    const twice = await callback(
-      `state=${state}&code=abc`,
-      `__Host-encorto-oauth=${binding}; __Host-encorto-oauth=${binding}`,
-    );
-    expect(twice.status).toBe(400);
-    expect(c.complete).not.toHaveBeenCalled();
-    const ok = await callback(
-      `state=${state}&code=abc`,
-      `__Host-encorto-oauth=${binding}`,
-    );
-    expect(ok.status).toBe(200);
-    expect(await ok.text()).toContain("solo agenda citas que apruebes");
+    expect(missing.headers.get("set-cookie")).toBeNull();
+    expect(await missing.text()).toContain("No se conectó");
+    expect(c.capture).toHaveBeenCalledWith(state, "abc", new Date(at));
+    c.capture.mockResolvedValueOnce("/app/#conexion=autorizado");
+    const ok = await api.request(`/oauth/callback?state=${state}&code=abc`);
+    expect(ok.status).toBe(303);
+    expect(ok.headers.get("location")).toBe("/app/#conexion=autorizado");
+    await api.request(`/oauth/callback?state=${state}&error=access_denied`);
+    expect(c.capture).toHaveBeenLastCalledWith(state, null, new Date(at));
   });
 
   it("is unavailable without business configuration", () => {
@@ -997,7 +794,6 @@ describe("WhatsApp solo para pacientes", () => {
     });
     const response = await api.post("/webhooks/kapso", {});
     expect(await response.json()).toEqual({ status: "queued" });
-    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     expect(api.business.chat.enqueue).toHaveBeenCalledWith(
       {
         operatorId: "operator-1",
@@ -1007,7 +803,6 @@ describe("WhatsApp solo para pacientes", () => {
       },
       new Date(at),
     );
-    expect(api.sessions.size).toBe(0);
   });
 
   it("texto, comandos y medios de una operadora se encolan sin la operación", async () => {
@@ -1051,7 +846,6 @@ describe("WhatsApp solo para pacientes", () => {
         new Date(at),
       );
     }
-    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
   });
 
   it("el XML del CEP ya no conserva su operación: de nadie (D16)", async () => {
