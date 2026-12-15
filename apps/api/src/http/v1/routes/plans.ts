@@ -12,6 +12,7 @@ import {
   type EventOutbox,
   getAppPlan,
   listAppPlans,
+  type PatientWindow,
   type PaymentStore,
   type PlanRecord,
   proposeAppPlan,
@@ -36,6 +37,12 @@ export type PlansDeps = {
    * los pasos `Evento` se rechazan (como en el asistente sin calendario).
    */
   calendar?(businessId: string, operatorId: string): Promise<boolean>;
+  /**
+   * Ventana de WhatsApp con los pacientes del consultorio (último mensaje
+   * entrante). Sin esto, los pasos `Mensaje` se rechazan con 422: los
+   * mensajes a pacientes no están activados.
+   */
+  messages?(businessId: string): Promise<PatientWindow>;
   /**
    * Cuánto espera `approve` a que el worker ejecute los pasos antes de
    * responder (ms, por omisión 4000). Lo que no alcance sale `pending`.
@@ -140,6 +147,9 @@ export const createPlan = operation<"operator">({
       (await deps
         .calendar?.(ctx.caller.businessId, ctx.caller.operatorId)
         .catch(() => false)) ?? false;
+    const messages = await deps
+      .messages?.(ctx.caller.businessId)
+      .catch(() => undefined);
     const result = await proposeAppPlan({
       assistant,
       store,
@@ -148,6 +158,7 @@ export const createPlan = operation<"operator">({
       operatorId: ctx.caller.operatorId,
       steps,
       calendar,
+      ...(messages ? { messages } : {}),
       now: () => ctx.clock.date(),
       ...(deps.id ? { id: deps.id } : {}),
     });

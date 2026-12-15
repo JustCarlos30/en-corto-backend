@@ -26,8 +26,23 @@ export type PlanStep =
       };
       summary: string;
     }
-  /** Cambio de horario que pidió el paciente (flujo de cita). */
+  /**
+   * Cambio de horario: lo pide el paciente (flujo de cita) o la operadora con
+   * `Mover <id> | <fecha>` sobre una cita con cambio pedido.
+   */
   | { n: number; kind: "move"; chargeId: string; at: string; summary: string }
+  /**
+   * Texto libre de la operadora a un paciente con consentimiento, solo con la
+   * ventana de 24 h de WhatsApp abierta (`Mensaje <teléfono> | <texto>`).
+   */
+  | {
+      n: number;
+      kind: "message";
+      phone: string;
+      alias: string;
+      text: string;
+      summary: string;
+    }
   | { n: number; kind: "remind"; id: string; at: string; summary: string }
   | {
       n: number;

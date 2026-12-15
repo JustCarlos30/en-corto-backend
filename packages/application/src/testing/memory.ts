@@ -509,6 +509,29 @@ export function memoryPayments(
           ? "pending"
           : (result.status as Charge["status"]);
     },
+    async optOut(phone: string) {
+      for (const [i, p] of patientRows.entries())
+        if (p.phone === phone)
+          patientRows[i] = { ...p, consent: false, reminders: false };
+    },
+    // Como Mongo: solo una cita en `moving` y sin cancelar.
+    async reschedule(id: string, at: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.flow?.step === "moving" &&
+          x.attendance !== "cancelled",
+      );
+      if (!c?.flow) return null;
+      c.appointmentAt = at;
+      c.attendance = "scheduled";
+      c.flow = {
+        step: c.status === "verified" ? "paid" : "offer",
+        updatedAt: now.toISOString(),
+        reminded: false,
+      };
+      return { ...c };
+    },
     async attendance(id: string, value: Charge["attendance"]) {
       const c = charges.find((x) => x.id === id);
       if (!c) return false;
