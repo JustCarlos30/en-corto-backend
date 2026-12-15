@@ -209,6 +209,29 @@ describe("v1 auth", () => {
     );
   });
 
+  it("un TRUST_PROXY_HOPS que no corresponde no bloquea en silencio: deja línea en el log", async () => {
+    const f = await fixture({ hops: 2 });
+    // Solo el ALB delante (1 entrada): con 2 saltos cae a la IP del socket.
+    // El primer tope que se consulta es otp.ip.
+    f.limiter.mockResolvedValueOnce(3600);
+    const limited = await f.call("/auth/otp", {
+      method: "POST",
+      body: { phone: "5599990000" },
+      headers: { "x-forwarded-for": "203.0.113.7" },
+    });
+    expect(limited.status).toBe(429);
+    const lines = f.log.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^TRUST_PROXY_HOPS=2, pero la petición trae 1 /),
+    );
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /^Tope por IP de códigos alcanzado \(otp\.ip, 20\/h\) con TRUST_PROXY_HOPS=2/,
+      ),
+    );
+    expect(lines.join("\n")).not.toContain("203.0.113.7");
+  });
+
   it("una operadora fija entra con el código de preview", async () => {
     const f = await fixture();
     const pair = await f.login("5599990000");

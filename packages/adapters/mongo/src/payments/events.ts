@@ -63,8 +63,8 @@ export function eventOperations({
         transactionId: event.transactionId,
       });
       if (byTransaction) return byTransaction;
-      return event.chargeId
-        ? charges.findOne({
+      const byChargeId = event.chargeId
+        ? await charges.findOne({
             ...scope,
             _id: key(event.chargeId),
             approvedAt: { $type: "string" },
@@ -77,6 +77,19 @@ export function eventOperations({
                 transactionId: { $exists: false },
               },
             ],
+          })
+        : null;
+      if (byChargeId) return byChargeId;
+      // QR sin metadata de vuelta: el IDC firmado contra el que guardamos al
+      // crear el QR. Solo un QR aún sin pago; paymentMatches exige lo demás.
+      return event.codiQrId
+        ? charges.findOne({
+            ...scope,
+            payMethod: "qr",
+            codiId: event.codiQrId,
+            approvedAt: { $type: "string" },
+            status: { $in: ["pending", "expired"] },
+            transactionId: { $exists: false },
           })
         : null;
     },

@@ -29,6 +29,21 @@ export function paymentMatches(
     // Si se perdió la respuesta de creación, solo recuperar con correlación
     // firmada y confirmada activamente por el proveedor.
     (!!charge.transactionId ||
-      (event.chargeId === charge.id && tx.chargeId === charge.id))
+      (event.chargeId === charge.id && tx.chargeId === charge.id) ||
+      qrCorrelates(charge, event))
+  );
+}
+
+/**
+ * QR sin metadata de vuelta: el IDC que pey firmó en el webhook es el mismo que
+ * pey nos devolvió al crear el QR y guardamos en `codiId`. El resto de la regla
+ * (consulta PAID, tipo API_CODI_QR, monto e id de transacción) no cambia.
+ */
+function qrCorrelates(charge: Charge, event: PaymentEvent): boolean {
+  return (
+    charge.payMethod === "qr" &&
+    typeof charge.codiId === "string" &&
+    charge.codiId.length > 0 &&
+    event.codiQrId === charge.codiId
   );
 }

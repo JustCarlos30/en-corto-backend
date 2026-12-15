@@ -13,9 +13,9 @@ export function readApiV1(env: Env): boolean {
 }
 
 /**
- * TRUST_PROXY_HOPS: proxies de confianza delante del api (0 en local, 1 detrás
- * del ALB de AWS). Define la IP del cliente para los topes por IP. Por
- * omisión 0 (= `remoteAddress`, como hoy).
+ * TRUST_PROXY_HOPS: proxies de confianza delante del api (0 en local, 2 en
+ * producción: CloudFront + ALB). Define la IP del cliente para los topes por
+ * IP. Por omisión 0 (= `remoteAddress`).
  */
 export function readTrustProxyHops(env: Env): number {
   return integer(env, "TRUST_PROXY_HOPS", 0, 0, 5);

@@ -41,6 +41,7 @@ import {
   paymentNoticePorts,
 } from "./compose/notifications.js";
 import { chargeUpdatedPublisher } from "./compose/plans.js";
+import { v1StoresReady } from "./compose/v1-stores.js";
 import { type ConnectionFlows, createConnectionFlows } from "./connections.js";
 import { runWorker } from "./index.js";
 import { createPaymentFlows } from "./payments/flows.js";
@@ -134,7 +135,7 @@ function paymentFlows(
 async function main() {
   const cfg = readWorkerConfig(process.env);
   // API v1 (app y dashboard): sin API_V1=on no se lee ni corre nada nuevo.
-  const v1 = readWorkerV1Config(process.env);
+  const v1Config = readWorkerV1Config(process.env);
   // Registro de la CLABE en pey (BANK_REGISTRATION, por omisión apagado).
   const bankConfig = readBankRegistration(process.env, cfg.mode);
   const controller = new AbortController();
@@ -144,6 +145,12 @@ async function main() {
   const business = cfg.business;
   const mongo = await connectTemplateStore(cfg.mongoUri, business);
   try {
+    // Si las colecciones de v1 no abren, sus tareas quedan apagadas (con una
+    // línea de error) y los cobros siguen; ver compose/v1-stores.ts.
+    const v1 =
+      v1Config && (!business || (await v1StoresReady(mongo)))
+        ? v1Config
+        : undefined;
     const sender =
       cfg.mode === "live" && cfg.kapso
         ? createKapsoTemplateSender(cfg.kapso)
@@ -157,7 +164,7 @@ async function main() {
       : undefined;
     const chat = business && (await mongo.openOperatorChatStore());
     // Con API_V1=on, un mismo teléfono (52…/521…) da un solo operatorId.
-    const canonical = Boolean(v1);
+    const canonical = Boolean(v1Config);
     const directory =
       business &&
       operatorDirectory(

@@ -29,8 +29,8 @@ export interface TestReplyReceiver {
 
 export interface ApiDependencies {
   /**
-   * Proxies de confianza delante del api (TRUST_PROXY_HOPS): 0 en local, 1
-   * detrás del ALB de AWS. Define la IP del cliente para los topes por IP.
+   * Proxies de confianza delante del api (TRUST_PROXY_HOPS): 0 en local, 2
+   * en producción (CloudFront + ALB). Define la IP del cliente para los topes.
    */
   trustProxyHops?: number;
   store: TemplateStore;
@@ -113,6 +113,11 @@ export interface ApiDependencies {
    * esto, /v1 no se monta. Con `business`, también acepta la cookie del panel.
    */
   v1?: V1Dependencies;
+  /**
+   * API_V1=on pero la composición de /v1 falló al arrancar (p. ej. permisos de
+   * Mongo en sus colecciones): /v1 responde 503 en vez de tumbar el api.
+   */
+  v1Unavailable?: boolean;
   /** Flujo de cita: mensajes de pacientes con una cita abierta. */
   patients?: {
     decode(
