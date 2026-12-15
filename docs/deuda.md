@@ -41,7 +41,8 @@ No se borró ningún dato ni hay migraciones destructivas.
 | --- | --- |
 | `operator_chat_commands` | Sigue en uso: mensajes al número (respuesta «la app está en…» y CEP) y la cola del chat de la app (`channel: "app"`). Los documentos viejos con texto u operación se purgan solos (`purgeAt`) |
 | `business_auth_requests` | Sigue en uso: sesiones de cookie de Entrar con Google. Ya no se crean sesiones por «Entrar» de WhatsApp |
-| `web_login_requests` | Se siguen creando solicitudes de vínculo de Google, pero nadie las confirma (ver deuda): vencen solas |
+| `web_login_requests` | Sigue en uso: `state`/PKCE de Entrar con Google y los enlaces de `/vincular` (TTL corto) |
+| `web_identities` | Sigue en uso para las identidades activas. Ya no se crean vinculaciones `pending`; las que hubiera de antes vencen solas (`expiresAt`) |
 | Variable `OPERATOR_WHATSAPP` | Ya no se lee (no estaba en `en-corto-infra`) |
 | Variable `BUSINESS_CHAT_PHONE` | Ya no se lee; la sigue pasando `en-corto-infra/aws/runtime/environment.tf` y el `compose.yaml` del padre. Se puede quitar de ahí |
 
@@ -64,7 +65,8 @@ Severidad: **alta** (puede fallarle a alguien en producción), **media**
 
 | Qué | Dónde | Severidad | Arreglo sugerido |
 | --- | --- | --- | --- |
-| No hay forma de confirmar un vínculo nuevo de Google: la confirmación era por WhatsApp. Solo entran con Google las identidades ya vinculadas; el dashboard sigue mostrando «Te escribimos por WhatsApp» (`revisa-whatsapp`) | `packages/application/src/use-cases/web-login.ts`, `apps/api/src/login-page.ts`, dashboard `src/auth/google.ts` | alta | Confirmar el vínculo en `/v1` (evento + aprobar desde la app con sesión OTP) |
+| Pendiente: vincular Google desde una sesión con código. Hoy solo entran con Google las identidades ya vinculadas; una nueva vuelve a `/app/#login=no-vinculada` sin dejar nada pendiente. No existe en `/v1` una vía autenticada para vincular (Ajustes) | `packages/application/src/use-cases/web-login.ts` (`completeGoogleLogin`), `apps/api/src/http/routes/login.ts` | media | Endpoint en `/v1` (sesión OTP) que arranque el vínculo y lo cierre al volver de Google |
+| El asistente de la app todavía ofrece «Vincular Google» y da un enlace a `/vincular` que ya no puede vincular una cuenta nueva; `WebLoginStore.propose`, `claimPrompt` y `answer` quedan sin uso en producción | `apps/worker/src/main.ts` (`linkGoogle`), `packages/application/src/use-cases/plan-from-message.ts:246`, `packages/adapters/mongo/src/web-login/store.ts` | baja | Quitar la herramienta del asistente o apuntarla al endpoint nuevo; luego borrar esos métodos |
 | Adjuntar CEP solo por WhatsApp y solo con cookie de Google vigente; con sesión de la app (OTP) no basta | `apps/api/src/http/routes/kapso-webhook.ts`, `packages/application/src/use-cases/process-next-operator-command.ts` | media | Endpoint de evidencia en `/v1` |
 | El e2e del repo padre (`node scripts/e2e/run.mjs --all`) usa «Entrar», «Salir», «Recordatorio», «Confirmación», «Uso» y cobros por el chat de WhatsApp; `testing/e2e/business-access.mjs` lleva la única cobertura e2e de pagos, webhook de pey, conciliación, «¡Ya cayó!» y BAJA | `en-corto/testing/e2e/business-access.mjs`, `support/operator-chat.mjs`, `scripts/e2e/run.mjs` | alta (bloquea el merge) | Reescribir esos flujos sobre `/v1` (planes `chargeNew`, `move`, `message`) y probar la respuesta «la app está en…» |
 | Los `timeoutMS` de las colecciones no hacen nada: el driver `mongodb@7` avisa «timeoutMS is a deprecated option: timeoutMS has no effect» | `packages/adapters/mongo/src/**` (unas 110 apariciones, p. ej. `app/limiter.ts:30`, `chat/history.ts:34`) | media | Quitar la opción o pasar a `maxTimeMS`/timeouts del cliente, y probar que las consultas lentas sí se cortan |

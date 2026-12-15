@@ -388,9 +388,12 @@ describe("entrar con Google (ADR 0020)", () => {
     const first = await link();
     const second = await link();
     expect(await roundTrip(s, google(), { token: first })).toBeNull();
+    // Una identidad nueva no queda pendiente: no hay quién confirme el vínculo.
     expect((await roundTrip(s, google(), { token: second }))?.kind).toBe(
-      "pending",
+      "unlinked",
     );
+    expect(s.store.propose).not.toHaveBeenCalled();
+    expect(s.identities.some((i) => i.status === "pending")).toBe(false);
   });
 
   it("una identidad de otra operadora no se puede vincular; la propia abre sesión", async () => {

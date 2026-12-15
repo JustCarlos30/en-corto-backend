@@ -1,6 +1,7 @@
 // Entrar a la web con Google (ADR 0020): OpenID Connect con PKCE, state y
-// nonce, e identidades ligadas a la operadora solo con su Sí por WhatsApp.
-import { createHash, randomBytes, randomInt } from "node:crypto";
+// nonce. Solo entran identidades ya vinculadas: la confirmación de un vínculo
+// nuevo era por WhatsApp y ya no existe (docs/deuda.md).
+import { createHash, randomBytes } from "node:crypto";
 import {
   type GoogleLoginProvider,
   WEB_LINK_MS,
@@ -134,11 +135,9 @@ export type GoogleLoginResult =
    */
   | { kind: "session"; operatorId: string; identity: string }
   /**
-   * Vinculación pendiente de su Sí por WhatsApp. `code` se muestra en su
-   * pantalla y se repite en la confirmación: si no coincide, no es suya.
+   * Esa cuenta de Google no está vinculada (también desde un enlace de
+   * «Vincular Google»): no se crea ninguna vinculación pendiente.
    */
-  | { kind: "pending"; code: string }
-  /** Esa cuenta de Google no está vinculada. */
   | { kind: "unlinked" }
   /** Esa cuenta de Google ya es de otra operadora. */
   | { kind: "taken" }
@@ -186,27 +185,11 @@ export async function completeGoogleLogin(d: {
   });
   if (identity === "unverified") return { kind: "unverified" };
   if (!identity) return { kind: "failed" };
-  if (pending.operatorId) {
-    const code = String(randomInt(0, 10_000)).padStart(4, "0");
-    const proposed = await d.store.propose(
-      {
-        operatorId: pending.operatorId,
-        sub: identity.sub,
-        email: identity.email,
-        code,
-        expiresAt: new Date(d.now.getTime() + WEB_LINK_MS),
-      },
-      d.now,
-    );
-    if (proposed === "taken") return { kind: "taken" };
-    if (proposed === "pending") return { kind: "pending", code };
-    return {
-      kind: "session",
-      operatorId: pending.operatorId,
-      identity: identity.sub,
-    };
-  }
   const operatorId = await d.store.activeOperator(identity.sub);
+  // Desde un enlace de «Vincular Google»: entra si ya es suya; si es de otra,
+  // `taken`. Nunca se propone un vínculo nuevo (no hay quién lo confirme).
+  if (pending.operatorId && operatorId && operatorId !== pending.operatorId)
+    return { kind: "taken" };
   return operatorId && d.hasOperator(operatorId)
     ? { kind: "session", operatorId, identity: identity.sub }
     : { kind: "unlinked" };

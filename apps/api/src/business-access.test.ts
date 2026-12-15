@@ -399,8 +399,7 @@ describe("entrar con Google (ADR 0020)", () => {
   });
 
   it.each([
-    ["pending", "revisa-whatsapp"],
-    ["unlinked", "sin-vincular"],
+    ["unlinked", "no-vinculada"],
     ["taken", "ya-vinculada"],
     ["unverified", "sin-verificar"],
     ["rejected", "vencido"],
@@ -409,9 +408,7 @@ describe("entrar con Google (ADR 0020)", () => {
     "callback without a session (%s) explains it and sets no session",
     async (kind, outcome) => {
       const api = await fixture();
-      api.webLogin.complete.mockResolvedValueOnce(
-        kind === "pending" ? { kind, code: "nope" } : { kind },
-      );
+      api.webLogin.complete.mockResolvedValueOnce({ kind });
       const response = await api.callback(`state=${state}&code=abc`);
       expect(response.headers.get("location")).toBe(`/app/#login=${outcome}`);
       expect(
@@ -422,19 +419,6 @@ describe("entrar con Google (ADR 0020)", () => {
       expect(api.auth.openSignupSession).not.toHaveBeenCalled();
     },
   );
-
-  it("a pending link shows its short code on the panel, the same one WhatsApp repeats", async () => {
-    const api = await fixture();
-    api.webLogin.complete.mockResolvedValueOnce({
-      kind: "pending",
-      code: "0427",
-    });
-    const response = await api.callback(`state=${state}&code=abc`);
-    expect(response.headers.get("location")).toBe(
-      "/app/#login=revisa-whatsapp&codigo=0427",
-    );
-    expect(api.auth.openSignupSession).not.toHaveBeenCalled();
-  });
 
   describe("volver al dashboard (/app/)", () => {
     const back = "__Secure-encorto-login-return";
@@ -499,20 +483,12 @@ describe("entrar con Google (ADR 0020)", () => {
 
     it("callback failures go to /app/#login=…", async () => {
       const api = await fixture();
-      api.webLogin.complete.mockResolvedValueOnce({
-        kind: "pending",
-        code: "0427",
-      });
-      const pending = await api.callback(`state=${state}&code=abc`, withBack());
-      expect(pending.headers.get("location")).toBe(
-        "/app/#login=revisa-whatsapp&codigo=0427",
-      );
       api.webLogin.complete.mockResolvedValueOnce({ kind: "unlinked" });
       const unlinked = await api.callback(
         `state=${state}&code=abc`,
         withBack(),
       );
-      expect(unlinked.headers.get("location")).toBe("/app/#login=sin-vincular");
+      expect(unlinked.headers.get("location")).toBe("/app/#login=no-vinculada");
       const denied = await api.callback("error=access_denied", withBack());
       expect(denied.headers.get("location")).toBe("/app/#login=error");
       vi.mocked(api.auth.reserveExchange).mockResolvedValueOnce(60);
@@ -628,7 +604,7 @@ describe("entrar con Google (ADR 0020)", () => {
     ).toBe(401);
     expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
     const response = await api.callback(`state=${state}&code=abc`);
-    expect(response.headers.get("location")).toBe("/app/#login=sin-vincular");
+    expect(response.headers.get("location")).toBe("/app/#login=no-vinculada");
     expect(api.auth.openSignupSession).toHaveBeenCalledOnce();
   });
 

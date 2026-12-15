@@ -22,8 +22,8 @@ const START_BODY_LIMIT = 256;
 
 /** Lo que el dashboard muestra al volver de Google (`/app/#login=…`). */
 const OUTCOME: Record<Exclude<GoogleLoginResult["kind"], "session">, string> = {
-  pending: "revisa-whatsapp",
-  unlinked: "sin-vincular",
+  // Sin vínculo: el dashboard pide entrar con teléfono y código.
+  unlinked: "no-vinculada",
   taken: "ya-vinculada",
   unverified: "sin-verificar",
   rejected: "vencido",
@@ -185,13 +185,7 @@ export function loginRoute(
           ? await login.complete(state, bound[0] ?? "", code, at)
           : { kind: query.has("error") ? "failed" : "rejected" };
       if (result.kind !== "session") {
-        // El código de la vinculación pendiente se muestra en su pantalla y
-        // se repite en la confirmación de WhatsApp.
-        const code =
-          result.kind === "pending" && /^\d{4}$/.test(result.code)
-            ? `&codigo=${result.code}`
-            : "";
-        redirect(res, `${fail(OUTCOME[result.kind])}${code}`, clear);
+        redirect(res, fail(OUTCOME[result.kind]), clear);
         return true;
       }
       // La operadora se revalida al abrir la sesión (fija o cuenta activa).
@@ -211,7 +205,7 @@ export function loginRoute(
       }
       redirect(
         res,
-        session ? home : fail("sin-vincular"),
+        session ? home : fail(OUTCOME.unlinked),
         session ? [session, ...clear] : clear,
       );
       return true;
