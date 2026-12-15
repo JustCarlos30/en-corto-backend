@@ -238,6 +238,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 ...(move ? { move } : {}),
                 moveByOperator: moveByOperatorStep,
                 ...(message ? { message } : {}),
+                ...(ports.setDeposit ? { setDeposit: ports.setDeposit } : {}),
                 converse: (text) =>
                   interpret({ kind: "proposal", text }, task, allowed),
               }),
@@ -273,6 +274,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ...(move ? { move } : {}),
           moveByOperator: moveByOperatorStep,
           ...(message ? { message } : {}),
+          ...(ports.setDeposit ? { setDeposit: ports.setDeposit } : {}),
           ...(ports.chargeUpdated ? { after: ports.chargeUpdated } : {}),
           ...(ports.events
             ? {

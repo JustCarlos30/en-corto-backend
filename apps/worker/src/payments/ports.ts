@@ -4,6 +4,7 @@ import type {
   BusinessFactsReader,
   Charge,
   ChargeRequestWorker,
+  DepositHabit,
   Operation,
   PatientSender,
   PatientWindow,
@@ -60,6 +61,8 @@ export interface PaymentPorts {
   // Precio, anticipo y tipo del negocio (perfil del alta). Solo cuentas
   // propias; las fijas no tienen perfil.
   business?: BusinessFactsReader;
+  /** Anticipo habitual de la cuenta tras un `Recuerda Anticipo | …` (D27). */
+  setDeposit?: (habit: DepositHabit, operatorId: string) => Promise<string>;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

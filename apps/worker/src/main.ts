@@ -13,6 +13,7 @@ import type { ChatTask } from "@encorto/application";
 import {
   businessFactsOf,
   createOperatorRegistry,
+  type DepositHabit,
   errorTag,
   googleOperatorId,
   operatorPointer,
@@ -20,6 +21,7 @@ import {
   POINTER_WINDOW_MS,
   rateLimitedLog,
   type SoulReader,
+  saveDepositHabit,
   strangerPointer,
 } from "@encorto/application";
 import {
@@ -203,6 +205,12 @@ async function main() {
         ?.profile;
       return profile ? businessFactsOf(profile) : null;
     };
+    // `Recuerda Anticipo | …` aprobado: el worker deja ese anticipo como el
+    // habitual de la cuenta (solo `profile.depositMinor/depositPercent`, D27).
+    const depositOf = accounts
+      ? (habit: DepositHabit, operatorId: string) =>
+          saveDepositHabit(accounts, operatorId, habit, new Date())
+      : undefined;
     const reply =
       business &&
       createOperatorReply({
@@ -312,6 +320,7 @@ async function main() {
               // Alma del equipo (D18): el worker solo lee business_soul.
               soul: soulReader(await mongo.openBusinessSoul()),
               business: businessOf,
+              ...(depositOf ? { setDeposit: depositOf } : {}),
             },
             clinicOf,
             Boolean(patientInbox),
@@ -363,6 +372,7 @@ async function main() {
               patientWindow: mongo.patientWindow(businessId),
               soul: soulReader(await stores.openBusinessSoul()),
               business: businessOf,
+              ...(depositOf ? { setDeposit: depositOf } : {}),
             },
             clinicOf,
             Boolean(patientInbox),

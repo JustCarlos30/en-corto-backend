@@ -33,9 +33,12 @@ import {
   type BusinessFactsReader,
   businessForPrompt,
   defaultDeposit,
+  hasDeposit,
+  noDepositHint,
 } from "./business-facts.js";
 import { appText, stepNumber } from "./conversation.js";
 import { operatorMoveProblem } from "./operator-move.js";
+import { appointmentPast, pastQuestion } from "./past-appointment.js";
 import { messageRecipient } from "./patient-message.js";
 import { loadSoul, SOUL_GUIDE, soulForPrompt } from "./soul.js";
 
@@ -121,7 +124,7 @@ export async function planFromMessage(
     ...(soul ? { soul: soulForPrompt(soul) } : {}),
     ...(history.length > 0 ? { history } : {}),
     ...(pending.length > 0
-      ? { pending: pending.map((s) => `${s.n}. ${s.summary}`) }
+      ? { pending: await Promise.all(pending.map((s) => pendingLine(d, s))) }
       : {}),
     ...(d.image ? { image: d.image } : {}),
     now: d.now(),
@@ -136,11 +139,28 @@ export async function planFromMessage(
   const prefix = d.simulated ? "SIMULACIÓN. " : "";
   const reply = clip(result.reply.trim(), 320);
 
+  // Sin anticipo conocido (ni en el alta ni en memoria): el primer cobro sin
+  // anticipo lo avisa (D27). Es el respaldo: el anticipo se pide en el alta.
+  const remembered =
+    !hasDeposit(facts) &&
+    (await Promise.resolve()
+      .then(() => d.assistant.recall())
+      .then((all) =>
+        all.some((f) => /anticipo/i.test(`${f.subject} ${f.fact}`)),
+      )
+      .catch(() => true));
   const draft = await buildPlanSteps(
-    { ...d, calendar: Boolean(d.calendar), facts },
+    {
+      ...d,
+      calendar: Boolean(d.calendar),
+      facts,
+      ...(!hasDeposit(facts) && !remembered
+        ? { depositHint: noDepositHint(facts) }
+        : {}),
+    },
     result.steps,
   );
-  const { steps, missing, chargeProblem, link } = draft;
+  const { steps, missing, chargeProblem, link, depositHint } = draft;
   const discarded = draft.rejected.length + draft.overflow;
 
   const missingText =
@@ -178,11 +198,46 @@ export async function planFromMessage(
   // Chat de la app: el plan va como tarjeta con botones (`planId`). Se deja
   // la lista numerada (contexto del modelo en el siguiente turno; la app
   // móvil la oculta) y no se piden «Sí»/«No» ni «Aprobar 1,3» por texto.
+  // El aviso «Sin anticipo…» va una vez en la respuesta (la tarjeta ya lo
+  // lleva en su paso): se quita de la línea de la lista.
+  const said = depositHint
+    ? `${reply ? `${reply} ` : ""}${depositHint}`
+    : reply;
   return appText(
-    `${prefix}${reply ? `${reply}\n\n` : ""}${steps
-      .map((s) => `${stepNumber(s.n)} ${s.summary}`)
+    `${prefix}${said ? `${said}\n\n` : ""}${steps
+      .map(
+        (s) =>
+          `${stepNumber(s.n)} ${depositHint ? s.summary.replace(` · ${depositHint}`, "") : s.summary}`,
+      )
       .join("\n")}${note}${attests}${linkText}`,
   );
+}
+
+/**
+ * Un paso del plan pendiente como lo ve el modelo. Un cobro lleva además su
+ * `Cobrar` exacto, para que una corrección («el anticipo es de 200») lo
+ * vuelva a proponer igual con el anticipo, sin adivinar fecha ni teléfono.
+ */
+async function pendingLine(
+  d: Pick<AssistantDeps, "store">,
+  s: PlanStep,
+): Promise<string> {
+  const line = `${s.n}. ${s.summary}`;
+  const cobrar = (e: {
+    query: string;
+    amountMinor: number;
+    appointmentAt: string;
+    concept: string;
+    depositMinor?: number | undefined;
+    pastOk?: true | undefined;
+  }) =>
+    ` → Cobrar ${e.query} | ${formatPesos(e.amountMinor)} | ${e.appointmentAt} | ${e.concept}${e.depositMinor ? ` | anticipo ${formatPesos(e.depositMinor)}` : ""}${e.pastOk ? " | ya pasó" : ""}`;
+  if (s.kind === "chargeNew") return `${line}${cobrar(s.entry)}`;
+  if (s.kind !== "charge") return line;
+  const c = await d.store.get(s.chargeId).catch(() => null);
+  return c
+    ? `${line}${cobrar({ ...c, query: c.patient.phone, pastOk: s.pastOk })}`
+    : line;
 }
 
 /** Plan armado a partir de los `steps` propuestos, antes de guardarlo. */
@@ -197,6 +252,11 @@ export type PlanDraft = {
   chargeProblem: string;
   /** Enlaces de un uso que el sistema manda a la propia operadora. */
   link: string;
+  /**
+   * Aviso «Sin anticipo…» que quedó en el resumen de un cobro (D27), o "".
+   * El asistente lo repite una vez en su respuesta.
+   */
+  depositHint: string;
 };
 
 /** Dependencias para validar pasos; no envían nada ni escriben fuera de borradores. */
@@ -225,6 +285,12 @@ export type PlanBuildDeps = Pick<
    * rechazan: los mensajes a pacientes no están activados.
    */
   messages?: PatientWindow;
+  /**
+   * Aviso para un cobro sin anticipo cuando el negocio no tiene anticipo
+   * conocido (ni en el alta ni en memoria; D27). Va una sola vez, en el
+   * resumen del primer cobro sin anticipo. Sin esto no se avisa (formularios).
+   */
+  depositHint?: string;
 };
 
 const INVALID = "formato inválido o paso no permitido";
@@ -290,13 +356,7 @@ export async function buildPlanSteps(
     if (op?.kind === "connect" && d.connect) {
       if (!link) link = await d.connect(op.provider);
     } else if (op?.kind === "drafts")
-      entries.push(
-        ...op.entries.map((e) => {
-          const deposit =
-            e.depositMinor ?? defaultDeposit(d.facts, e.amountMinor);
-          return deposit === undefined ? e : { ...e, depositMinor: deposit };
-        }),
-      );
+      entries.push(...op.entries.map((e) => withDeposit(e, d.facts)));
     else if (op?.kind === "remind" && Date.parse(op.at) > d.now().getTime())
       others.push({
         n: 0,
@@ -399,6 +459,12 @@ export async function buildPlanSteps(
     overflow += entries.length - MAX_DRAFTS;
     entries.length = MAX_DRAFTS;
   }
+  // Una cita que ya pasó no se cobra en silencio (D27): va a «Me falta» con la
+  // pregunta, salvo que ella lo haya confirmado (`| ya pasó`).
+  const held = await holdPast(d, entries);
+  entries.splice(0, entries.length, ...held.keep);
+  // Cobros sin anticipo: el primero lleva el aviso «Sin anticipo…».
+  const bare = new Set<PlanStep>();
 
   // Un cobro a alguien que se da de alta en este mismo plan se prepara al
   // aprobar, después del alta: así basta un solo «Sí».
@@ -420,12 +486,14 @@ export async function buildPlanSteps(
             e.query.replace(/\D/g, "").slice(-10) === p.phone ||
             normalize(e.query) === normalize(p.alias),
         )?.alias ?? e.query;
-      return {
+      const step: PlanStep = {
         n: 0,
         kind: "chargeNew",
         entry: { ...e, query: e.query },
-        summary: `💸 *$${formatPesos(e.amountMinor)}* a *${alias}* (tras el alta) · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
+        summary: `💸 *$${formatPesos(e.amountMinor)}* a *${alias}* (tras el alta)${depositLabel(e)} · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
       };
+      if (!e.depositMinor) bare.add(step);
+      return step;
     });
   // Reintento de una cita que ya tiene cobro vivo sin pagar (D24): no se
   // prepara otro; se reofrece el existente (o se le recuerda el pago).
@@ -448,14 +516,17 @@ export async function buildPlanSteps(
     if ("error" in found) chargeProblem = found.error;
     else {
       missing = found.skipped;
-      for (const { i: _, patient, ...e } of found.resolved)
-        steps.push({
+      for (const { i: _, patient, ...e } of found.resolved) {
+        const step: PlanStep = {
           n: 0,
           kind: "chargeNew",
           // El teléfono resuelve al mismo paciente sin ambigüedad al ejecutar.
           entry: { ...e, query: patient.phone },
-          summary: `💸 *$${formatPesos(e.amountMinor)}* a *${patient.alias}* · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
-        });
+          summary: `💸 *$${formatPesos(e.amountMinor)}* a *${patient.alias}*${depositLabel(e)} · ${formatWhen(e.appointmentAt)} · ${e.concept}`,
+        };
+        if (!e.depositMinor) bare.add(step);
+        steps.push(step);
+      }
     }
   } else if (known.length > 0) {
     // Parcial: los que sí se pueden cobrar entran al plan; a los demás se les
@@ -471,23 +542,106 @@ export async function buildPlanSteps(
     if ("error" in prepared) chargeProblem = prepared.error;
     else {
       missing = prepared.skipped;
-      for (const c of prepared.charges)
-        steps.push({
+      for (const c of prepared.charges) {
+        const step: PlanStep = {
           n: 0,
           kind: "charge",
           chargeId: c.id,
-          summary: `💸 *$${formatPesos(c.amountMinor)}* a *${c.patient.alias}* · ${formatWhen(c.appointmentAt)} · ${c.concept}`,
-        });
+          summary: `💸 *$${formatPesos(c.amountMinor)}* a *${c.patient.alias}*${depositLabel({ ...c, depositPercent: prepared.entryOf.get(c.id)?.depositPercent })} · ${formatWhen(c.appointmentAt)} · ${c.concept}`,
+          ...(prepared.entryOf.get(c.id)?.pastOk
+            ? { pastOk: true as const }
+            : {}),
+        };
+        if (!c.depositMinor) bare.add(step);
+        steps.push(step);
+      }
     }
   }
-  missing = [...missing, ...twins.missing];
+  missing = [...missing, ...twins.missing, ...held.missing];
   // Altas antes que sus cobros: los pasos se ejecutan en este orden.
   const queue = [...twins.steps, ...others, ...fresh];
   const room = MAX_PLAN_STEPS - steps.length;
   overflow += Math.max(0, queue.length - room);
   steps.push(...queue.slice(0, room));
   for (const [i, step] of steps.entries()) step.n = i + 1;
-  return { steps, rejected, overflow, missing, chargeProblem, link };
+  // Si en este mismo plan ella ya fija el anticipo (`Recuerda … anticipo`),
+  // no se avisa.
+  const settingDeposit = steps.some(
+    (s) => s.kind === "remember" && /anticipo/i.test(`${s.subject} ${s.fact}`),
+  );
+  const first = steps.find((s) => bare.has(s));
+  const depositHint =
+    d.depositHint && first && !settingDeposit ? d.depositHint : "";
+  if (first && depositHint) first.summary += ` · ${depositHint}`;
+  return {
+    steps,
+    rejected,
+    overflow,
+    missing,
+    chargeProblem,
+    link,
+    depositHint,
+  };
+}
+
+/**
+ * Aparta los `Cobrar` de citas que ya pasaron (más de 15 min, D27) sin la
+ * confirmación `| ya pasó`: van a «Me falta» con la pregunta. Solo lectura.
+ */
+async function holdPast(
+  d: PlanBuildDeps,
+  entries: Extract<Operation, { kind: "drafts" }>["entries"],
+): Promise<{ keep: typeof entries; missing: SkippedDraft[] }> {
+  const keep: typeof entries = [];
+  const missing: SkippedDraft[] = [];
+  for (const entry of entries) {
+    if (entry.pastOk || !appointmentPast(entry.appointmentAt, d.now())) {
+      keep.push(entry);
+      continue;
+    }
+    const found = await d.store.patients(entry.query).catch(() => []);
+    missing.push({
+      query:
+        found.length === 1 ? (found[0]?.alias ?? entry.query) : entry.query,
+      reason: pastQuestion(entry.appointmentAt, d.now()),
+    });
+  }
+  return { keep, missing };
+}
+
+type DraftEntry = Extract<Operation, { kind: "drafts" }>["entries"][number];
+
+/**
+ * Anticipo de un `Cobrar`: el que ella dijo para este cobro (0 = «sin
+ * anticipo») → el del negocio (fijo o % de este importe). El porcentaje se
+ * vuelve centavos aquí, al preparar, y queda en el cobro como `depositMinor`.
+ */
+function withDeposit(
+  e: DraftEntry,
+  facts: BusinessFacts | null | undefined,
+): DraftEntry {
+  if (e.depositMinor === 0) {
+    const { depositMinor: _, depositPercent: __, ...rest } = e;
+    return rest;
+  }
+  if (e.depositMinor !== undefined) return e;
+  const deposit = defaultDeposit(facts, e.amountMinor);
+  if (deposit === undefined) return e;
+  const percent = facts?.depositPercent ?? 0;
+  return {
+    ...e,
+    depositMinor: deposit,
+    ...(percent > 0 ? { depositPercent: percent } : {}),
+  };
+}
+
+/** « · anticipo $150.00 (30 %)» o « · anticipo $200.00»; "" sin anticipo. */
+function depositLabel(e: {
+  depositMinor?: number | undefined;
+  depositPercent?: number | undefined;
+}): string {
+  if (!e.depositMinor) return "";
+  return ` · anticipo *$${formatPesos(e.depositMinor)}*${e.depositPercent ? ` (${e.depositPercent} %)` : ""}`;
 }
 
 /** Un recordatorio de pago propuesto sale después de que venza el plan. */

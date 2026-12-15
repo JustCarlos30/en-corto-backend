@@ -377,7 +377,7 @@ describe("E · texto del chat de la app", () => {
       origin: "text",
     });
     expect(out).toBe(
-      "Te preparo a Bruno y a Lucía.\n\n1️⃣ 💸 $500.00 a Bruno · mar 15 de dic, 15:00 · Consulta\n2️⃣ 💸 $500.00 a Lucía · mar 15 de dic, 16:00 · Consulta",
+      "Te preparo a Bruno y a Lucía. Sin anticipo: tu cliente verá solo el total. Si quieres pedir anticipo, dime por ejemplo «el anticipo es de 200».\n\n1️⃣ 💸 $500.00 a Bruno · mar 15 de dic, 15:00 · Consulta\n2️⃣ 💸 $500.00 a Lucía · mar 15 de dic, 16:00 · Consulta",
     );
     // El resumen del paso (tarjeta) no cambia.
     expect(s.assistant.plans[0]?.steps[0]?.summary).toContain("*Bruno*");

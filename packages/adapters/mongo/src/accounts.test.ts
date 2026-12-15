@@ -94,6 +94,54 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
     expect(await accounts.touch("p2", "5215522223333", now)).toBe("ok");
   });
 
+  it("setDeposit cambia solo el anticipo de una cuenta activa (D27)", async () => {
+    const accounts = await openAccountStore(db, "live");
+    const preview = await openAccountStore(db, "preview");
+    const own = { ...profile, clabe: clabe("00201007777777700") };
+    // Prospecto: no se toca.
+    await accounts.touch("p9", "5215599990000", now);
+    expect(
+      await accounts.setDeposit?.(
+        "p9",
+        { depositMinor: 0, depositPercent: 30 },
+        now,
+      ),
+    ).toBe(false);
+    await accounts.completeSignup("p9", own, "c00000000000000000099", now);
+    expect(
+      await preview.setDeposit?.(
+        "p9",
+        { depositMinor: 0, depositPercent: 30 },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      await accounts.setDeposit?.(
+        "p9",
+        { depositMinor: 0, depositPercent: 30 },
+        now,
+      ),
+    ).toBe(true);
+    expect((await accounts.get("p9"))?.profile).toEqual({
+      ...own,
+      depositMinor: 0,
+      depositPercent: 30,
+    });
+    // Un PATCH de la app después sigue validando con el perfil nuevo.
+    const writer = accountProfileWriter(db, "live", (id) => accounts.get(id));
+    const patched = await updateAppProfile(
+      { ...accounts, ...writer },
+      "p9",
+      { depositMinor: 10_000 },
+      now,
+    );
+    expect(patched).toMatchObject({
+      account: { profile: { depositMinor: 10_000 } },
+    });
+    const after = (await accounts.get("p9"))?.profile;
+    expect(after?.depositPercent ?? 0).toBe(0);
+  });
+
   it("tope global de prospectos nuevos por día", async () => {
     const accounts = await openAccountStore(db, "preview");
     const day = new Date("2026-12-11T10:00:00Z");

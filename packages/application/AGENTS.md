@@ -91,15 +91,26 @@ En la app y el dashboard cada plan se aprueba o rechaza con sus botones
 En cada turno, antes del alma, el mensaje de la operadora lleva un JSON citado
 `datos_del_negocio` ([`business-facts.ts`](src/use-cases/business-facts.ts)):
 `tipo` (`consultorio` o `negocio`), `llamar_a_quien_atiende` (`paciente` o
-`cliente`), `precio_habitual` y `anticipo_habitual` del alta de la cuenta. Las
-cuentas fijas (sin perfil) solo reciben `cliente` y «sin anticipo».
+`cliente`), `precio_habitual` y `anticipo_habitual` del alta de la cuenta
+(un monto, «30 % del total» o «sin anticipo»). Las cuentas fijas (sin perfil)
+solo reciben `cliente` y «sin anticipo».
 
 - **Importe sin pedirlo:** el que diga ella → memoria → `precio_habitual`. Solo si
   ninguna fuente lo tiene, lo pregunta una sola vez para todos.
 - **Anticipo:** el que diga ella → memoria → `anticipo_habitual`. Un `Cobrar` sin
-  anticipo toma el del negocio en el servidor (si es mayor que 0 y menor que el
-  importe), así el cliente elige anticipo o total en WhatsApp. Nunca se le
-  pregunta a ella si cobra anticipo o total.
+  anticipo toma el del negocio en el servidor (fijo, o el % de ese importe
+  redondeado al peso; si es mayor que 0 y menor que el importe), así el cliente
+  elige anticipo o total en WhatsApp. Nunca se le pregunta a ella si cobra
+  anticipo o total ([D27](../../docs/api/DECISIONS.md)).
+- **Sin anticipo conocido** (ni en el alta ni en memoria): el resumen del primer
+  cobro sin anticipo y la respuesta dicen una vez «Sin anticipo: tu cliente
+  verá solo el total. Si quieres pedir anticipo, dime por ejemplo «el anticipo
+  es de 200».» (lo pone el servidor, no el modelo).
+- **Anticipo nuevo:** «el anticipo es de 200», «pide 30 % de anticipo», «ya no
+  pidas anticipo» → `Recuerda Anticipo | …` (al aprobarlo, el worker lo deja
+  también como el anticipo de la cuenta) y, si hay plan pendiente, los mismos
+  `Cobrar` con el anticipo nuevo (el plan pendiente llega con la línea
+  `→ Cobrar …` exacta de cada cobro).
 - **Vocabulario:** la palabra que ella use para su gente gana (clientes,
   pacientes, alumnos, contactos). Si no ha usado ninguna, «paciente» y
   «consultorio» solo si el negocio es de salud (`specialty` «consultorio» o una
@@ -110,7 +121,16 @@ cuentas fijas (sin perfil) solo reciben `cliente` y «sin anticipo».
 
 - **Agendar es cobrar** (ver «Pasos que puede proponer»).
 - **«Cobra mis citas de hoy»:** `agenda` y un `Cobrar` por cada cita del
-  calendario sin cobro, sin preguntar si hay importe.
+  calendario sin cobro que aún no pasa, sin preguntar si hay importe.
+- **Cita que ya pasó** ([D27](../../docs/api/DECISIONS.md)): un `Cobrar` cuya
+  cita empezó hace más de 15 minutos no se prepara; va a «Me falta» con «su cita
+  de hoy a las 14:00 ya pasó. ¿La cobro de todos modos o es para otra hora?».
+  Solo con su confirmación («cóbrala aunque ya pasó») el `Cobrar` lleva
+  `| ya pasó`. Al ejecutar se revisa otra vez y, sin confirmación, el paso
+  falla sin escribirle al cliente.
+- **«Lanza el recordatorio», «recuérdale»:** hablan de un cobro o una cita que
+  ya existe (`Recordar ID`). Sin cobro, lo dice y pregunta qué quiere; nunca
+  crea un `Cobrar` para una hora que ya pasó.
 - **«Recuérdale a quien no ha pagado»:** `Recordar ID` para los cobros pendientes
   y `Cobrar` para las citas del calendario sin cobro.
 - **Reintentar:** un cobro «ofrecido» cuya invitación no llegó se reintenta con
@@ -135,7 +155,8 @@ Si la sesión venció responden «Sesión vencida.».
   calendario conectado, además una sola agenda del día
   ([`agenda-merge.ts`](src/use-cases/agenda-merge.ts)): el total (cobros + citas
   del calendario), cada evento con hora cuyo título nombra a un cliente registrado
-  y que no tiene cobro ese día («Cita Sofía» → cliente, teléfono e inicio ISO), los
+  y que no tiene cobro ese día («Cita Sofía» → cliente, teléfono e inicio ISO;
+  las que ya pasaron, aparte y marcadas «ya pasó»), los
   títulos ambiguos (varios clientes con ese nombre) y los demás eventos. Si el
   calendario no responde, lo dice y devuelve solo los cobros.
 - **Nunca:** inferir que alguien pagó; el estado sale tal cual del sistema.
@@ -203,7 +224,7 @@ Uno por elemento de `steps`, con exactamente estos formatos:
 
 | Paso | Formato |
 | --- | --- |
-| Cobro | `Cobrar Nombre o teléfono \| importe decimal sin $ ni MXN \| fecha ISO con zona horaria \| concepto (máx. 40) \| anticipo N` (el anticipo es opcional y menor que el importe) |
+| Cobro | `Cobrar Nombre o teléfono \| importe decimal sin $ ni MXN \| fecha ISO con zona horaria \| concepto (máx. 40) \| anticipo N \| ya pasó` (opcionales: el anticipo, menor que el importe, también `anticipo N%` o `sin anticipo`; `ya pasó` solo si ella confirmó cobrar una cita que ya pasó) |
 | Recordatorio | `Recordar ID \| fecha ISO futura con zona horaria` (si el cobro está `offered`, reenvía la invitación ya, por el mismo canal que al aprobar; D24) |
 | Cancelar un cobro | `Cancelar ID` (solo si ella pide cancelar o quitar ese cobro; uno por cobro). Se rechaza si está pagado, enviándose o ya cancelado (D24) |
 | Asistencia | `Asistencia ID \| asistio, falto o cancelada` |
