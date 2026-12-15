@@ -433,6 +433,17 @@ paths:
                 specialty: { type: [string, "null"], maxLength: 40 }
                 priceMinor: { type: integer, minimum: 100, maximum: 10000000 }
                 depositMinor: { type: integer, minimum: 0 }
+                depositPercent:
+                  type: integer
+                  minimum: 0
+                  maximum: 90
+                  description: |
+                    Anticipo como % del total de cada cobro (D27). A lo más uno
+                    de `depositMinor` y `depositPercent` puede ser > 0 (422
+                    «Elige un anticipo fijo o un porcentaje, no los dos.»).
+                    Mandar uno > 0 sin el otro pone el otro en 0. Fuera de
+                    rango: 422 «El anticipo en porcentaje debe ser un número
+                    entero de 0 a 90.».
                 clabe: { type: string, pattern: "^\\d{18}$" }
                 holder: { type: string, minLength: 2, maxLength: 80 }
       responses:
@@ -616,6 +627,13 @@ paths:
         - `Cancelar <chargeId>` (paso `cancel`, D24): cancela un cobro suyo sin
           pagar (mismos estados y mensajes que POST /charges/{id}/cancel); si
           no se puede, 422 «Paso N: <motivo>».
+        - `Cobrar …` acepta al final `| anticipo N`, `| anticipo N%` (sobre
+          el importe de ese cobro, redondeado al peso) o `| sin anticipo`, y
+          `| ya pasó`. Un `Cobrar` cuya cita empezó hace más de 15 minutos sin
+          `| ya pasó` no se prepara: va a `missing` con «su cita de hoy a las
+          HH:MM ya pasó. ¿La cobro de todos modos o es para otra hora?» (si es
+          el único paso, 422 con ese texto). Al ejecutar se revisa otra vez
+          (D27).
         - Un `Cobrar` para un cliente y una cita (mismo instante) que ya tienen
           un cobro `offered` o `pending` no crea otro: queda como paso `remind`
           de ese cobro (reenvía la invitación o recuerda el pago). Con uno
@@ -1508,17 +1526,33 @@ components:
         specialty: { type: string, maxLength: 40 }
         priceMinor: { type: integer, minimum: 100, maximum: 10000000 }
         depositMinor: { type: integer, minimum: 0, default: 0 }
+        depositPercent:
+          type: integer
+          minimum: 0
+          maximum: 90
+          default: 0
+          description: |
+            Anticipo como % del total de cada cobro (D27): al preparar el cobro
+            se guarda como `depositMinor` (redondeado al peso más cercano,
+            mínimo $1 y menor que el total; si no, sin anticipo). A lo más uno
+            de `depositMinor` y `depositPercent` puede ser > 0 (422 «Elige un
+            anticipo fijo o un porcentaje, no los dos.»).
         clabe: { type: string, pattern: "^\\d{18}$" }
         holder: { type: string, minLength: 2, maxLength: 80 }
     SignupDraft:
       type: object
-      required: [name, clinic, priceMinor, depositMinor, clabeMasked, holder]
+      required: [name, clinic, priceMinor, depositMinor, depositPercent, clabeMasked, holder]
       properties:
         name: { type: string }
         clinic: { type: string }
         specialty: { type: string }
         priceMinor: { $ref: "#/components/schemas/Money" }
         depositMinor: { $ref: "#/components/schemas/Money" }
+        depositPercent:
+          type: integer
+          minimum: 0
+          maximum: 90
+          description: Anticipo en % del total (D27); 0 si no se usa. Con % > 0, `depositMinor` es 0.
         clabeMasked: { type: string, examples: ["•••• 1234"] }
         holder: { type: string }
     Me:
@@ -1539,13 +1573,20 @@ components:
             cuenta abierta con Google o fija de BUSINESS_OPERATOR_EMAILS.
         profile:
           type: object
-          required: [name, clinic, priceMinor, depositMinor, clabeMasked, holder]
+          required: [name, clinic, priceMinor, depositMinor, depositPercent, clabeMasked, holder]
           properties:
             name: { type: string }
             clinic: { type: string }
             specialty: { type: string }
             priceMinor: { $ref: "#/components/schemas/Money" }
-            depositMinor: { $ref: "#/components/schemas/Money" }
+            depositMinor:
+              $ref: "#/components/schemas/Money"
+              description: Anticipo fijo; 0 si no hay o si se usa `depositPercent`.
+            depositPercent:
+              type: integer
+              minimum: 0
+              maximum: 90
+              description: Anticipo en % del total de cada cobro (D27); 0 si no se usa.
             clabeMasked: { type: string, examples: ["•••• 1234"] }
             holder: { type: string }
         bank:

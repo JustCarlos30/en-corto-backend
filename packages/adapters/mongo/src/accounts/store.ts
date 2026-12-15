@@ -220,6 +220,22 @@ export async function openAccountStore(
         options,
       );
     },
+    async setDeposit(operatorId, deposit, now) {
+      // Solo el anticipo: el resto del perfil (CLABE, titular, precio) no se
+      // toca, así no compite con un PATCH /v1/me de la app (D27).
+      const result = await accounts.updateOne(
+        { ...id(operatorId), status: "activa", profile: { $exists: true } },
+        {
+          $set: {
+            "profile.depositMinor": deposit.depositMinor,
+            "profile.depositPercent": deposit.depositPercent,
+            updatedAt: now,
+          },
+        },
+        options,
+      );
+      return result.matchedCount === 1;
+    },
     async pendingBanks() {
       const docs = await accounts
         .find({

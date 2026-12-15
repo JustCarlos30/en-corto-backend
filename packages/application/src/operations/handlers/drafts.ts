@@ -131,12 +131,19 @@ export async function prepareDrafts(d: {
   now: () => Date;
   partial?: boolean;
 }): Promise<
-  { charges: Charge[]; skipped: SkippedDraft[] } | { error: string }
+  | {
+      charges: Charge[];
+      skipped: SkippedDraft[];
+      /** Entrada que originó cada borrador (por id): anticipo en %, «ya pasó». */
+      entryOf: Map<string, DraftEntry>;
+    }
+  | { error: string }
 > {
   const found = await resolveDrafts(d);
   if ("error" in found) return found;
   const { resolved, skipped } = found;
   const charges: Charge[] = [];
+  const entryOf = new Map<string, DraftEntry>();
   for (const { i, ...entry } of resolved) {
     if (!(await d.allowed()))
       return { error: "Sesión vencida; revisa Agenda antes de continuar." };
@@ -158,8 +165,10 @@ export async function prepareDrafts(d: {
     };
     await d.store.draft(charge);
     charges.push(charge);
+    const { patient: _, ...source } = entry;
+    entryOf.set(id, source);
   }
-  return { charges, skipped };
+  return { charges, skipped, entryOf };
 }
 
 export async function draftCharges(

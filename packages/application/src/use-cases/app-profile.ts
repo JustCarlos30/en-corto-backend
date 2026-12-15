@@ -10,7 +10,7 @@ import type {
   AccountProfile,
   AccountStore,
 } from "../ports/account-store.js";
-import { parseSignup } from "./accounts.js";
+import { DEPOSIT_PERCENT_MESSAGE, parseSignup } from "./accounts.js";
 import {
   clabeSha256,
   clabeVerdict,
@@ -99,6 +99,7 @@ export function appMe(
             ...(profile.specialty ? { specialty: profile.specialty } : {}),
             priceMinor: profile.priceMinor,
             depositMinor: profile.depositMinor,
+            depositPercent: profile.depositPercent ?? 0,
             clabeMasked: maskClabe(profile.clabe),
             holder: profile.holder,
           },
@@ -116,6 +117,7 @@ const PATCH_KEYS = new Set([
   "specialty",
   "priceMinor",
   "depositMinor",
+  "depositPercent",
   "clabe",
   "holder",
 ]);
@@ -146,15 +148,24 @@ export function patchProfile(
     return "Revisa el precio de la consulta.";
   if ("depositMinor" in patch && !isInt(patch.depositMinor))
     return "El anticipo debe ser de 0 hasta el precio de la consulta.";
+  if ("depositPercent" in patch && !isInt(patch.depositPercent))
+    return DEPOSIT_PERCENT_MESSAGE;
   if ("clabe" in patch && !/^\d{18}$/.test(patch.clabe as string))
     return "Revisa tu CLABE.";
   const merged = { ...current, ...patch } as Record<string, unknown>;
+  // Mandar uno de los dos anticipos > 0 apaga el otro (D27); mandar los dos
+  // > 0 lo rechaza `parseSignup`.
+  if ((patch.depositPercent as number) > 0 && !("depositMinor" in patch))
+    merged.depositMinor = 0;
+  if ((patch.depositMinor as number) > 0 && !("depositPercent" in patch))
+    merged.depositPercent = 0;
   return parseSignup({
     nombre: merged.name,
     consultorio: merged.clinic,
     especialidad: merged.specialty ?? undefined,
     precio: (merged.priceMinor as number) / 100,
     anticipo: (merged.depositMinor as number) / 100,
+    anticipo_pct: merged.depositPercent ?? 0,
     clabe: merged.clabe,
     titular: merged.holder,
   });

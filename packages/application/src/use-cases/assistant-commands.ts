@@ -10,7 +10,9 @@ import {
 } from "../operations/operation.js";
 import type { PlanStep, PlanStepResult } from "../ports/assistant-store.js";
 import type { AssistantDeps } from "./assistant-skills.js";
+import { depositHabit } from "./business-facts.js";
 import { stepNumber } from "./conversation.js";
+import { appointmentPast, pastAppointmentText } from "./past-appointment.js";
 
 /** Comandos del asistente que la operadora escribe directamente. */
 export async function executeAssistantOperation(
@@ -111,9 +113,30 @@ export async function runPlanSteps(
   for (const step of steps) {
     if (!(await d.allowed())) break;
     let result: string;
-    if (step.kind === "charge")
-      result = await run({ kind: "approve", ids: [step.chargeId] });
-    else if (step.kind === "chargeNew") {
+    if (step.kind === "charge") {
+      // Una cita que ya pasó y que ella no confirmó no se cobra (D27): nada
+      // le llega al cliente. El borrador vence solo.
+      const draft = await d.store.get(step.chargeId).catch(() => null);
+      result =
+        draft && !step.pastOk && appointmentPast(draft.appointmentAt, d.now())
+          ? pastAppointmentText(
+              draft.patient.alias,
+              draft.appointmentAt,
+              d.now(),
+            )
+          : await run({ kind: "approve", ids: [step.chargeId] });
+    } else if (
+      step.kind === "chargeNew" &&
+      !step.entry.pastOk &&
+      appointmentPast(step.entry.appointmentAt, d.now())
+    ) {
+      const who = (await d.store.patients(step.entry.query).catch(() => []))[0];
+      result = pastAppointmentText(
+        who?.alias ?? step.entry.query,
+        step.entry.appointmentAt,
+        d.now(),
+      );
+    } else if (step.kind === "chargeNew") {
       // El alta va antes en el mismo plan; si no se guardó, esto lo dice.
       // Un id por paso: dos altas con cobro en el mismo plan no comparten borrador.
       // Un id por paso: `chargeNewDraftId(task.id, n)`.
@@ -171,6 +194,12 @@ export async function runPlanSteps(
     else {
       const problem = memoryProblem(step.subject, step.fact);
       result = problem ?? (await saveMemory(d, step.subject, step.fact));
+      // «Recuerda Anticipo | 30 % del total» también deja ese anticipo como
+      // el de la cuenta (D27); lo escribe el worker con `setDeposit`.
+      const habit = problem ? null : depositHabit(step.subject, step.fact);
+      if (habit && d.setDeposit && result.startsWith("🧠"))
+        result =
+          `${result} ${await d.setDeposit(habit, d.task.operatorId)}`.trim();
     }
     results.push({
       n: step.n,
