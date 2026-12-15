@@ -266,6 +266,7 @@ export {
 export { memoryDevices, memoryOtp } from "./testing/memory-auth.js";
 export { memorySoulStore } from "./testing/memory-soul.js";
 export {
+  clabeCheckDigit,
   confirmSignup,
   newBusinessId,
   parseSignup,
@@ -418,6 +419,13 @@ export {
   defaultDeposit,
   isHealthBusiness,
 } from "./use-cases/business-facts.js";
+export {
+  CLABE_TAKEN_MESSAGE,
+  clabeSha256,
+  clabeVerdict,
+  type PlatformClabe,
+  platformBank,
+} from "./use-cases/clabe-owner.js";
 export {
   accessToken,
   CONNECT_FROM_SETTINGS,

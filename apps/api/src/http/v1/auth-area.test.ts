@@ -91,6 +91,10 @@ function accountsDouble() {
       rows.set(id, next);
       return structuredClone(next);
     },
+    async clabeInUse() {
+      return false;
+    },
+    async setPlatformClabeOwner() {},
     async setChannel() {},
     async setBank() {},
     async pendingBanks() {

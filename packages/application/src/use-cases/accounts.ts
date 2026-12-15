@@ -4,17 +4,27 @@ import type {
   AccountProfile,
   AccountStore,
 } from "../ports/account-store.js";
+import {
+  clabeVerdict,
+  type PlatformClabe,
+  platformBank,
+} from "./clabe-owner.js";
 
 // Alta de cuentas por chat (ADR 0017): el agente arma el borrador y la persona confirma.
+
+/** Dígito verificador de los primeros 17 dígitos de una CLABE (pesos 3, 7, 1). */
+export function clabeCheckDigit(first17: string): number {
+  const weights = [3, 7, 1];
+  let sum = 0;
+  for (let i = 0; i < 17; i++)
+    sum += (Number(first17[i]) * (weights[i % 3] as number)) % 10;
+  return (10 - (sum % 10)) % 10;
+}
 
 /** CLABE de 18 dígitos con dígito verificador (pesos 3, 7, 1). */
 export function validClabe(clabe: string): boolean {
   if (!/^\d{18}$/.test(clabe)) return false;
-  const weights = [3, 7, 1];
-  let sum = 0;
-  for (let i = 0; i < 17; i++)
-    sum += (Number(clabe[i]) * (weights[i % 3] as number)) % 10;
-  return (10 - (sum % 10)) % 10 === Number(clabe[17]);
+  return clabeCheckDigit(clabe) === Number(clabe[17]);
 }
 
 const text = (v: unknown, min: number, max: number) =>
@@ -73,18 +83,31 @@ export function parseSignup(
 export const newBusinessId = () => `c${randomBytes(10).toString("hex")}`;
 
 /**
- * Activa la cuenta con el borrador que la persona confirmó con «Sí» por chat
- * (el `operatorId` ya viene autenticado por la firma de Kapso). null si no hay
- * borrador o ya no es prospecto.
+ * Activa la cuenta con el borrador que la persona confirmó con «Sí» (el
+ * `operatorId` ya viene autenticado). null si no hay borrador o ya no es
+ * prospecto; `clabe_taken` si la CLABE ya es de otra cuenta activa o es la
+ * reservada de la plataforma y esta cuenta no es de sus dueños
+ * (`clabeVerdict`). La CLABE reservada del dueño queda `activa` sin pey.
  */
 export async function confirmSignup(
   accounts: AccountStore,
   operatorId: string,
   now: Date,
-): Promise<Account | null> {
-  const draft = (await accounts.get(operatorId))?.draft;
-  if (!draft || typeof parseSignup(toInput(draft)) === "string") return null;
-  return accounts.completeSignup(operatorId, draft, newBusinessId(), now);
+  platform?: PlatformClabe,
+): Promise<Account | null | "clabe_taken"> {
+  const account = await accounts.get(operatorId);
+  const draft = account?.draft;
+  if (!account || !draft || typeof parseSignup(toInput(draft)) === "string")
+    return null;
+  const verdict = await clabeVerdict(accounts, account, draft.clabe, platform);
+  if (verdict === "taken") return "clabe_taken";
+  return accounts.completeSignup(
+    operatorId,
+    draft,
+    newBusinessId(),
+    now,
+    verdict === "platform" ? platformBank(now) : undefined,
+  );
 }
 
 /** Perfil → la forma de entrada de `parseSignup` (revalida antes de activar). */

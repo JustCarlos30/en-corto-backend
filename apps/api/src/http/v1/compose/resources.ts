@@ -11,6 +11,7 @@ import type {
   PatientDirectory,
   PaymentHistory,
   PaymentStore,
+  PlatformClabe,
   SoulStore,
   TestMode,
 } from "@encorto/application";
@@ -70,6 +71,8 @@ export function composeV1Resources(d: {
   origin: string;
   /** `mongo.openAccountProfiles()` cuando hay cuentas (ADR 0017). */
   accounts?: AppProfileStore;
+  /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
+  platformClabe?: PlatformClabe;
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
   connections?: {
     config: ConnectionsConfig;
@@ -141,7 +144,12 @@ export function composeV1Resources(d: {
     payments: {
       open: async (businessId) => (await tenant(businessId)).history,
     },
-    me: d.accounts ? { accounts: d.accounts } : {},
+    me: d.accounts
+      ? {
+          accounts: d.accounts,
+          ...(d.platformClabe ? { platformClabe: d.platformClabe } : {}),
+        }
+      : {},
     memory: { open: async (businessId) => (await tenant(businessId)).memory },
     soul: { open: async (businessId) => (await tenant(businessId)).soul },
     connections: {

@@ -312,7 +312,11 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409":
-          description: Sin borrador o la cuenta ya está activa.
+          description: |
+            Sin borrador o la cuenta ya está activa (`conflict`), o la CLABE
+            del borrador ya está en otra cuenta activa (`clabe_taken`, D22;
+            la cuenta sigue en alta y puede corregirla con PUT
+            /signup/draft).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -363,6 +367,13 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/SignupRequired" }
+        "409":
+          description: |
+            Sin perfil editable o cambio concurrente (`conflict`), o la CLABE
+            nueva ya está en otra cuenta activa (`clabe_taken`, D22).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/Unprocessable" }
   /me/bank/retry:
     post:
@@ -1343,6 +1354,7 @@ components:
                 - not_found
                 - method_not_allowed
                 - conflict
+                - clabe_taken
                 - otp_disabled
                 - payload_too_large
                 - unsupported_media_type

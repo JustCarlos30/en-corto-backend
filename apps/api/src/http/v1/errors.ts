@@ -9,6 +9,7 @@ type V1ErrorCode =
   | "not_found"
   | "method_not_allowed"
   | "conflict"
+  | "clabe_taken"
   | "otp_disabled"
   | "payload_too_large"
   | "unsupported_media_type"
@@ -25,6 +26,11 @@ const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   not_found: [404, "No existe."],
   method_not_allowed: [405, "Método no permitido."],
   conflict: [409, "El estado cambió; vuelve a cargar."],
+  // D22: misma respuesta para una CLABE de otra cuenta y para la reservada.
+  clabe_taken: [
+    409,
+    "Esa CLABE ya está registrada en otra cuenta. Si es tuya, escríbenos.",
+  ],
   otp_disabled: [410, "Entra con Google."],
   payload_too_large: [413, "El contenido es demasiado grande."],
   unsupported_media_type: [415, "Manda JSON."],

@@ -10,6 +10,7 @@ import {
   googleOperatorId,
   type IdentityDeps,
   normalizePhone,
+  type PlatformClabe,
   type TestMode,
   validOtpSecret,
   type WebLoginStore,
@@ -32,6 +33,8 @@ type V1AuthInput = {
   accounts?: AccountStore;
   /** `registry.add` del proceso para que una cuenta recién activada opere ya. */
   onActivated?: (account: Account) => void;
+  /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
+  platformClabe?: PlatformClabe;
   /** Códigos de canje de Entrar con Google (D19). */
   googleLogin?: Pick<WebLoginStore, "takeExchange">;
   /** `readApiV1Config(process.env)` (APP_OTP_SECRET, APP_RATE_SECRET). */
@@ -149,6 +152,9 @@ export async function composeV1Auth(input: V1AuthInput): Promise<V1AuthDeps> {
           signup: {
             accounts: input.accounts,
             ...(input.onActivated ? { onActivated: input.onActivated } : {}),
+            ...(input.platformClabe
+              ? { platformClabe: input.platformClabe }
+              : {}),
           },
         }
       : {}),

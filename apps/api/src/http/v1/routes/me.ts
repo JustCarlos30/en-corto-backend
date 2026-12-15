@@ -5,6 +5,8 @@
 import {
   type AppProfileStore,
   appMe,
+  CLABE_TAKEN_MESSAGE,
+  type PlatformClabe,
   retryBankRegistration,
   updateAppProfile,
 } from "@encorto/application";
@@ -19,6 +21,8 @@ export type MeDeps = {
    * sin `profile` ni `bank` y PATCH responde 409.
    */
   accounts?: AppProfileStore;
+  /** PLATFORM_CLABE_SHA256: CLABE reservada de la plataforma (D22). */
+  platformClabe?: PlatformClabe;
 };
 
 // GET /v1/me
@@ -52,10 +56,13 @@ const updateMe = operation<"operator">({
       ctx.caller.operatorId,
       body,
       ctx.clock.date(),
+      deps.platformClabe,
     );
     if (result === "no_profile")
       throw new V1Error("conflict", "Tu número no tiene perfil editable.");
     if (result === "conflict") throw new V1Error("conflict");
+    if (result === "clabe_taken")
+      throw new V1Error("clabe_taken", CLABE_TAKEN_MESSAGE);
     if ("error" in result) throw new V1Error("unprocessable", result.error);
     send(ctx, 200, appMe(ctx.caller, result.account));
   },

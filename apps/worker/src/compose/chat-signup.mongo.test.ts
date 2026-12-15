@@ -126,7 +126,7 @@ describe.skipIf(!uri)("alta con Google y primer mensaje (Mongo)", () => {
     });
     expect(draft.status).toBe("saved");
     const me = await confirmAppSignup({ accounts, sessions }, operatorId, NOW);
-    const businessId = me?.businessId;
+    const businessId = me !== "clabe_taken" ? me?.businessId : undefined;
     expect(businessId).toMatch(/^c[0-9a-f]{20}$/);
     const [session] = await sessions.list(operatorId, NOW);
     expect(session?.scope).toBe("operator");
