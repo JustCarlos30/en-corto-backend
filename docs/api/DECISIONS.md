@@ -1130,6 +1130,88 @@ son secretos) en `readApiV1Config`. Deben tener el mismo valor en api y
 worker: el stack `runtime` de en-corto-infra ahora las pasa a los dos
 contenedores.
 
+## D27 · Una cita que ya pasó no se cobra en silencio; el anticipo se ve (fijo o en %)
+
+**Por qué.** En producción, a las 15:35 la profesional escribió «Puedes lanzar
+el recordatorio» con un solo cliente registrado y sin cobros. El equipo
+propuso `Cobrar $500 · hoy 14:00`, tomado de un evento viejo del calendario
+(`agenda-merge.ts`): una cita 95 minutos en el pasado. Ella aprobó y al
+cliente le llegó la invitación a una cita que ya había pasado. Además, las
+cuentas del alta nueva tienen precio pero anticipo 0, así que el cliente solo
+veía el total, y ella esperaba que eligiera entre anticipo y total.
+
+**A. Cita que ya pasó (determinista).** `appointmentPast`
+(`past-appointment.ts`): la cita empezó hace más de 15 minutos.
+
+- Al preparar (`buildPlanSteps`: asistente y `POST /v1/plans`), un `Cobrar` de
+  una cita pasada no se prepara: va a «Me falta» con «su cita de hoy a las
+  14:00 ya pasó. ¿La cobro de todos modos o es para otra hora?» (en
+  `POST /v1/plans`, si es lo único, 422 con ese texto). No hay paso nuevo: la
+  confirmación es un campo opcional del mismo `Cobrar`, `| ya pasó`, que el
+  modelo agrega solo si ella lo pide («cóbrala aunque ya pasó»); si da otra
+  hora, el `Cobrar` va con esa hora. El paso guarda `pastOk` (`charge`) o
+  `entry.pastOk` (`chargeNew`).
+- Al ejecutar (`runPlanSteps`), si la cita ya pasó y el paso no trae `pastOk`,
+  falla con «⚠️ La cita de *X* de hoy a las 14:00 ya pasó. ¿La cobro de todos
+  modos o es para otra hora? No le mandé nada.» y no sale nada al cliente (el
+  borrador vence solo).
+- `agenda` separa las citas del calendario que ya pasaron y las lista «ya
+  pasó» (cuentan en el total del día, no se proponen para cobrar).
+- Prompt: «recordatorio»/«recuérdale» es de un cobro o cita existente; sin
+  cobro, lo dice y pregunta. Nunca un `Cobrar` para una hora pasada.
+
+**B. Anticipo visible cuando importa.**
+
+- El alta pide el anticipo una vez (la app lo agrega). Para las cuentas que no
+  tienen ninguno (ni en el alta ni en memoria), el servidor pone en el
+  resumen del primer cobro sin anticipo «Sin anticipo: tu cliente verá solo el
+  total. Si quieres pedir anticipo, dime por ejemplo «el anticipo es de
+  200».» («tu paciente» en negocios de salud) y lo repite una vez en la
+  respuesta del chat (la línea de la lista va sin él). No sale si el plan
+  mismo trae un `Recuerda` del anticipo.
+- El plan pendiente entra al modelo con la línea `→ Cobrar …` exacta de cada
+  cobro, para que «el anticipo es de 200» lo vuelva a proponer igual con
+  `| anticipo 200` (o `| anticipo 30%`, `| sin anticipo`), más `Recuerda
+  Anticipo | …`. El plan nuevo reemplaza al pendiente, como cualquier
+  corrección.
+- Con anticipo > 0 y < total, el cliente ve «Anticipo $X» / «Total $Y»
+  (`promptFor("amount")`); sin anticipo, va directo al total. El flujo del
+  cliente no cambia.
+
+**C. Anticipo en porcentaje (contrato aditivo).**
+
+- `SignupInput` y el cuerpo de `PATCH /v1/me`: `depositPercent` (entero, 0–90,
+  por omisión 0). A lo más uno de `depositMinor` y `depositPercent` puede ser
+  > 0: si no, 422 `unprocessable` «Elige un anticipo fijo o un porcentaje, no
+  los dos.»; fuera de rango o no entero, 422 «El anticipo en porcentaje debe
+  ser un número entero de 0 a 90.» (mismo código que los demás errores de
+  validación del perfil). En `PATCH`, mandar uno > 0 sin el otro pone el
+  otro en 0.
+- Respuestas (`Me.profile`, `SignupDraft`): `depositPercent` siempre (0 si no
+  se usa); `depositMinor` sigue siendo el fijo (0 con porcentaje). Se guarda
+  en `accounts.profile.depositPercent` (ausente = 0).
+- Por cobro: `percentDeposit` = ese % del total de ESE cobro, redondeado al
+  peso más cercano (mitad hacia arriba), mínimo $1 y estrictamente menor que
+  el total; si no queda menor, sin anticipo. Se calcula al preparar y se
+  guarda en el cobro como `depositMinor`: opciones del cliente, monto en pey y
+  comprobantes no cambian. La tarjeta dice «anticipo $150.00 (30 %)».
+  `datos_del_negocio.anticipo_habitual` dice «30 % del total».
+- Orden de D21 igual: lo que ella dice para ese cobro → memoria → cuenta.
+  Los planes de formulario (`POST /v1/plans`) siguen sin anticipo por omisión
+  (llevan el que manda el formulario, ahora también `anticipo N%`).
+- «pide 30 % de anticipo», «el anticipo es de 200», «ya no pidas anticipo»
+  pasan por el `Recuerda Anticipo | …` de siempre. Al ejecutarse aprobado, el
+  **worker** guarda el hecho en `business_memory` y, si la cuenta tiene
+  perfil, cambia solo `accounts.profile.depositMinor` y
+  `accounts.profile.depositPercent` (`AccountStore.setDeposit`,
+  `saveDepositHabit`; un fijo mayor que el precio no se aplica). El rol del
+  worker ya tiene UPDATE en `accounts` (escribe `bank`); el api sigue siendo
+  el único que cambia el resto del perfil (`PATCH /v1/me`).
+
+**Sin colecciones, índices ni permisos nuevos.** Campos nuevos: `pastOk` en
+pasos de `assistant_plans` (worker y api ya escriben planes) y
+`profile.depositPercent` en `accounts`.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
