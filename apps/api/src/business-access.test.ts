@@ -21,6 +21,9 @@ const origin = "https://empresa.example";
 const linkToken = Buffer.alloc(32, 7).toString("base64url");
 const state = Buffer.alloc(32, 3).toString("base64url");
 const loginBinding = Buffer.alloc(32, 5).toString("base64url");
+/** Código de canje que deja el callback (D19). */
+const exchangeCode = Buffer.alloc(32, 8).toString("base64url");
+const okLocation = `/app/#login=ok&code=${exchangeCode}`;
 afterEach(async () => {
   await Promise.all(
     servers.splice(0).map(
@@ -133,6 +136,9 @@ async function fixture(
         kind: "session",
         operatorId: "operator-1",
         identity: "sub-1",
+        scope: "operator",
+        client: "dashboard",
+        code: exchangeCode,
       }),
     ),
     owner: vi.fn<NonNullable<ApiDependencies["webLogin"]>["owner"]>(
@@ -340,11 +346,11 @@ describe("entrar con Google (ADR 0020)", () => {
     expect(api.webLogin.start).toHaveBeenLastCalledWith(new Date(at));
   });
 
-  it("callback opens the same revocable session only for a linked, active operator", async () => {
+  it("callback delivers the one-time code in the fragment and keeps the revocable cookie session", async () => {
     const api = await fixture();
     const response = await api.callback(`state=${state}&code=abc`);
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/app/");
+    expect(response.headers.get("location")).toBe(okLocation);
     expect(response.headers.get("content-security-policy")).toContain(
       "default-src 'none'",
     );
@@ -389,6 +395,7 @@ describe("entrar con Google (ADR 0020)", () => {
     ["unverified", "sin-verificar"],
     ["rejected", "vencido"],
     ["failed", "error"],
+    ["limit", "limite"],
   ] as const)(
     "callback without a session (%s) explains it and sets no session",
     async (kind, outcome) => {
@@ -452,7 +459,7 @@ describe("entrar con Google (ADR 0020)", () => {
         withBack(),
       );
       expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe("/app/");
+      expect(response.headers.get("location")).toBe(okLocation);
       const cookies = response.headers.getSetCookie();
       expect(cookies.some((c) => c.startsWith("__Host-yacayo-business="))).toBe(
         true,
@@ -480,16 +487,146 @@ describe("entrar con Google (ADR 0020)", () => {
     it("without the cookie (or with another value) the callback also goes to /app/", async () => {
       const api = await fixture();
       const ok = await api.callback(`state=${state}&code=abc`);
-      expect(ok.headers.get("location")).toBe("/app/");
+      expect(ok.headers.get("location")).toBe(okLocation);
       const evil = await api.callback(
         `state=${state}&code=abc`,
         withBack("https://evil.example"),
       );
-      expect(evil.headers.get("location")).toBe("/app/");
+      expect(evil.headers.get("location")).toBe(okLocation);
     });
   });
 
-  it("if opening the session fails after Google (e.g. E11000), the callback redirects with an error, not a 500", async () => {
+  describe("app móvil (D19): GET /login/start y encorto://login", () => {
+    const challenge = Buffer.alloc(32, 4).toString("base64url");
+    const appCookie = `${"__Host-encorto-login"}=app.${loginBinding}`;
+
+    it("GET start with client=app and a S256 challenge redirects to Google with an app binding cookie", async () => {
+      const api = await fixture();
+      const started = await api.request(
+        `/login/start?client=app&challenge=${challenge}`,
+      );
+      expect(started.status).toBe(303);
+      expect(started.headers.get("location")).toBe(
+        "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+      );
+      expect(started.headers.getSetCookie()).toEqual([
+        `__Host-encorto-login=app.${loginBinding}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600; Secure`,
+      ]);
+      expect(api.webLogin.start).toHaveBeenLastCalledWith(new Date(at), {
+        client: "app",
+        challenge,
+      });
+    });
+
+    it("GET start only accepts exactly client=app and a valid challenge (no open redirect)", async () => {
+      const api = await fixture();
+      for (const query of [
+        "",
+        "client=app",
+        `challenge=${challenge}`,
+        `client=dashboard&challenge=${challenge}`,
+        "client=app&challenge=corto",
+        `client=app&challenge=${challenge}&return=https://evil.example`,
+        `client=app&client=app&challenge=${challenge}`,
+        `client=app&challenge=${challenge}&redirect_uri=encorto://x`,
+      ])
+        expect(
+          (await api.request(`/login/start${query ? `?${query}` : ""}`)).status,
+        ).toBe(400);
+      expect(api.webLogin.start).not.toHaveBeenCalled();
+      expect(api.auth.reserveExchange).not.toHaveBeenCalled();
+    });
+
+    it("GET start is rate limited like POST and goes back to the app", async () => {
+      const api = await fixture();
+      vi.mocked(api.auth.reserveExchange).mockResolvedValueOnce(60);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const limited = await api.request(
+          `/login/start?client=app&challenge=${challenge}`,
+        );
+        expect(limited.status).toBe(303);
+        expect(limited.headers.get("location")).toBe(
+          "encorto://login?error=limite",
+        );
+        expect(limited.headers.getSetCookie()).toEqual([]);
+        expect(api.webLogin.start).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("callback of an app login goes to the deep link with the code and opens no cookie session", async () => {
+      const api = await fixture();
+      api.webLogin.complete.mockResolvedValueOnce({
+        kind: "session",
+        operatorId: "operator-1",
+        identity: "sub-1",
+        scope: "operator",
+        client: "app",
+        code: exchangeCode,
+      });
+      const response = await api.callback(`state=${state}&code=abc`, appCookie);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(
+        `encorto://login?code=${exchangeCode}`,
+      );
+      // La cookie de vínculo llega sin el prefijo `app.`.
+      expect(api.webLogin.complete).toHaveBeenCalledWith(
+        state,
+        loginBinding,
+        "abc",
+        new Date(at),
+      );
+      expect(
+        response.headers
+          .getSetCookie()
+          .some((c) => c.includes("yacayo-business")),
+      ).toBe(false);
+      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+    });
+
+    it("app failures go to encorto://login?error=…, even before the request is found", async () => {
+      const api = await fixture();
+      api.webLogin.complete.mockResolvedValueOnce({
+        kind: "unverified",
+        client: "app",
+      });
+      expect(
+        (await api.callback(`state=${state}&code=abc`, appCookie)).headers.get(
+          "location",
+        ),
+      ).toBe("encorto://login?error=sin-verificar");
+      api.webLogin.complete.mockResolvedValueOnce({ kind: "rejected" });
+      expect(
+        (await api.callback(`state=${state}&code=abc`, appCookie)).headers.get(
+          "location",
+        ),
+      ).toBe("encorto://login?error=vencido");
+      expect(
+        (await api.callback("error=access_denied", appCookie)).headers.get(
+          "location",
+        ),
+      ).toBe("encorto://login?error=error");
+    });
+
+    it("a signup session from the dashboard gets the code but no cookie session", async () => {
+      const api = await fixture();
+      api.webLogin.complete.mockResolvedValueOnce({
+        kind: "session",
+        operatorId: "prospecto-1",
+        identity: "sub-9",
+        scope: "signup",
+        client: "dashboard",
+        code: exchangeCode,
+      });
+      const response = await api.callback(`state=${state}&code=abc`);
+      expect(response.headers.get("location")).toBe(okLocation);
+      expect(api.auth.openSignupSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it("if the cookie session cannot open (e.g. E11000), the code still goes; if Google's step throws, error, not a 500", async () => {
     const api = await fixture();
     api.auth.openSignupSession.mockRejectedValueOnce(
       Object.assign(new Error("E11000 duplicate key"), { code: 11000 }),
@@ -498,10 +635,14 @@ describe("entrar con Google (ADR 0020)", () => {
     try {
       const response = await api.callback(`state=${state}&code=abc`);
       expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe("/app/#login=error");
+      expect(response.headers.get("location")).toBe(okLocation);
       const cookies = response.headers.getSetCookie();
       expect(cookies.some((c) => c.includes("yacayo-business"))).toBe(false);
       expect(cookies.join()).toContain("Max-Age=0");
+      api.webLogin.complete.mockRejectedValueOnce(new Error("detalle"));
+      const thrown = await api.callback(`state=${state}&code=abc`);
+      expect(thrown.status).toBe(303);
+      expect(thrown.headers.get("location")).toBe("/app/#login=error");
     } finally {
       error.mockRestore();
     }
@@ -581,8 +722,15 @@ describe("entrar con Google (ADR 0020)", () => {
       (await api.request("/auth/me", { headers: { cookie } })).status,
     ).toBe(401);
     expect((await api.post("/auth/logout", {}, { cookie })).status).toBe(401);
+    // completeGoogleLogin ya revisa la operadora; aquí la cookie tampoco se
+    // abre y el canje de /v1 la vuelve a revisar (D19).
     const response = await api.callback(`state=${state}&code=abc`);
-    expect(response.headers.get("location")).toBe("/app/#login=no-vinculada");
+    expect(response.headers.get("location")).toBe(okLocation);
+    expect(
+      response.headers
+        .getSetCookie()
+        .some((c) => c.includes("yacayo-business")),
+    ).toBe(false);
     expect(api.auth.openSignupSession).toHaveBeenCalledOnce();
   });
 

@@ -1,5 +1,6 @@
 import { createGoogleLogin } from "@encorto/adapter-google";
 import {
+  type CompleteGoogleLoginDeps,
   completeGoogleLogin,
   startGoogleLogin,
   type WebLoginStore,
@@ -19,6 +20,8 @@ export function createApiWebLogin(
   store: WebLoginStore,
   origin: string,
   hasOperator: (operatorId: string) => boolean,
+  /** Fijas por correo y alta con Google (D19). */
+  accounts: Pick<CompleteGoogleLoginDeps, "operatorForEmail" | "signup"> = {},
 ): NonNullable<ApiDependencies["webLogin"]> {
   const provider = createGoogleLogin({
     clientId: config.clientId,
@@ -26,7 +29,15 @@ export function createApiWebLogin(
     redirectUri: `${origin}/login/callback`,
   });
   return {
-    start: (now) => startGoogleLogin({ store, provider, now }),
+    start: (now, client) =>
+      startGoogleLogin({
+        store,
+        provider,
+        now,
+        ...(client
+          ? { client: client.client, clientChallenge: client.challenge }
+          : {}),
+      }),
     complete: (state, binding, code, now) =>
       completeGoogleLogin({
         store,
@@ -35,6 +46,7 @@ export function createApiWebLogin(
         binding,
         code,
         hasOperator,
+        ...accounts,
         now,
       }),
     owner: (sub) => store.activeOperator(sub),

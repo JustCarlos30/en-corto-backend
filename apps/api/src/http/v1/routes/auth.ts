@@ -1,8 +1,10 @@
-// /v1 · Entrar con el teléfono: código por WhatsApp, tokens opacos y sesiones (DECISIONS.md D1-D3).
+// /v1 · Entrar: Google (canje del código del callback, D19) o, solo en
+// preview, código por WhatsApp; tokens opacos y sesiones (DECISIONS.md D1-D3).
 // Contrato: docs/api/openapi.yaml. Las reglas viven en los casos de uso de
 // @encorto/application (app-auth.ts); aquí solo se valida la forma y se responde.
 import {
   type DeviceStore,
+  exchangeGoogleCode,
   type IdentityDeps,
   identifyAppPhone,
   normalizePhone,
@@ -13,6 +15,7 @@ import {
   validAppToken,
   validOtpCode,
   verifyAppOtp,
+  type WebLoginStore,
 } from "@encorto/application";
 import {
   clientIp,
@@ -29,10 +32,13 @@ export type AuthDeps = {
   otp: OtpStore;
   /** APP_OTP_SECRET (HMAC del código). */
   otpSecret: string;
-  /** TEMPLATE_TEST_MODE=preview: el código vuelve en `testCode`. */
+  /**
+   * TEMPLATE_TEST_MODE=preview: el código vuelve en `testCode`. En live el
+   * código por WhatsApp no es una forma de entrar: 410 `otp_disabled` (D19).
+   */
   preview: boolean;
-  /** Live: KAPSO_TEMPLATE_OTP configurada; sin ella, 503. */
-  canSend: boolean;
+  /** Códigos de canje de Entrar con Google; sin esto, el canje es 501. */
+  google?: Pick<WebLoginStore, "takeExchange">;
   /** Teléfono → operadora activa o prospecto (alta abierta). */
   identity: IdentityDeps;
   /** Para borrar el push de la sesión que se cierra. */
@@ -58,6 +64,11 @@ function bodyPhone(value: unknown): string {
       : null;
   if (!phone) throw new V1Error("bad_request", "Teléfono de 10 dígitos.");
   return phone;
+}
+
+/** Live: entrar es con Google; el código por WhatsApp solo existe en preview. */
+function otpOnlyInPreview(auth: AuthDeps) {
+  if (!auth.preview) throw new V1Error("otp_disabled");
 }
 
 /** IP del cliente detrás de CloudFront + ALB (TRUST_PROXY_HOPS), para los topes. */
@@ -97,6 +108,7 @@ const requestOtp = operation<"public">({
   auth: "public",
   handler: async (ctx) => {
     const auth = need(ctx.deps.auth);
+    otpOnlyInPreview(auth);
     const body = only(await readJson(ctx), ["phone"]);
     const phone = bodyPhone(body.phone);
     await throttleOtpIp(ctx);
@@ -107,7 +119,6 @@ const requestOtp = operation<"public">({
         otp: auth.otp,
         secret: auth.otpSecret,
         preview: auth.preview,
-        canSend: auth.canSend,
         eligible: async (p, at) =>
           (await identifyAppPhone(auth.identity, p, at, { touch: false }))
             .status !== "none",
@@ -116,6 +127,7 @@ const requestOtp = operation<"public">({
       phone,
       now,
     );
+    if (result.status === "disabled") throw new V1Error("otp_disabled");
     if (result.status === "unavailable") throw new V1Error("unavailable");
     if (result.status === "throttled")
       throw new V1Error("rate_limited", undefined, {
@@ -134,6 +146,7 @@ const verifyOtp = operation<"public">({
   auth: "public",
   handler: async (ctx) => {
     const auth = need(ctx.deps.auth);
+    otpOnlyInPreview(auth);
     const body = only(await readJson(ctx), ["phone", "code", "deviceLabel"]);
     const phone = bodyPhone(body.phone);
     if (!validOtpCode(body.code))
@@ -160,6 +173,49 @@ const verifyOtp = operation<"public">({
     // Prospecto que pasó el tope diario del alta (ADR 0017).
     if (result.status === "limit")
       throw new V1Error("rate_limited", undefined, { "retry-after": "3600" });
+    send(ctx, 200, result.pair);
+  },
+});
+
+// POST /v1/auth/google/exchange
+const exchangeGoogleLogin = operation<"public">({
+  operationId: "exchangeGoogleLogin",
+  method: "POST",
+  path: "/auth/google/exchange",
+  auth: "public",
+  handler: async (ctx) => {
+    const google = need(ctx.deps.auth?.google);
+    const body = only(await readJson(ctx), ["code", "verifier", "deviceLabel"]);
+    if (typeof body.code !== "string" || body.code.length > 128)
+      throw new V1Error("bad_request");
+    const verifier = body.verifier;
+    if (
+      verifier !== undefined &&
+      (typeof verifier !== "string" || verifier.length > 128)
+    )
+      throw new V1Error("bad_request");
+    const label = body.deviceLabel;
+    if (label !== undefined && (typeof label !== "string" || label.length > 60))
+      throw new V1Error("bad_request");
+    await throttle(ctx, "google.exchange", peer(ctx));
+    const result = await exchangeGoogleCode(
+      {
+        store: google,
+        sessions: ctx.deps.appSessions,
+        resolve: (id) => ctx.deps.operators.resolve(id),
+      },
+      {
+        code: body.code,
+        ...(verifier !== undefined ? { verifier } : {}),
+        ...(label ? { label } : {}),
+      },
+      ctx.clock.date(),
+    );
+    if (result.status !== "ok")
+      throw new V1Error(
+        "unauthorized",
+        "El inicio de sesión venció. Vuelve a entrar con Google.",
+      );
     send(ctx, 200, result.pair);
   },
 });
@@ -255,6 +311,7 @@ const revokeSession = operation<"phone">({
 export const authOperations: V1Operation[] = [
   requestOtp,
   verifyOtp,
+  exchangeGoogleLogin,
   refreshSession,
   logout,
   listSessions,

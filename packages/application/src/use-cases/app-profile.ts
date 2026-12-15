@@ -77,7 +77,8 @@ export function appMe(
   return {
     operatorId: caller.operatorId,
     businessId: caller.businessId,
-    phone: normalizePhone(caller.phone) ?? caller.phone,
+    // Quien entra solo con Google (D19) no tiene teléfono verificado: null.
+    phone: caller.phone ? (normalizePhone(caller.phone) ?? caller.phone) : null,
     ...(profile
       ? {
           profile: {

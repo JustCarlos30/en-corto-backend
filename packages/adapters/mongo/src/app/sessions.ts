@@ -85,7 +85,8 @@ export async function openAppSessionStore(
         !DIGEST.test(s.accessHash) ||
         !DIGEST.test(s.refreshHash) ||
         !s.operatorId ||
-        !/^\d{10}$/.test(s.phone) ||
+        // "" = entró con Google sin teléfono verificado (D19).
+        (s.phone !== "" && !/^\d{10}$/.test(s.phone)) ||
         s.accessExpiresAt <= s.now ||
         s.refreshExpiresAt <= s.now
       )

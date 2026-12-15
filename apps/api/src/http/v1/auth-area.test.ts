@@ -1,11 +1,18 @@
+import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import {
   type Account,
   type AccountStore,
+  type AppProfileStore,
+  clientChallengeOf,
+  exchangeCodeDigest,
+  googleAccountId,
+  googleOperatorId,
   memoryAppSessions,
   memoryDevices,
   memoryOtp,
   type TemplateStore,
+  type WebLoginStore,
 } from "@encorto/application";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../index.js";
@@ -26,6 +33,7 @@ const business = {
   businessId: "platform",
   phoneNumberId: "123456",
   phones: ["5215599990000"],
+  operatorEmails: ["ana@example.com"],
   secret: "k".repeat(32),
 };
 // Configurada como 521…: el id canónico es el mismo que entra con 10 dígitos.
@@ -105,9 +113,49 @@ afterEach(async () => {
   );
 });
 
-async function fixture(
-  over: { preview?: boolean; canSend?: boolean; hops?: number } = {},
-) {
+/** Códigos de canje en memoria, con las reglas del store de Mongo (D19). */
+function googleCodes(now: () => Date) {
+  type Row = Parameters<WebLoginStore["issueExchange"]>[0] & { used?: true };
+  const rows = new Map<string, Row>();
+  const store: Pick<WebLoginStore, "takeExchange"> = {
+    async takeExchange(codeHash, challenge, at) {
+      const row = rows.get(codeHash);
+      if (
+        !row ||
+        row.used ||
+        row.expiresAt <= at ||
+        row.clientChallenge !== challenge
+      )
+        return null;
+      row.used = true;
+      return {
+        operatorId: row.operatorId,
+        identity: row.identity,
+        scope: row.scope,
+      };
+    },
+  };
+  /** Lo que deja el callback: devuelve el código en claro. */
+  const issue = (
+    operatorId: string,
+    scope: "operator" | "signup",
+    clientChallenge?: string,
+  ) => {
+    const code = randomBytes(32).toString("base64url");
+    rows.set(exchangeCodeDigest(code), {
+      codeHash: exchangeCodeDigest(code),
+      operatorId,
+      identity: "sub-1",
+      scope,
+      ...(clientChallenge ? { clientChallenge } : {}),
+      expiresAt: new Date(now().getTime() + 60_000),
+    });
+    return code;
+  };
+  return { store, issue };
+}
+
+async function fixture(over: { preview?: boolean; hops?: number } = {}) {
   const { accounts, rows } = accountsDouble();
   const appSessions = memoryAppSessions();
   const otp = memoryOtp();
@@ -115,6 +163,7 @@ async function fixture(
   const operators = createOperatorResolver(business, accounts);
   const log = vi.fn();
   const limiter = vi.fn(async () => 0);
+  const google = googleCodes(() => NOW);
   const v1: V1Dependencies = {
     appSessions,
     operators,
@@ -124,7 +173,7 @@ async function fixture(
       otp,
       otpSecret: "o".repeat(32),
       preview: over.preview ?? true,
-      canSend: over.canSend ?? false,
+      google: google.store,
       identity: {
         candidates: phoneCandidates(business),
         isOperator: async (id) => (await operators.resolve(id)) !== null,
@@ -134,6 +183,8 @@ async function fixture(
       log,
     },
     signup: { accounts },
+    // GET /v1/me solo lee la cuenta.
+    me: { accounts: accounts as unknown as AppProfileStore },
     devices: { store: devices },
     notifications: { store: devices },
   };
@@ -190,7 +241,17 @@ async function fixture(
       scope: string;
     };
   };
-  return { call, login, rows, otp, devices, log, limiter, appSessions };
+  return {
+    call,
+    login,
+    rows,
+    otp,
+    devices,
+    log,
+    limiter,
+    appSessions,
+    google,
+  };
 }
 
 describe("v1 auth", () => {
@@ -301,24 +362,21 @@ describe("v1 auth", () => {
     expect(limited.headers.get("retry-after")).toBe("42");
   });
 
-  it("en live sin plantilla responde 503; con plantilla, 202 sin testCode", async () => {
-    const off = await fixture({ preview: false });
-    const res = await off.call("/auth/otp", {
-      method: "POST",
-      body: { phone: PHONE },
-    });
-    expect(res.status).toBe(503);
-    expect((res.body?.error as { code: string } | undefined)?.code).toBe(
-      "unavailable",
-    );
-    const on = await fixture({ preview: false, canSend: true });
-    const ok = await on.call("/auth/otp", {
-      method: "POST",
-      body: { phone: PHONE },
-    });
-    expect(ok.status).toBe(202);
-    expect(ok.body).not.toHaveProperty("testCode");
-    expect(on.log).not.toHaveBeenCalled();
+  it("en live el código por WhatsApp no es una forma de entrar: 410 otp_disabled en pedir y verificar (D19)", async () => {
+    const live = await fixture({ preview: false });
+    for (const [path, body] of [
+      ["/auth/otp", { phone: PHONE }],
+      ["/auth/otp/verify", { phone: PHONE, code: "123456" }],
+    ] as const) {
+      const res = await live.call(path, { method: "POST", body });
+      expect(res.status).toBe(410);
+      expect((res.body?.error as { code: string } | undefined)?.code).toBe(
+        "otp_disabled",
+      );
+    }
+    expect(live.otp.rows.size).toBe(0);
+    expect(live.limiter).not.toHaveBeenCalled();
+    expect(live.log).not.toHaveBeenCalled();
   });
 
   it("refresh rota una vez; reusar el viejo tumba la sesión", async () => {
@@ -387,6 +445,150 @@ describe("v1 auth", () => {
       (await f.call("/auth/sessions", { token: a.accessToken })).status,
     ).toBe(401);
     expect(mine?.id).toBeDefined();
+  });
+});
+
+describe("v1 entrar con Google (D19)", () => {
+  const emailOperator = googleOperatorId("platform", "ana@example.com");
+
+  it("una operadora fija canjea su código (también en live) y /me responde; el código es de un solo uso", async () => {
+    const f = await fixture({ preview: false });
+    const code = f.google.issue(fixedId?.operatorId ?? "", "operator");
+    const res = await f.call("/auth/google/exchange", {
+      method: "POST",
+      body: { code, deviceLabel: "Chrome" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body?.scope).toBe("operator");
+    expect(f.limiter).toHaveBeenCalledWith(
+      "google.exchange",
+      expect.any(String),
+      expect.any(Date),
+    );
+    const token = res.body?.accessToken as string;
+    expect((await f.call("/me", { token })).body).toMatchObject({
+      operatorId: fixedId?.operatorId,
+      businessId: "platform",
+      phone: "5599990000",
+    });
+    const again = await f.call("/auth/google/exchange", {
+      method: "POST",
+      body: { code },
+    });
+    expect(again.status).toBe(401);
+    expect((again.body?.error as { code: string } | undefined)?.code).toBe(
+      "unauthorized",
+    );
+    // Refresh rota igual que con el código de WhatsApp.
+    const next = await f.call("/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: res.body?.refreshToken },
+    });
+    expect(next.status).toBe(200);
+  });
+
+  it("una fija por correo (BUSINESS_OPERATOR_EMAILS) opera sin teléfono: /me con phone null", async () => {
+    const f = await fixture({ preview: false });
+    const code = f.google.issue(emailOperator, "operator");
+    const res = await f.call("/auth/google/exchange", {
+      method: "POST",
+      body: { code },
+    });
+    expect(res.status).toBe(200);
+    const token = res.body?.accessToken as string;
+    expect((await f.call("/me", { token })).body).toMatchObject({
+      operatorId: emailOperator,
+      businessId: "platform",
+      phone: null,
+    });
+  });
+
+  it("la app canjea solo con su verificador; el dashboard no manda verificador", async () => {
+    const f = await fixture({ preview: false });
+    const verifier = Buffer.alloc(32, 6).toString("base64url");
+    const code = f.google.issue(
+      emailOperator,
+      "operator",
+      clientChallengeOf(verifier),
+    );
+    const call = (body: Record<string, unknown>) =>
+      f.call("/auth/google/exchange", { method: "POST", body });
+    expect((await call({ code })).status).toBe(401);
+    expect(
+      (
+        await call({
+          code,
+          verifier: Buffer.alloc(32, 1).toString("base64url"),
+        })
+      ).status,
+    ).toBe(401);
+    expect((await call({ code, verifier })).status).toBe(200);
+    const web = f.google.issue(emailOperator, "operator");
+    expect((await call({ code: web, verifier })).status).toBe(401);
+  });
+
+  it("valida la forma: 400 por llaves de más o tipos", async () => {
+    const f = await fixture();
+    for (const body of [
+      {},
+      { code: 1 },
+      { code: "x", extra: true },
+      { code: "x", verifier: 5 },
+      { code: "x", deviceLabel: "x".repeat(61) },
+    ])
+      expect(
+        (await f.call("/auth/google/exchange", { method: "POST", body }))
+          .status,
+      ).toBe(400);
+  });
+
+  it("cuenta de Google nueva → signup (403 signup_required fuera de /signup) → confirmar → operator sin teléfono", async () => {
+    const f = await fixture({ preview: false });
+    const accountId = googleAccountId("platform", "sub-1");
+    // Lo que deja el callback: prospecto sin teléfono y código `signup`.
+    f.rows.set(accountId, {
+      operatorId: accountId,
+      phone: "",
+      status: "prospecto",
+      createdAt: NOW.toISOString(),
+    });
+    const res = await f.call("/auth/google/exchange", {
+      method: "POST",
+      body: { code: f.google.issue(accountId, "signup") },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body?.scope).toBe("signup");
+    const token = res.body?.accessToken as string;
+    const blocked = await f.call("/me", { token });
+    expect(blocked.status).toBe(403);
+    expect((blocked.body?.error as { code: string } | undefined)?.code).toBe(
+      "signup_required",
+    );
+    expect(
+      (
+        await f.call("/signup/draft", {
+          method: "PUT",
+          token,
+          body: {
+            name: "Ana López",
+            clinic: "Nutri Ana",
+            priceMinor: 65_000,
+            clabe: CLABE,
+            holder: "Ana López",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    const me = await f.call("/signup/confirm", { method: "POST", token });
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({ operatorId: accountId, phone: null });
+    // La misma sesión ya es operator (promote) y /me responde.
+    const after = await f.call("/me", { token });
+    expect(after.status).toBe(200);
+    expect(after.body).toMatchObject({
+      phone: null,
+      profile: { name: "Ana López" },
+    });
   });
 });
 

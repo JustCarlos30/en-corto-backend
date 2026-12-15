@@ -68,11 +68,15 @@ export interface ApiDependencies {
     ): Promise<string | null>;
   };
   /**
-   * Entrar con Google (ADR 0020): vía secundaria del dashboard en /app/, que
-   * después usa /v1 con la cookie de sesión. Requiere business.
+   * Entrar con Google (ADR 0020, D19): login del dashboard (/app/) y de la
+   * app móvil; el callback entrega un código de canje para
+   * `POST /v1/auth/google/exchange`. Requiere business.
    */
   webLogin?: {
-    start(now: Date): Promise<{ url: string; binding: string }>;
+    start(
+      now: Date,
+      client?: { client: "app"; challenge: string },
+    ): Promise<{ url: string; binding: string }>;
     complete(
       state: string,
       binding: string,

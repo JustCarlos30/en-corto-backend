@@ -20,6 +20,7 @@ export const APP_RATE_RULES: Readonly<Record<string, readonly RateRule[]>> = {
   "otp.ip": [{ windowMs: HOUR, max: 20 }],
   "otp.verify": [{ windowMs: HOUR, max: 10 }],
   refresh: [{ windowMs: MINUTE, max: 30 }],
+  "google.exchange": [{ windowMs: MINUTE, max: 30 }],
   chat: [{ windowMs: MINUTE, max: 20 }],
   "plans.create": [{ windowMs: MINUTE, max: 30 }],
   default: [{ windowMs: MINUTE, max: 300 }],

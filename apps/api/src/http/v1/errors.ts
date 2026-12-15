@@ -9,6 +9,7 @@ type V1ErrorCode =
   | "not_found"
   | "method_not_allowed"
   | "conflict"
+  | "otp_disabled"
   | "payload_too_large"
   | "unsupported_media_type"
   | "unprocessable"
@@ -24,6 +25,7 @@ const DEFAULTS: Record<V1ErrorCode, [number, string]> = {
   not_found: [404, "No existe."],
   method_not_allowed: [405, "Método no permitido."],
   conflict: [409, "El estado cambió; vuelve a cargar."],
+  otp_disabled: [410, "Entra con Google."],
   payload_too_large: [413, "El contenido es demasiado grande."],
   unsupported_media_type: [415, "Manda JSON."],
   unprocessable: [422, "Revisa los datos."],
