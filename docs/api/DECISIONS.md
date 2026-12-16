@@ -1499,11 +1499,113 @@ puede resolver.
   (solo pasa por este camino): no hay a quién preguntarle por la solicitud
   anterior y ya no se puede pagar. Si un pago tardío sí entra, `settle`
   acepta `expired` como siempre.
-- El rechazo explícito de pey sigue igual: «No pude mandarte el cobro» y
-  `payment_failed`. `payment_unknown` queda para cuando pey no contesta al
+- El rechazo explícito de pey ya no termina en «No pude mandarte el cobro»:
+  desde D33 el cliente puede seguir con QR u otro celular (con
+  `payment_failed` a la profesional). `payment_unknown` queda para cuando pey no contesta al
   revisar una solicitud con `transactionId` (D29).
 - Logs: `pey codi.pn: charge=<8> unknown http=… ms=…` al crear y
   `pey codi: charge=<8> unknown→expired` al vencer.
+
+## D32 · Corregir la cita en el chat no deja vivo el cobro del plan corregido
+
+**Por qué.** En producción la profesional escribió tres mensajes seguidos para
+la misma cita del mismo paciente («Crea una cita a las 8 para mamá…», «Es para
+las 8 p.m.», «Hoy a las 9 p.m. y lánzale la confirmación»). Aprobó cada plan
+antes de escribir el siguiente, así que se ejecutaron los tres: tres cobros
+vivos, dos con la invitación pendiente (D24), y cuando el paciente abrió la
+ventana de 24 h `deliverPendingOffers` le mandó las dos de golpe, más la de la
+última. El reemplazo de planes (`savePlan` marca `supersededAt`) solo impedía
+aprobar un plan viejo; no deshacía lo que ya había ejecutado.
+
+**Ahora.**
+
+- Cada paso `charge`/`chargeNew` ejecutado guarda en su resultado el cobro
+  que creó o aprobó (`PlanStepResult.chargeId`). No cambia el contrato: la app
+  solo ve `state` y `result`.
+- Cadena de correcciones (`replacedPlanChain`, `use-cases/replaced-plan.ts`):
+  los planes que el plan en ejecución reemplazó, directa o indirectamente
+  (A ← B ← C), donde cada eslabón tiene `supersededAt` igual al `createdAt`
+  del siguiente (así lo guarda `savePlan` en Mongo; el fake en memoria ahora
+  también), es de la operadora (no un «Mover cita» de paciente) y se creó a lo
+  más `CONVERSATION_MS` (30 min) antes. Un plan viejo que solo quedó
+  reemplazado por uno nuevo horas después no cuenta como corregido.
+- Cuando un paso de cobro del plan nuevo deja un cobro vivo (`offered`,
+  `sending`, `pending`, `unknown`; también si su invitación quedó pendiente),
+  el worker cancela los cobros que creó esa cadena **para el mismo paciente**
+  (mismo teléfono) que siguen en `draft`/`offered` **sin** `transactionId` ni
+  `codiId` (nada en pey). Usa el mismo `store.cancel` del paso «Cancelar»
+  (D24): cierra el flujo y quita la invitación pendiente. Corre en el worker
+  (`runQueuedPlan` y el «Sí»), nunca en el api.
+- El resultado del paso lo dice en una línea: «Cancelé la cita anterior de
+  Mamá (mié 16 de dic, 08:00).».
+- No se toca: otro paciente, un plan fuera de la cadena, un cobro ya en CoDi
+  o pagado, ni el gemelo de D24 (si el paso solo reutilizó un cobro vivo de la
+  misma cita, su borrador se cancela y no se cancela nada más).
+- `deliverPendingOffers` relee el cobro después de reclamar la marca: una
+  invitación de un cobro cancelado (o que ya no está en `offer`) nunca sale,
+  aunque se haya leído antes de cancelarse.
+
+**Límite conocido.** No hay forma estructural de distinguir «corrige la cita»
+de «agenda otra cita para el mismo paciente» si se piden en mensajes
+separados dentro de 30 min y cada plan se aprueba por separado: el segundo
+cancelaría el primero (y lo dice en su resultado). Para dos citas del mismo
+paciente, que vayan en el mismo mensaje/plan.
+
+## D33 · Push CoDi rechazado: seguir con QR u otro celular en el mismo cobro
+
+**Por qué.** pey contestó HTTP 400 `CREATE_CODI_PN_ERROR` al crear un push:
+típicamente el celular no está registrado en CoDi. El cliente solo leía «No
+pude mandarte el cobro. X te contactará.» y el cobro quedaba muerto, aunque el
+flujo ya sabe cobrar por QR o a otro celular.
+
+**Ahora.**
+
+- En `sendCodi`, si el push vuelve `rejected`, el store reabre **el mismo
+  cobro** (`reopenRejectedCodi`): solo un push `rejected` en `waiting` sin
+  `transactionId` ni `codiId` pasa a `offered` en el paso `method` con
+  `flow.codi.retries` + 1. Es un reclamo único (CAS) y comparte el tope de
+  `MAX_CODI_RETRIES` (2) con «Mandar otro código» (D29).
+- Al cliente: «No pude mandarte el cobro CoDi al *55 •••• 5678*: ese número no
+  lo recibió (puede que no tenga CoDi activado). No se te cobró nada. ¿Cómo
+  quieres seguir?» con «Código QR» (`pac_qr`) y «Usar otro número»
+  (`pac_tel_otro`; ahora también vale en el paso `method`). Desde ahí sigue el
+  flujo de siempre: `startPayment` → QR o push al celular nuevo.
+- Sin doble cobro: un push rechazado no creó nada en pey, y el reintento usa el
+  mismo cobro (un solo id; nunca un segundo cobro).
+- A la profesional, `payment_failed` como antes. Con el tope alcanzado (o un
+  store sin el método) queda el texto anterior «No pude mandarte el cobro. X te
+  contactará.».
+- `unknown` (pey no contestó claro) no se reabre: sigue D31.
+- El log del adaptador (`pey codi.pn: charge=<8> …`) no cambia: sin teléfonos.
+
+## D34 · «¡Ya cayó!» por plantilla con «Van X de N» (`pago_confirmado`)
+
+**Por qué.** La plantilla aprobada en Meta es `pago_confirmado` (es_MX,
+UTILITY, sin botones): «¡Ya cayó! El banco ya confirmó el pago de {{1}} por
+{{2}} de su consulta de hoy. Con este van {{3}} de {{4}} pagos confirmados en
+tu agenda del día.» El worker mandaba solo dos variables (alias e importe), y
+Meta rechaza una plantilla con variables de menos.
+
+**Ahora.**
+
+- `createKapsoYaCayoSender` manda 4 variables en orden: alias, importe
+  («$550», «$1,200», «$550.50»: `templateAmount`), confirmados y total.
+- El conteo es una consulta del store de cobros (`PaymentStore.dayTally`,
+  Mongo y fake), no del worker: cobros del consultorio cuya cita cae **hoy**
+  en la hora del centro de México (`appointmentAt` se compara como instante;
+  el índice `{ businessId, mode, appointmentAt }` acota de ayer a mañana).
+  `{{3}}` = `verified` (incluye este pago). `{{4}}` = todos menos
+  `cancelled`, `expired` y `draft` (un borrador nunca se aprobó ni le llegó al
+  cliente). La regla vive en `dayTallyCounts` (dominio) y la usan ambos.
+- `yaCayoTally` asegura al menos 1 confirmado y nunca más confirmados que el
+  total.
+- **Si contar falla, no sale la plantilla** (nunca un «Van X de N» inventado:
+  «1 de 1» sería falso con más citas). El push y el SSE de `payment.verified`
+  ya salieron antes de la plantilla, así que el aviso se cierra como si no
+  hubiera plantilla (`accepted` con app; `pending` sin outbox, que con
+  `API_V1=on` obligatoria no pasa).
+- `KAPSO_TEMPLATE_YA_CAYO` debe apuntar a `pago_confirmado` (o a otra con las
+  mismas 4 variables).
 
 ## Migrar teléfonos antes de encender API_V1
 
@@ -1617,7 +1719,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `KAPSO_TEMPLATE_CITA_HOY` | api, worker | Opcional (D25, D26). Plantilla de invitación para citas de HOY (`confirmacion_cita`: nombre, negocio, hora). En el api solo decide `clientChannel`. |
 | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | worker | Opcional (D25, D30). Recordatorio de una cita de hoy sin confirmar (`recordatorio_confirmacion`: nombre, negocio, hora): la pagada sin confirmar asistencia y, desde D30, la invitación sin contestar. |
 | `KAPSO_TEMPLATE_CITA` | api, worker | Ya existía en el worker (invitación `apartar`); ahora el api también la lee para `clientChannel` (D26). |
-| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). |
+| `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). Desde D34, `pago_confirmado` con 4 variables: alias, importe, confirmados y total del día. |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |

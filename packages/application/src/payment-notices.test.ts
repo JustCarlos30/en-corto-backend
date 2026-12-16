@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   type Charge,
+  dayTallyCounts,
   type EventOutbox,
   memoryEventOutbox,
   type PaymentStore,
@@ -65,6 +66,8 @@ function fakeStore(charges: Charge[], _session?: { open: boolean }) {
         if (c?.notification === "sending") c.notification = status;
       },
     ),
+    // D34: mismo conteo que el adaptador Mongo.
+    dayTally: vi.fn(async (at: Date) => dayTallyCounts([...byId.values()], at)),
   };
   return { store: store as unknown as PaymentStore, byId, spies: store };
 }
@@ -114,6 +117,7 @@ describe("«¡Ya cayó!» sin perderse", () => {
     expect(template).toHaveBeenCalledWith(
       "op-1",
       expect.objectContaining({ id: "a2" }),
+      { confirmed: 1, total: 1 },
     );
     expect(byId.get("a2")?.notification).toBe("accepted");
   });
@@ -264,5 +268,101 @@ describe("«¡Ya cayó!» sin texto libre por WhatsApp", () => {
     await runPaymentMaintenance(d);
     await runPaymentMaintenance(d);
     expect(byId.get("p6")?.notification).toBe("pending");
+  });
+});
+
+describe("D34 · «Van X de N» en la plantilla «¡Ya cayó!»", () => {
+  // 12:00 en CDMX del 14 de diciembre.
+  const others: Charge[] = [
+    // Pagado antes, hoy a las 9:00.
+    verified("p1", {
+      notification: "accepted",
+      appointmentAt: "2026-12-14T09:00:00-06:00",
+    }),
+    // Por pagar hoy a las 17:00 (invitación enviada).
+    verified("p2", {
+      status: "offered",
+      notification: "accepted",
+      appointmentAt: "2026-12-14T17:00:00-06:00",
+    }),
+    // Hoy a las 23:30 en CDMX (ya es 15 en UTC): cuenta como hoy.
+    verified("p3", {
+      status: "pending",
+      notification: "accepted",
+      appointmentAt: "2026-12-15T05:30:00.000Z",
+    }),
+    // Cancelado, vencido y borrador de hoy: no cuentan.
+    verified("x1", {
+      status: "cancelled",
+      notification: "accepted",
+      appointmentAt: "2026-12-14T10:00:00-06:00",
+    }),
+    verified("x2", {
+      status: "expired",
+      notification: "accepted",
+      appointmentAt: "2026-12-14T11:00:00-06:00",
+    }),
+    verified("x3", {
+      status: "draft",
+      notification: "accepted",
+      appointmentAt: "2026-12-14T12:00:00-06:00",
+    }),
+    // Mañana y ayer (en CDMX): no cuentan.
+    verified("x4", {
+      notification: "accepted",
+      appointmentAt: "2026-12-15T09:00:00-06:00",
+    }),
+    verified("x5", {
+      notification: "accepted",
+      appointmentAt: "2026-12-13T23:00:00-06:00",
+    }),
+  ];
+
+  it("cuenta los confirmados y el total del día en CDMX, con este pago incluido", async () => {
+    const { store } = fakeStore([
+      verified("a9", { appointmentAt: "2026-12-14T13:00:00-06:00" }),
+      ...others,
+    ]);
+    const template = vi.fn(async () => "accepted" as const);
+    await runPaymentMaintenance(
+      deps(store, {
+        events: { outbox: memoryEventOutbox(), businessId: BIZ },
+        template,
+      }),
+    );
+    expect(template).toHaveBeenCalledWith(
+      "op-1",
+      expect.objectContaining({ id: "a9" }),
+      { confirmed: 2, total: 4 },
+    );
+  });
+
+  it("si el conteo falla, no sale una plantilla con números inventados y el push sí", async () => {
+    const { store, byId, spies } = fakeStore([verified("a10")]);
+    spies.dayTally.mockRejectedValueOnce(new Error("mongo"));
+    const outbox = memoryEventOutbox();
+    const template = vi.fn(async () => "accepted" as const);
+    await runPaymentMaintenance(
+      deps(store, { events: { outbox, businessId: BIZ }, template }),
+    );
+    expect(template).not.toHaveBeenCalled();
+    expect(outbox.events.map((e) => e.type)).toContain("payment.verified");
+    expect(byId.get("a10")?.notification).toBe("accepted");
+  });
+
+  it("nunca manda menos de 1 confirmado ni más confirmados que el total", async () => {
+    const { store, spies } = fakeStore([verified("a11")]);
+    spies.dayTally.mockResolvedValueOnce({ confirmed: 0, total: 0 });
+    const template = vi.fn(async () => "accepted" as const);
+    await runPaymentMaintenance(
+      deps(store, {
+        events: { outbox: memoryEventOutbox(), businessId: BIZ },
+        template,
+      }),
+    );
+    expect(template).toHaveBeenCalledWith("op-1", expect.anything(), {
+      confirmed: 1,
+      total: 1,
+    });
   });
 });

@@ -20,13 +20,17 @@ export {
   type ChatMessage,
   type ChatRole,
   type ChatStatus,
+  DAY_TALLY_EXCLUDED,
+  type DayTally,
   DEFAULT_NOTIFICATION_PREFERENCES,
   type Device,
   type DevicePlatform,
+  dayTallyCounts,
   formatPesos,
   isAppEventType,
   isTemplateName,
   type JobOutcome,
+  mexicoDay,
   moneyMinor,
   type NotificationPreferences,
   OTP_LENGTH,
@@ -591,6 +595,7 @@ export {
   type PaymentEvents,
   publishChargeUpdate,
   type YaCayoTemplate,
+  yaCayoTally,
 } from "./use-cases/payment-notices.js";
 export {
   buildPlanSteps,
@@ -605,6 +610,10 @@ export { processNextOperatorCommand } from "./use-cases/process-next-operator-co
 export { processNextTemplate } from "./use-cases/process-next-template.js";
 export { reconcilePayment } from "./use-cases/reconcile-payment.js";
 export { recordTestReply } from "./use-cases/record-test-reply.js";
+export {
+  cancelReplacedCharges,
+  replacedPlanChain,
+} from "./use-cases/replaced-plan.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 export {
   DEFAULT_SOUL,

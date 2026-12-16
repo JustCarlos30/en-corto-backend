@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantPlan } from "@encorto/application";
+import { type AssistantPlan, replacedPlanChain } from "@encorto/application";
 import { type Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MEMORY_LIMIT, openAssistantStore } from "./assistant/store.js";
@@ -290,5 +290,32 @@ describe.skipIf(!uri)("assistant store against real Mongo", () => {
         now,
       ),
     ).toBe("full");
+  });
+  it("D32: la cadena de correcciones (supersededAt = createdAt) y el cobro de cada paso", async () => {
+    const store = await openAssistantStore(db, {
+      businessId: "chain",
+      mode: "live",
+    });
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    await store.savePlan(plan("a", at(0)));
+    await store.claimPlanSteps("op", "all", at(0), { planId: "a" });
+    await store.recordPlanResults(
+      "op",
+      [{ n: 1, state: "done", result: "ok", chargeId: "c-a" }],
+      "a",
+    );
+    await store.savePlan(plan("b", at(1)));
+    await store.savePlan(plan("c", at(2)));
+    const a = await store.getPlan("a");
+    expect(a?.supersededAt).toBe(at(1).toISOString());
+    expect(a?.results).toEqual([
+      { n: 1, state: "done", result: "ok", chargeId: "c-a" },
+    ]);
+    expect(
+      (await replacedPlanChain(store, "op", "c", at(2))).map((p) => p.id),
+    ).toEqual(["b", "a"]);
+    // Un plan nuevo una hora después no hereda la cadena.
+    await store.savePlan(plan("d", at(62)));
+    expect(await replacedPlanChain(store, "op", "d", at(62))).toEqual([]);
   });
 });

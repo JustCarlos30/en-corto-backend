@@ -38,6 +38,7 @@ export function flowOperations({
   | "claimCodiNotice"
   | "stopCodiNotices"
   | "restartCodi"
+  | "reopenRejectedCodi"
   | "unconfirmedDue"
   | "claimUnconfirmed"
   | "markReoffered"
@@ -374,6 +375,45 @@ export function flowOperations({
           {
             $unset: ["transactionId", "transactionKey", "codiId", "nextCheck"],
           },
+        ],
+        after,
+      );
+    },
+    async reopenRejectedCodi(id, now) {
+      // D33: el push rechazado no creó nada en pey; el reclamo es este cambio
+      // de estado y cuenta como un reintento (mismo tope que restartCodi).
+      return charges.findOneAndUpdate(
+        {
+          _id: key(id),
+          ...scope,
+          status: "rejected",
+          "flow.step": "waiting",
+          payMethod: { $ne: "qr" },
+          transactionId: { $exists: false },
+          codiId: { $exists: false },
+          $or: [
+            { "flow.codi.retries": { $exists: false } },
+            { "flow.codi.retries": { $lt: 2 } },
+          ],
+        },
+        [
+          {
+            $set: {
+              status: "offered",
+              "flow.step": "method",
+              "flow.updatedAt": now.toISOString(),
+              "flow.codi": {
+                $mergeObjects: [
+                  {
+                    retries: {
+                      $add: [{ $ifNull: ["$flow.codi.retries", 0] }, 1],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          { $unset: ["expiresAt", "nextCheck"] },
         ],
         after,
       );

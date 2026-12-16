@@ -1,4 +1,4 @@
-import type { Charge, PaymentStatus } from "@encorto/domain";
+import type { Charge, DayTally, PaymentStatus } from "@encorto/domain";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 
@@ -19,12 +19,36 @@ export type PaymentEvents = { outbox: EventOutbox; businessId: string };
 
 /**
  * «¡Ya cayó!» por plantilla aprobada de WhatsApp (aviso opcional a la
- * profesional). `failed` = rechazada.
+ * profesional). `failed` = rechazada. `tally`: «Van X de N» de los cobros del
+ * día del consultorio, ya incluyendo este pago (D34).
  */
 export type YaCayoTemplate = (
   operatorId: string,
   charge: Charge,
+  tally: DayTally,
 ) => Promise<"accepted" | "failed" | "unknown">;
+
+/**
+ * D34: «Van X de N» para la plantilla, o null si no se pudo contar (o el
+ * store no cuenta). Siempre incluye este pago: al menos 1 confirmado y nunca
+ * más confirmados que el total.
+ */
+export async function yaCayoTally(
+  store: Pick<PaymentStore, "dayTally">,
+  now: Date,
+): Promise<DayTally | null> {
+  try {
+    if (!store.dayTally) return null;
+    const tally = await store.dayTally(now);
+    const confirmed = Math.max(1, Math.floor(tally.confirmed));
+    const total = Math.max(confirmed, Math.floor(tally.total));
+    return Number.isFinite(confirmed) && Number.isFinite(total)
+      ? { confirmed, total }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 type PaymentNoticeDeps = {
   store: PaymentStore;
@@ -124,9 +148,15 @@ async function announceWithoutChat(
     ? "accepted"
     : "pending";
   try {
-    if (d.template && d.hasOperator(notice.operatorId)) {
+    // D34: sin el conteo del día no sale la plantilla (nunca un «Van X de N»
+    // inventado); el push ya salió y el aviso se cierra como sin plantilla.
+    const tally =
+      d.template && d.hasOperator(notice.operatorId)
+        ? await yaCayoTally(d.store, d.now())
+        : null;
+    if (d.template && tally) {
       status = "unknown";
-      const sent = await d.template(notice.operatorId, notice);
+      const sent = await d.template(notice.operatorId, notice, tally);
       status =
         sent === "accepted" || (sent === "failed" && viaApp)
           ? "accepted"

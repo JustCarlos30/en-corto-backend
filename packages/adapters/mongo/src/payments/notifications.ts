@@ -1,4 +1,9 @@
-import type { PaymentStore } from "@encorto/application";
+import {
+  DAY_TALLY_EXCLUDED,
+  dayTallyCounts,
+  mexicoDay,
+  type PaymentStore,
+} from "@encorto/application";
 import { options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
@@ -12,7 +17,7 @@ export function notificationOperations({
   key,
 }: PaymentContext): Pick<
   PaymentStore,
-  "notification" | "pendingNotification" | "finishNotification"
+  "notification" | "pendingNotification" | "finishNotification" | "dayTally"
 > {
   const claim = (filter: Record<string, unknown>) =>
     charges.findOneAndUpdate(
@@ -33,6 +38,27 @@ export function notificationOperations({
         { $set: { notification: status } },
         options,
       );
+    },
+    async dayTally(now) {
+      // D34: «Van X de N» del día. appointmentAt guarda la zona que escribió
+      // la operadora y su prefijo AAAA-MM-DD es el día local de esa zona: se
+      // trae de ayer a mañana (índice { businessId, mode, appointmentAt }) y
+      // se cuenta por instante en la hora del centro de México.
+      const day = 86_400_000;
+      const from = mexicoDay(new Date(now.getTime() - day));
+      const to = mexicoDay(new Date(now.getTime() + day));
+      const rows = await charges
+        .find(
+          {
+            ...scope,
+            appointmentAt: { $gte: from, $lt: `${to}\uffff` },
+            status: { $nin: [...DAY_TALLY_EXCLUDED] },
+          },
+          { projection: { _id: 0, status: 1, appointmentAt: 1 } },
+        )
+        .limit(2000)
+        .toArray();
+      return dayTallyCounts(rows, now);
     },
   };
 }

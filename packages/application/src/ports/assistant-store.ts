@@ -137,6 +137,11 @@ export type PlanStepResult = {
   n: number;
   state: "done" | "failed";
   result: string;
+  /**
+   * Cobro que creó o aprobó un paso `charge`/`chargeNew` (D31). Sirve para
+   * cancelar lo que dejó vivo un plan que luego se corrigió.
+   */
+  chargeId?: string;
 };
 
 /** Plan guardado con su historia: qué se aprobó, qué se ejecutó y cómo. */
