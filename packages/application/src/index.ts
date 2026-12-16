@@ -447,6 +447,7 @@ export {
   type PlatformClabe,
   platformBank,
 } from "./use-cases/clabe-owner.js";
+export { UNCERTAIN_GRACE_MS } from "./use-cases/codi-uncertain.js";
 export {
   accessToken,
   CONNECT_FROM_SETTINGS,

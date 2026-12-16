@@ -1474,6 +1474,37 @@ los mensajes del equipo que llegan sin que ella escriba.
 evento del calendario al liberar el espacio, avisarle al cliente al cancelar,
 cuentas fijas sin documento en `accounts`, y un interruptor por cita.
 
+
+## D31 · Cobro CoDi sin respuesta clara de pey: sin alarma y vence solo
+
+**Por qué.** Si pey no contesta claro al crear el cobro (timeout de 8 s,
+código HTTP inesperado o respuesta con otra forma), el cobro queda `unknown`,
+pero la solicitud pudo llegar al banco del cliente. Antes se le decía al
+cliente «No pude mandarte el cobro» (falso si sí llegó) y la profesional
+recibía `payment_unknown` («No sé si el cobro llegó»), una duda que ella no
+puede resolver.
+
+**Ahora.**
+
+- Al cliente: «Te mandé tu cobro CoDi de *$X*. Si te aparece en tu banco,
+  toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco
+  otro.» Ningún push a la profesional en ese momento.
+- Si paga, el webhook firmado lo concilia (`settle` ya aceptaba `unknown`).
+- Si no, el worker (`expireUncertain`) lo pasa a `expired` cuando su
+  `expiresAt` pasó hace más de `UNCERTAIN_GRACE_MS` (2 min): un CoDi vencido
+  ya no se puede pagar y el webhook de un pago llega en segundos. Desde ahí
+  sigue D29: aviso de vencido con «Mandar otro código» y, sin respuesta,
+  `payment_unanswered`.
+- «Mandar otro código» se permite para un push vencido sin `transactionId`
+  (solo pasa por este camino): no hay a quién preguntarle por la solicitud
+  anterior y ya no se puede pagar. Si un pago tardío sí entra, `settle`
+  acepta `expired` como siempre.
+- El rechazo explícito de pey sigue igual: «No pude mandarte el cobro» y
+  `payment_failed`. `payment_unknown` queda para cuando pey no contesta al
+  revisar una solicitud con `transactionId` (D29).
+- Logs: `pey codi.pn: charge=<8> unknown http=… ms=…` al crear y
+  `pey codi: charge=<8> unknown→expired` al vencer.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

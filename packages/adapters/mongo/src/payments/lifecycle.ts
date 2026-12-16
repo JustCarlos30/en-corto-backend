@@ -1,4 +1,4 @@
-import type { PaymentStore } from "@encorto/application";
+import { type PaymentStore, UNCERTAIN_GRACE_MS } from "@encorto/application";
 import { options } from "./documents.js";
 import type { PaymentContext } from "./indexes.js";
 
@@ -9,7 +9,7 @@ export function lifecycleOperations({
   key,
 }: PaymentContext): Pick<
   PaymentStore,
-  "creationResult" | "settle" | "expiring" | "expire"
+  "creationResult" | "settle" | "expiring" | "expire" | "expireUncertain"
 > {
   return {
     async creationResult(id, result, now) {
@@ -88,6 +88,26 @@ export function lifecycleOperations({
           options,
         );
       return result;
+    },
+    async expireUncertain(now) {
+      const limit = new Date(now.getTime() - UNCERTAIN_GRACE_MS).toISOString();
+      const due = await charges
+        .find({ ...scope, status: "unknown", expiresAt: { $lt: limit } })
+        .limit(20)
+        .toArray();
+      const done = [];
+      for (const charge of due) {
+        // Condicional: un pago que entró entre el find y aquí ya lo cambió.
+        const r = await charges.updateOne(
+          { _id: charge._id, ...scope, status: "unknown" },
+          { $set: { status: "expired" } },
+          options,
+        );
+        if (r.modifiedCount === 1) done.push({ ...charge, status: "expired" });
+      }
+      return done as unknown as Awaited<
+        ReturnType<NonNullable<PaymentStore["expireUncertain"]>>
+      >;
     },
     async expire(id, now) {
       await charges.updateOne(

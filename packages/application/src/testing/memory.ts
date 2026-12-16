@@ -44,6 +44,7 @@ import type {
   PaymentStore,
 } from "../ports/payment-store.js";
 import { CANCELLABLE_STATUSES } from "../use-cases/app-charges.js";
+import { UNCERTAIN_GRACE_MS } from "../use-cases/codi-uncertain.js";
 import {
   OPERATOR_MOVE_STATUSES,
   stepAfterOperatorMove,
@@ -635,6 +636,18 @@ export function memoryPayments(
       // Como Mongo: guarda el id de la solicitud (push) o el IDC (QR).
       if (result.transactionId) c.transactionId = result.transactionId;
       if (result.qrId) c.codiId = result.qrId;
+    },
+    // Como Mongo: unknown cuya solicitud venció hace más del margen → expired.
+    async expireUncertain(now: Date) {
+      const limit = now.getTime() - UNCERTAIN_GRACE_MS;
+      const due = charges.filter(
+        (c) =>
+          c.status === "unknown" &&
+          c.expiresAt !== undefined &&
+          Date.parse(c.expiresAt) < limit,
+      );
+      for (const c of due) c.status = "expired";
+      return due.map((c) => structuredClone(c));
     },
     // Como Mongo: offered en `waiting` → sending con 10 min de vigencia.
     async startPayment(id: string, now: Date) {
