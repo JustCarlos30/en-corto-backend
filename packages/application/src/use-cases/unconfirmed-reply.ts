@@ -39,6 +39,19 @@ const TOPIC =
 const NEGATION =
   /\bya no\b|\bno (?:me )?avises\b|\bno me avisen\b|\bno quiero (?:que me avises|avisos|el aviso)\b|\bdeja de avisarme\b|\bdejes de avisarme\b|\bdesactiva|\bapaga/;
 
+/**
+ * La pregunta del aviso sigue siendo lo último que se le preguntó: un «sí» o
+ * un «no» a secas (o solo las horas) la contesta. Pasado esto, un «sí» suelto
+ * ya responde a otra cosa y lo lee el modelo.
+ */
+export const UNCONFIRMED_BARE_REPLY_MS = 15 * 60_000;
+const BARE_YES =
+  /^(?:(?:si|sip|simon|sale|va|ok|okay|claro|dale|vale|bueno|por favor|porfa|gracias|esta bien|de acuerdo)\s*)+$/;
+const BARE_NO =
+  /^(?:no|nel|nop|no gracias|mejor no|ahorita no|por ahora no|no por ahora(?: gracias)?|no gracias por ahora)$/;
+const BARE_HOURS =
+  /^(?:(?:si|va|ok|claro|dale|mejor)\s+)*(?:a\s+)?(?:las\s+)?(\d{1,2}|una?|dos|tres)(?:\s+horas?)?(?:\s+antes)?$/;
+
 const CHOICES: readonly [RegExp, "remind" | "free" | "keep"][] = [
   [
     /^(?:recuerdale|recordarle|recuerdaselo|mandale (?:un |el )?recordatorio)\b/,
@@ -59,7 +72,7 @@ const CHOICES: readonly [RegExp, "remind" | "free" | "keep"][] = [
  */
 export function parseUnconfirmedIntent(
   text: string,
-  o: { offerOpen: boolean; context: boolean },
+  o: { offerOpen: boolean; context: boolean; offerFresh?: boolean },
 ): UnconfirmedIntent | null {
   const raw = plain(text);
   if (!raw || raw.length > 120) return null;
@@ -78,7 +91,18 @@ export function parseUnconfirmedIntent(
   if (o.offerOpen && /^no(?: gracias)? por ahora(?: gracias)?$/.test(raw))
     return { kind: "setting", hours: 0 };
   const notify = /\bavis/.test(t);
-  if (!notify) return null;
+  if (!notify) {
+    // Recién preguntado: «Sí», «No» o «3 horas antes» a secas lo contestan.
+    if (!o.offerOpen || !o.offerFresh) return null;
+    if (BARE_NO.test(raw)) return { kind: "setting", hours: 0 };
+    if (BARE_YES.test(raw))
+      return { kind: "setting", hours: UNCONFIRMED_DEFAULT_HOURS };
+    if (!BARE_HOURS.test(raw)) return null;
+    const bare = readHours(/hora/.test(raw) ? raw : `${raw} horas`);
+    return bare === 1 || bare === 2 || bare === 3
+      ? { kind: "setting", hours: bare }
+      : { kind: "setting_invalid" };
+  }
   const words = t.split(" ").length;
   if (!TOPIC.test(t) && !(o.context && words <= 7)) return null;
   if (NEGATION.test(t)) return { kind: "setting", hours: 0 };
@@ -177,7 +201,14 @@ export async function unconfirmedQuickReply(
       settings.unconfirmedAlertHours === undefined,
   );
   const context = offerOpen || settings?.unconfirmedAlertHours !== undefined;
-  const intent = parseUnconfirmedIntent(text, { offerOpen, context });
+  const offeredAt = Date.parse(settings?.unconfirmedOfferAt ?? "");
+  const offerFresh =
+    offerOpen && d.now().getTime() - offeredAt <= UNCONFIRMED_BARE_REPLY_MS;
+  const intent = parseUnconfirmedIntent(text, {
+    offerOpen,
+    context,
+    offerFresh,
+  });
   if (!intent) return null;
   if (!(await d.allowed())) return "Sesión vencida. Escribe Entrar.";
   if (intent.kind === "setting_invalid")

@@ -638,6 +638,38 @@ describe("respuestas de la profesional (sin modelo)", () => {
   const open = { offerOpen: true, context: true };
   const closed = { offerOpen: false, context: false };
 
+  it("recién preguntado, «Sí», «No» o las horas a secas contestan la pregunta", () => {
+    const fresh = { ...open, offerFresh: true };
+    for (const yes of ["Si", "Sí", "sí, claro", "Va", "dale", "ok gracias"])
+      expect(parseUnconfirmedIntent(yes, fresh)).toEqual({
+        kind: "setting",
+        hours: 2,
+      });
+    for (const no of ["No", "no gracias", "mejor no", "por ahora no"])
+      expect(parseUnconfirmedIntent(no, fresh)).toEqual({
+        kind: "setting",
+        hours: 0,
+      });
+    expect(parseUnconfirmedIntent("3 horas antes", fresh)).toEqual({
+      kind: "setting",
+      hours: 3,
+    });
+    expect(parseUnconfirmedIntent("sí, una hora", fresh)).toEqual({
+      kind: "setting",
+      hours: 1,
+    });
+    expect(parseUnconfirmedIntent("5 horas", fresh)).toEqual({
+      kind: "setting_invalid",
+    });
+    // Ya pasó el rato, o nunca se le preguntó: un «sí» suelto no es de aquí.
+    expect(parseUnconfirmedIntent("Si", open)).toBeNull();
+    expect(
+      parseUnconfirmedIntent("Si", { ...closed, offerFresh: true }),
+    ).toBeNull();
+    // Otra cosa, aunque esté recién preguntado, la lee el modelo.
+    expect(parseUnconfirmedIntent("sí, cóbrale a Juan", fresh)).toBeNull();
+  });
+
   it("lee sí, no y horas", () => {
     expect(parseUnconfirmedIntent("Sí, avísame", open)).toEqual({
       kind: "setting",
