@@ -1675,7 +1675,7 @@ la marca es de mejor esfuerzo y nunca frena la invitación).
 **Recortado.** «Ya contestó» se lee por teléfono, no por cobro: si el mismo
 cliente tiene dos citas abiertas, un mensaje cuenta para ambas.
 
-## D36 · Pagar confirma la cita
+## D36 · Pagar confirma la cita; «ya pagué» no cuenta como pago
 
 **Por qué.** En producción el cliente eligió «Código QR» a las 23:28 para su
 cita de hoy a las 23:40, pagó a las 23:29 y recibió «✅ Pago recibido…». A las
@@ -1708,9 +1708,28 @@ disparar el aviso de D30.
    (`flow.unconfirmed` queda sin escribir). Otra cita del mismo cliente se
    avisa igual.
 
-**Datos.** Sin campos nuevos: `flow.reminded` y `flow.confirmed` ya existían.
-`confirmByPayment` es una escritura del worker; el api sigue sin escribir
-cobros (`readOnlyPayments` la bloquea). Sin índice ni permiso nuevo.
+4. **«Ya pagué» o una imagen.** Antes, una imagen del cliente se descartaba
+   en el decodificador de pacientes; si el número también era de una
+   operadora (la dueña probándose como cliente), recibía «Este WhatsApp
+   ahora es solo para tus pacientes…». Ahora, con cita abierta (gana el
+   cliente, como en D24), una imagen, un documento o un audio llega al flujo
+   como `{ kind: "media" }`. No se guarda ni el archivo, ni su id, ni el pie
+   de foto. Lo mismo pasa con un texto que dice que ya pagó (`claimsPaid`:
+   «ya pagué», «ya te pagué», «listo, pagado»…, por regex, sin modelo)
+   cuando ese texto no responde al paso (10 dígitos en «otro celular» siguen
+   su camino). Si el cobro sigue sin pagar (pasos `offer` a `waiting`, sin
+   invitación pendiente ni modo solo asistencia), se le contesta «Gracias.
+   En cuanto el banco confirme tu pago te aviso por aquí.» con los botones
+   del paso. Sale una vez cada 10 min por cobro (`claimPaidAck`,
+   `flow.paidClaimAt`). **Nunca cuenta como pago**: el cobro no cambia
+   (regla de oro). Sin cobro por pagar, una imagen no tiene respuesta y el
+   texto sigue como antes. Sin cita abierta, todo sigue igual (la operadora
+   recibe el aviso de la app).
+
+**Datos.** `flow.reminded` y `flow.confirmed` ya existían; `flow.paidClaimAt`
+(ISO) es nuevo. `confirmByPayment` y `claimPaidAck` son escrituras del
+worker: el api sigue sin escribir cobros (`readOnlyPayments` las bloquea).
+Sin índice ni permiso nuevo. `PatientInput` gana `{ kind: "media" }`.
 
 **Recortado.** Si la cita pagada se mueve y la hora nueva queda dentro de
 las 24 h del pago, tampoco sale el recordatorio de asistencia.
