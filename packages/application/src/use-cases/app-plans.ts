@@ -2,6 +2,7 @@
 // Mismas reglas que WhatsApp: proponer no ejecuta nada; aprobar reclama los
 // pasos con `claimPlanSteps` y los ejecuta `runPlanSteps`, igual que el «Sí».
 import { randomBytes } from "node:crypto";
+import type { Charge } from "@encorto/domain";
 import { MAX_PLAN_STEPS } from "../operations/operation.js";
 import type {
   AssistantStore,
@@ -49,13 +50,91 @@ export function appPlanStatus(plan: PlanRecord, now: Date): AppPlanStatus {
     : status;
 }
 
+/**
+ * D37: en qué va HOY el cobro de un paso `charge`/`chargeNew` ya hecho. Se
+ * deriva al leer, del cobro; el plan guardado no cambia.
+ */
+export type AppPlanChargeState = {
+  chargeId: string;
+  status:
+    | "waiting"
+    | "paid"
+    | "confirmed"
+    | "attended"
+    | "missed"
+    | "cancelled"
+    | "expired";
+  label: string;
+};
+
 export type AppPlanStep = {
   n: number;
   kind: PlanStep["kind"];
   summary: string;
   state: "pending" | "done" | "failed" | "skipped";
   result?: string;
+  chargeState?: AppPlanChargeState;
 };
+
+/** Estado actual del cobro, con las palabras de la app. */
+export function chargeStateOf(c: Charge): AppPlanChargeState {
+  const at = (
+    status: AppPlanChargeState["status"],
+    label: string,
+  ): AppPlanChargeState => ({ chargeId: c.id, status, label });
+  if (c.status === "cancelled" || c.attendance === "cancelled")
+    return at("cancelled", "Cancelado");
+  const paid = c.status === "verified";
+  if (c.attendance === "attended")
+    return at("attended", paid ? "Pagado · ya vino" : "Ya vino");
+  if (c.attendance === "missed")
+    return at("missed", paid ? "Pagado · no vino" : "No vino");
+  if (paid) return at("paid", "Pagado, confirmado por el banco");
+  if (c.flow?.confirmed === "yes")
+    return at("confirmed", "Confirmó su asistencia");
+  if (c.status === "expired" || c.status === "rejected")
+    return at("expired", "Venció sin pagarse");
+  return at(
+    "waiting",
+    c.flow?.attendanceOnly
+      ? "Mandado, esperando que confirme"
+      : "Mandado, esperando al banco",
+  );
+}
+
+/** Cobro de un paso ya ejecutado: el que creó (D31) o el que aprobó. */
+function stepChargeId(plan: PlanRecord, n: number): string | undefined {
+  const step = plan.steps.find((s) => s.n === n);
+  const done = plan.results.find((r) => r.n === n);
+  if (!step || done?.state !== "done") return undefined;
+  if (step.kind !== "charge" && step.kind !== "chargeNew") return undefined;
+  return done.chargeId ?? (step.kind === "charge" ? step.chargeId : undefined);
+}
+
+/** Tope de cobros que se leen para una página de planes. */
+const PLAN_CHARGES_MAX = 100;
+
+/**
+ * Lee los cobros de los pasos ya hechos de estos planes (solo lectura). Si
+ * un cobro no se puede leer, ese paso sale sin `chargeState`.
+ */
+export async function planCharges(
+  store: Pick<PaymentStore, "get">,
+  plans: readonly PlanRecord[],
+): Promise<Map<string, Charge>> {
+  const ids = new Set<string>();
+  for (const plan of plans)
+    for (const r of plan.results) {
+      const id = stepChargeId(plan, r.n);
+      if (id && ids.size < PLAN_CHARGES_MAX) ids.add(id);
+    }
+  const rows = await Promise.all(
+    [...ids].map((id) => store.get(id).catch(() => null)),
+  );
+  return new Map(
+    rows.filter((c): c is Charge => c !== null).map((c) => [c.id, c]),
+  );
+}
 
 export type AppPlan = {
   id: string;
@@ -68,7 +147,12 @@ export type AppPlan = {
 };
 
 /** Plan en el formato del contrato (`Plan` en docs/api/openapi.yaml). */
-export function toAppPlan(plan: PlanRecord, now: Date): AppPlan {
+export function toAppPlan(
+  plan: PlanRecord,
+  now: Date,
+  /** D37: cobros de `planCharges`, para el estado actual de cada cobro. */
+  charges?: ReadonlyMap<string, Charge>,
+): AppPlan {
   const open = planClaimable(plan, now);
   return {
     id: plan.id,
@@ -83,12 +167,15 @@ export function toAppPlan(plan: PlanRecord, now: Date): AppPlan {
         : plan.approved.includes(s.n) || (open && plan.pending.includes(s.n))
           ? "pending"
           : "skipped";
+      const chargeId = charges ? stepChargeId(plan, s.n) : undefined;
+      const charge = chargeId ? charges?.get(chargeId) : undefined;
       return {
         n: s.n,
         kind: s.kind,
         summary: s.summary,
         state,
         ...(done ? { result: done.result } : {}),
+        ...(charge ? { chargeState: chargeStateOf(charge) } : {}),
       };
     }),
     ...(plan.missing && plan.missing.length > 0
@@ -152,6 +239,8 @@ export async function publishPlanUpdated(
 
 export async function listAppPlans(
   d: Scoped & {
+    /** D37: para el estado actual de los cobros (solo lectura). */
+    store?: Pick<PaymentStore, "get">;
     status?: AppPlanStatus;
     before?: PlanListFilter["before"];
     limit: number;
@@ -168,8 +257,9 @@ export async function listAppPlans(
   );
   const page = rows.slice(0, d.limit);
   const last = page.at(-1);
+  const charges = d.store ? await planCharges(d.store, page) : undefined;
   return {
-    items: page.map((p) => toAppPlan(p, d.now)),
+    items: page.map((p) => toAppPlan(p, d.now, charges)),
     nextCursor: rows.length > d.limit && last ? encodePlanCursor(last) : null,
   };
 }

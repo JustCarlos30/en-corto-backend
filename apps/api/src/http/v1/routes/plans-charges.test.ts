@@ -399,6 +399,113 @@ describe("/v1/plans", () => {
   });
 });
 
+describe("/v1/plans: estado actual del cobro de cada paso (D37)", () => {
+  const SENT = "📨 Le mandé a *Ana López* su cita para apartarla.";
+  /** Plan aprobado y ejecutado con un paso `charge` por cobro. */
+  async function approvedPlan(
+    assistant: ReturnType<typeof memoryAssistantStore>,
+    ids: string[],
+  ) {
+    await assistant.savePlan({
+      id: "plan-d37",
+      operatorId: "op-1",
+      source: "assistant",
+      createdAt: NOW.toISOString(),
+      expiresAt: new Date(NOW.getTime() + 600_000).toISOString(),
+      steps: ids.map((chargeId, i) => ({
+        n: i + 1,
+        kind: "charge" as const,
+        chargeId,
+        summary: `Cobro ${i + 1}`,
+      })),
+    });
+    await assistant.claimPlanSteps("op-1", "all", NOW, { planId: "plan-d37" });
+    await assistant.recordPlanResults(
+      "op-1",
+      ids.map((chargeId, i) => ({
+        n: i + 1,
+        state: "done" as const,
+        result: SENT,
+        chargeId,
+      })),
+      "plan-d37",
+    );
+  }
+
+  it("un cobro pagado sale hecho y pagado; el plan guardado no cambia", async () => {
+    const paid = draft("c000000000000001", "2026-12-15T10:00:00-06:00", {
+      status: "verified",
+      verifiedAt: NOW.toISOString(),
+      flow: { step: "paid", updatedAt: NOW.toISOString() },
+    });
+    const waiting = draft("c000000000000002", "2026-12-15T11:00:00-06:00", {
+      status: "offered",
+      flow: { step: "offer", updatedAt: NOW.toISOString() },
+    });
+    const confirmed = draft("c000000000000003", "2026-12-15T12:00:00-06:00", {
+      status: "offered",
+      flow: {
+        step: "closed",
+        confirmed: "yes",
+        attendanceOnly: true,
+        updatedAt: NOW.toISOString(),
+      },
+    });
+    const cancelled = draft("c000000000000004", "2026-12-15T13:00:00-06:00", {
+      status: "cancelled",
+      attendance: "cancelled",
+    });
+    const f = await fixture({
+      charges: [paid, waiting, confirmed, cancelled],
+    });
+    await approvedPlan(f.assistant, [
+      paid.id,
+      waiting.id,
+      confirmed.id,
+      cancelled.id,
+    ]);
+    const plan = await json(await f.call("/v1/plans/plan-d37"));
+    expect(plan.steps).toEqual([
+      {
+        n: 1,
+        kind: "charge",
+        summary: "Cobro 1",
+        state: "done",
+        result: SENT,
+        chargeState: {
+          chargeId: paid.id,
+          status: "paid",
+          label: "Pagado, confirmado por el banco",
+        },
+      },
+      expect.objectContaining({
+        chargeState: {
+          chargeId: waiting.id,
+          status: "waiting",
+          label: "Mandado, esperando al banco",
+        },
+      }),
+      expect.objectContaining({
+        chargeState: {
+          chargeId: confirmed.id,
+          status: "confirmed",
+          label: "Confirmó su asistencia",
+        },
+      }),
+      expect.objectContaining({
+        chargeState: expect.objectContaining({ status: "cancelled" }),
+      }),
+    ]);
+    // La lista dice lo mismo.
+    const list = await json(await f.call("/v1/plans?status=done"));
+    expect((list.items as Json[])[0]?.steps).toEqual(plan.steps);
+    // Solo lectura: el api no escribió cobros ni tocó el plan.
+    expect(f.writes).toEqual([]);
+    const stored = await f.assistant.getPlan("plan-d37");
+    expect(stored?.results[0]?.result).toBe(SENT);
+  });
+});
+
 describe("/v1/plans: Mover y Mensaje desde formularios", () => {
   const moving = () =>
     draft("a000000000000001", "2026-12-15T10:00:00-06:00", {

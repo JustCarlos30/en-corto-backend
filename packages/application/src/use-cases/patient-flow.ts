@@ -1312,9 +1312,10 @@ export async function moveAppointment(
             ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
         );
   }
-  // El calendario conectado solo acepta crear eventos (no se guarda el id del
-  // anterior ni hay herramienta para borrarlo): se agenda el nuevo y se le
-  // pide a la operadora quitar el viejo si lo tenía.
+  // El calendario conectado solo acepta crear eventos (no hay herramienta
+  // para moverlo ni borrarlo): se agenda el nuevo, su id queda en el cobro
+  // para que la confirmación no cree otro (D37), y se le pide a la operadora
+  // quitar el viejo si lo tenía.
   const agenda = calendar
     ? `\n${await calendar(charge)}\nSi tenías la cita anterior${previous ? ` (${formatWhen(previous.appointmentAt)})` : ""} en tu calendario, bórrala: no puedo quitarla por ti.`
     : "";

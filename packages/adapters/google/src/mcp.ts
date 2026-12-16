@@ -3,7 +3,8 @@ import { field, text } from "./http.js";
 
 // Google Calendar por su servidor MCP oficial (ADR 0018). Dos herramientas
 // de lectura para el modelo y create_event solo para citas aprobadas;
-// update/delete_event y respond_to_event no están en la lista.
+// update/delete_event y respond_to_event no están en la lista (D37: por eso
+// un evento creado no se mueve ni se borra solo).
 
 export const GOOGLE_CALENDAR_MCP = "https://calendarmcp.googleapis.com/mcp/v1";
 
@@ -67,6 +68,24 @@ export const listEventsRange = (fromDay: string, toDay: string) => ({
   orderBy: "startTime",
   pageSize: 250,
 });
+
+/** Ids de evento de Google: base32hex, 5 a 1024 caracteres (guardamos 128). */
+const EVENT_ID = /^[A-Za-z0-9_-]{5,128}$/;
+
+/**
+ * D37: id del evento que creó create_event (`id`, o `event.id`); "" si la
+ * respuesta no lo trae o no parece un id de Google.
+ */
+export function createdEventId(raw: string): string {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return "";
+  }
+  const id = text(body, "id") || text(field(body, "event"), "id");
+  return EVENT_ID.test(id) ? id : "";
+}
 
 export const googleCalendarMcp: McpServerSpec = {
   provider: "google-calendar",
@@ -132,5 +151,6 @@ export const googleCalendarMcp: McpServerSpec = {
       endTime: event.end,
       description: "Agendada desde En Corto con aprobación por WhatsApp.",
     }),
+    eventId: createdEventId,
   },
 };

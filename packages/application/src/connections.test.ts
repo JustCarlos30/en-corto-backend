@@ -429,6 +429,34 @@ describe("agendar en el calendario conectado", () => {
     ).toBeUndefined();
   });
 
+  it("D37: place devuelve el id del evento y no llama sin conexión", async () => {
+    const withId = {
+      ...server,
+      createEvent: {
+        ...server.createEvent,
+        eventId: (text: string) => (JSON.parse(text) as { id: string }).id,
+      },
+    };
+    const ok = caller({ text: '{"id":"evt12345"}', isError: false });
+    expect(
+      await mcpCalendarWriter(withId, ok, async () => "a")?.place?.(event),
+    ).toEqual({ status: "created", id: "evt12345" });
+    const offline = caller({ text: "", isError: false });
+    expect(
+      await mcpCalendarWriter(withId, offline, async () => null)?.place?.(
+        event,
+      ),
+    ).toEqual({ status: "disconnected" });
+    expect(offline.callTool).not.toHaveBeenCalled();
+    expect(
+      await mcpCalendarWriter(
+        withId,
+        caller({ text: "x", isError: true }),
+        async () => "a",
+      )?.place?.(event),
+    ).toEqual({ status: "failed" });
+  });
+
   const planDeps = (calendar?: { createEvent: ReturnType<typeof vi.fn> }) => {
     const savePlan = vi.fn(async () => {});
     return {

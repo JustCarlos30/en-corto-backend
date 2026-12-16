@@ -1734,6 +1734,90 @@ Sin índice ni permiso nuevo. `PatientInput` gana `{ kind: "media" }`.
 **Recortado.** Si la cita pagada se mueve y la hora nueva queda dentro de
 las 24 h del pago, tampoco sale el recordatorio de asistencia.
 
+## D37 · La cita confirmada llega al calendario; el paso del plan dice en qué va el cobro
+
+**Por qué.** En una prueba real la profesional aprobó tres cobros de cita en
+el chat de la app («Cóbrale a … la consulta de hoy a las 11:40 p.m»). El
+cliente pagó el anticipo por CoDi (verificado) y confirmó. Después preguntó
+«las citas las agendaste en mi calendar??» y el equipo contestó, con razón,
+que en su calendario solo estaban sus dos eventos: el worker solo llamaba a
+`create_event` al **mover** una cita, nunca al confirmarla. Además, en el
+chat cada paso de cobro seguía diciendo «Mandado, esperando al banco · En
+curso» aunque el cobro ya estaba pagado, y también en una cita que ya pasó.
+
+**Decisión.**
+
+1. **Cita confirmada = un evento.** Confirmada es lo mismo que en D36
+   (`attendanceConfirmed`): cobro `verified` (anticipo o total, verificado
+   por el banco) o `flow.confirmed: "yes"` («Sí, confirmo» / «Ahí estaré»,
+   también en modo solo asistencia de `BANK_ROUTING=required`, donde el cobro
+   sigue `offered`). El mantenimiento del worker
+   (`syncConfirmedEvents`, en `flows.ts`) toma las citas confirmadas sin
+   evento (`PaymentStore.calendarDue`: pagadas o confirmadas en los últimos
+   2 días, cita desde hace 24 h, hasta 10 por ciclo) y crea **un** evento de
+   1 h en el calendario conectado: «✅ Juan · Consulta (pagada)», o
+   «(confirmada)» si confirmó sin pagar. Sin teléfono en el título.
+2. **Una sola vez.** Antes de llamar a Google se reclama en el cobro
+   (`claimCalendarEvent` → `calendar.state: "claimed"`, solo si sigue
+   confirmada, sin cancelar, en esa hora y sin evento) y al terminar se
+   guarda el id que devolvió `create_event` (`finishCalendarEvent` →
+   `created`, `eventId`, `tag`). Pagar y luego decir «Sí, confirmo» no crea
+   otro. Si otro cobro de la misma cita (D36: mismo teléfono y mismo
+   instante) ya tiene evento, este queda `skipped`. Un gemelo cancelado al
+   pagar nunca crea evento (no está confirmado).
+3. **Nunca frena el pago ni la confirmación.** Corre aparte, en el
+   mantenimiento; `settle`, el comprobante y la respuesta al cliente no lo
+   esperan. Si Google falla, el cobro queda `calendar.state: "failed"` (sin
+   `eventId`) y se reintenta a los 10 min, hasta 3 intentos por hora de cita.
+   La línea de log solo dice el motivo (`failed`, `unreachable`,
+   `unauthorized`, `disconnected`), sin nombre, teléfono ni id. Sin
+   calendario conectado no se reclama ni se llama (`calendarConnected`: hay
+   token, sin llamar al MCP); esas citas se agendan cuando lo conecte, si
+   aún entran en la ventana.
+4. **Mover reusa lo guardado.** El servidor MCP de Calendar solo nos permite
+   `create_event` (ADR 0018: `update_event`/`delete_event` no están en la
+   lista), así que no se puede mover ni borrar un evento. Al mover una cita
+   (D17 o el cambio que pidió el cliente) se crea el evento de la hora
+   nueva con el mismo reclamo (`moved: true`) y su id reemplaza al de la
+   hora anterior, así la confirmación no crea un segundo. Repetir el mismo
+   cambio no duplica. Se le sigue pidiendo a ella que borre el viejo.
+5. **El paso del plan dice en qué va el cobro hoy.** `/v1/plans`,
+   `/v1/plans/{id}` y la respuesta de aprobar agregan `chargeState` a cada
+   paso `charge`/`chargeNew` ya hecho, **leído del cobro en cada
+   respuesta** (`planCharges` + `chargeStateOf`; el plan guardado no
+   cambia y el api sigue sin escribir cobros): `paid` «Pagado, confirmado
+   por el banco», `confirmed` «Confirmó su asistencia», `attended` «Pagado ·
+   ya vino» / «Ya vino», `missed`, `cancelled` «Cancelado», `expired`
+   «Venció sin pagarse» y `waiting` «Mandado, esperando al banco» (o
+   «…esperando que confirme» en solo asistencia). `result` sigue siendo el
+   texto de cuando se ejecutó.
+
+**Clientes.** La app (`src/lib/plans.ts` `stepBadge`, y
+`src/lib/process.ts` `stepTone`/`stepNote` que lo usan) y la web
+(`src/lib/process.ts` `stepTone`/`stepNote`, `src/lib/team.ts`
+`doneLabel`) escriben «Mandado, esperando al banco» para todo paso
+`charge`/`chargeNew` con `state: done`, sin mirar el cobro: es texto fijo en
+el cliente, no un campo cacheado. Tienen que usar `step.chargeState.label`
+cuando venga, con tono «en curso» solo para `waiting` (hecho para `paid`,
+`confirmed`, `attended`; apagado para `cancelled`, `expired`, `missed`), y
+volver a pedir el plan (`GET /v1/plans/{id}`) al recibir `charge.updated` o
+`payment.verified`, porque pagar no publica `plan.updated`. Los dos llevan
+copia de `openapi.yaml` y deben actualizarla y regenerar tipos
+(`pnpm api:types`).
+
+**Datos.** `Charge.calendar` (`state`, `appointmentAt`, `at`, `attempts`,
+`eventId?`, `tag?`) es nuevo y lo escribe solo el worker
+(`readOnlyPayments` bloquea las tres operaciones nuevas en el api). Sin
+índice ni permiso nuevo. `CalendarWriter.place` y `McpEventTool.eventId`
+son opcionales.
+
+**Recortado.** Un evento ya creado no cambia: si se creó «(confirmada)» y
+luego paga, el título no pasa a «(pagada)»; si la cita se cancela, el
+evento se queda (no hay `delete_event`). Si la llamada a Google se corta sin
+respuesta (`unreachable`) se reintenta; si Google sí lo había creado, puede
+quedar un duplicado. Citas confirmadas de hace más de 24 h, o pagadas hace
+más de 2 días, no se agendan.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
