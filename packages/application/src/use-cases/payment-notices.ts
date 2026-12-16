@@ -1,4 +1,9 @@
-import type { Charge, DayTally, PaymentStatus } from "@encorto/domain";
+import {
+  type Charge,
+  type DayTally,
+  formatPesos,
+  type PaymentStatus,
+} from "@encorto/domain";
 import type { EventOutbox } from "../ports/event-outbox.js";
 import type { PaymentStore } from "../ports/payment-store.js";
 
@@ -56,7 +61,16 @@ type PaymentNoticeDeps = {
   hasOperator: (id: string) => boolean;
   events?: PaymentEvents;
   template?: YaCayoTemplate;
+  /**
+   * D42: El Banco lo deja escrito en el chat de la app, una vez por pago. Sin
+   * push (el de `payment.verified` ya sonó). Si falla, el aviso no se repite.
+   */
+  chat?: (charge: Charge, text: string) => Promise<void>;
 };
+
+/** D42: «¡Ya cayó!» como queda en el chat. Solo alias e importe. */
+export const yaCayoChatText = (c: Pick<Charge, "patient" | "amountMinor">) =>
+  `¡Ya cayó! ${c.patient.alias} pagó $${formatPesos(c.amountMinor)} y su cita quedó apartada.`;
 
 /** Avisos por ciclo, para no acaparar el bucle del worker. */
 const MAX_PER_TICK = 20;
@@ -130,6 +144,8 @@ async function announce(d: PaymentNoticeDeps, notice: Charge) {
       await d.store.finishNotification(notice.id, "queued");
       return false;
     }
+    // Después del evento: un reintento nunca lo escribe dos veces.
+    await d.chat?.(notice, yaCayoChatText(notice)).catch(() => undefined);
   }
   return announceWithoutChat(d, notice);
 }

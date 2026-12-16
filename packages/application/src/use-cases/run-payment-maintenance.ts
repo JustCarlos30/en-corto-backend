@@ -22,6 +22,8 @@ export async function runPaymentMaintenance(d: {
   events?: PaymentEvents;
   /** «¡Ya cayó!» por plantilla aprobada (aviso opcional, además del push). */
   template?: YaCayoTemplate;
+  /** D42: «¡Ya cayó!» en el chat de la app, firmado por El Banco. */
+  chat?: (charge: Charge, text: string) => Promise<void>;
 }): Promise<void> {
   await reconcilePayment(d.store, d.gateway, d.now());
   for (const charge of await d.store.expiring(d.now())) {

@@ -366,3 +366,40 @@ describe("D34 · «Van X de N» en la plantilla «¡Ya cayó!»", () => {
     });
   });
 });
+
+describe("D42 · «¡Ya cayó!» queda escrito en el chat", () => {
+  it("una vez por pago, con alias e importe, después del evento", async () => {
+    const { store, byId } = fakeStore([verified("a1")]);
+    const outbox = memoryEventOutbox();
+    const chat = vi.fn(async () => undefined);
+    const d = deps(store, { events: { outbox, businessId: BIZ }, chat });
+    await runPaymentMaintenance(d);
+    await runPaymentMaintenance(d);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(chat).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "a1" }),
+      "¡Ya cayó! Ana pagó $650.00 y su cita quedó apartada.",
+    );
+    expect(byId.get("a1")?.notification).toBe("accepted");
+  });
+
+  it("si el chat falla, el aviso no se pierde ni se repite", async () => {
+    const { store, byId } = fakeStore([verified("a1")]);
+    const outbox = memoryEventOutbox();
+    const chat = vi.fn(async () => {
+      throw new Error("sin chat");
+    });
+    const d = deps(store, { events: { outbox, businessId: BIZ }, chat });
+    await runPaymentMaintenance(d);
+    await runPaymentMaintenance(d);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(byId.get("a1")?.notification).toBe("accepted");
+  });
+
+  it("sin outbox no hay app: no se escribe en el chat", async () => {
+    const { store } = fakeStore([verified("a1")]);
+    const chat = vi.fn(async () => undefined);
+    await runPaymentMaintenance(deps(store, { chat }));
+    expect(chat).not.toHaveBeenCalled();
+  });
+});
