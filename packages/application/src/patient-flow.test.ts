@@ -589,12 +589,6 @@ describe("operator alerts off WhatsApp (patient.alert)", () => {
           "payment_failed",
         ],
         [
-          at("phone"),
-          { create: vi.fn(async () => ({ status: "unknown" as const })) },
-          button(B.telSi),
-          "payment_unknown",
-        ],
-        [
           at("method"),
           { createQr: vi.fn(async () => ({ status: "unknown" as const })) },
           button(B.qr),

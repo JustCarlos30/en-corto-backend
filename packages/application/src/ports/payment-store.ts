@@ -164,6 +164,13 @@ export interface PaymentStore {
   expiring(now: Date): Promise<Charge[]>;
   expire(id: string, now: Date): Promise<void>;
   /**
+   * Cobros en `unknown` (pey no contestó claro al crearlos) cuya solicitud ya
+   * venció hace más de `UNCERTAIN_GRACE_MS`: pasan a `expired` y se devuelven.
+   * Un CoDi vencido ya no se puede pagar; si el pago sí entró, el webhook lo
+   * concilia igual (settle acepta `expired`).
+   */
+  expireUncertain?(now: Date): Promise<Charge[]>;
+  /**
    * Reclama un «¡Ya cayó!» recién verificado (`queued` → `sending`), tenga o
    * no la operadora sesión de WhatsApp: el evento y el push salen siempre.
    */

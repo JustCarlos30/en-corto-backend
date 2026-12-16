@@ -69,7 +69,7 @@ export async function approveCharges(
         ? `📲 Le mandé a ${who} la solicitud de ${amount} por CoDi. Te aviso cuando caiga.`
         : result.status === "rejected"
           ? `⚠️ pey rechazó el cobro de ${amount} a ${who}${result.reason ? ` (${result.reason})` : ""}. No se cobró nada.`
-          : `⚠️ No sé si el cobro de ${amount} a ${who} llegó a pey. No lo repitas; revísalo con Estado.`,
+          : `📲 Le mandé a ${who} la solicitud de ${amount} por CoDi, pero el banco aún no la confirma. Si paga te aviso; si no, vence sola en 10 min. No la repitas.`,
     );
   }
   return `${d.simulated ? "SIMULACIÓN. " : ""}${lines.join("\n")}`;

@@ -90,12 +90,21 @@ const awaitingCodiChoice = (c: Charge) =>
   (c.status === "pending" || c.status === "expired");
 
 /**
+ * Push sin `transactionId` y ya vencido: pey no contestó claro al crearlo y
+ * `expireUncertain` lo venció con margen sin webhook de pago (D31). Esa
+ * solicitud ya no se puede pagar.
+ */
+const lapsedUncertain = (c: Charge) =>
+  c.payMethod !== "qr" && !c.transactionId && c.status === "expired";
+
+/**
  * Otro código solo si pey puede decir si el anterior se pagó (push: hay
- * `transactionId`; un QR no se puede consultar antes de pagarse) y sin pasar
- * del tope.
+ * `transactionId`; un QR no se puede consultar antes de pagarse) o si ya no
+ * se puede pagar (D31), y sin pasar del tope.
  */
 const canRetryCodi = (c: Charge) =>
-  Boolean(c.transactionId) && (c.flow?.codi?.retries ?? 0) < MAX_CODI_RETRIES;
+  (Boolean(c.transactionId) || lapsedUncertain(c)) &&
+  (c.flow?.codi?.retries ?? 0) < MAX_CODI_RETRIES;
 
 /** «Tu código vence en unos minutos. ¿Sigues ahí?» (una vez por solicitud). */
 export function codiWarning(c: Charge): PatientMessage {
@@ -838,7 +847,9 @@ async function regenerateCodi(
           : `Ya te mandé varios códigos. Para no cobrarte de más, ${clinic} te contactará.`,
     });
   }
-  const previous = await previousCodi(d.gateway, c);
+  const previous = lapsedUncertain(c)
+    ? "unpaid"
+    : await previousCodi(d.gateway, c);
   if (previous === "paid") {
     await stop();
     return reply({
@@ -946,14 +957,20 @@ async function sendCodi(
     await tell(d, charge, "payment_sent");
     return;
   }
+  if (result.status === "unknown") {
+    // pey no contestó claro (timeout o respuesta rara), pero la solicitud
+    // pudo salir (D31). No se le dice que falló ni se alarma a la operadora:
+    // si paga, el webhook lo concilia; si no, al vencer queda `expired`
+    // (`expireUncertain`) y recibe el aviso con «Mandar otro código».
+    await reply({
+      text: `Te mandé tu cobro CoDi de *${amount}*. Si te aparece en tu banco, toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco otro.`,
+    });
+    return;
+  }
   await reply({
     text: `No pude mandarte el cobro. ${clinic} te contactará.`,
   });
-  await tell(
-    d,
-    charge,
-    result.status === "rejected" ? "payment_failed" : "payment_unknown",
-  );
+  await tell(d, charge, "payment_failed");
 }
 
 /**
