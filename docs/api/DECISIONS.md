@@ -1970,6 +1970,23 @@ adaptador no usa caché de 1 h). No hay reinicio del medidor desde la app:
 subir el tope o exentar la cuenta se hace por configuración, o en Mongo a
 mano (`$unset: { demoSpendMicros: "" }`).
 
+
+## D42 · «¡Ya cayó!» queda escrito en el chat, firmado por El Banco
+
+«¡Ya cayó!» era solo un aviso en vivo (evento `payment.verified`: push en la
+app y aviso en el panel abierto). Quien abría el chat después veía a La Agenda
+decir «el pago de X confirmó su cita» (D37), pero no el pago.
+
+1. Al reclamar el aviso de un pago verificado (`deliverPaymentNotices`), después
+   de publicar `payment.verified`, el worker agrega al chat de la app
+   «¡Ya cayó! {alias} pagó ${importe} y su cita quedó apartada.» con
+   `agent: "banco"` (D38).
+2. **Sin push**: el de `payment.verified` ya sonó. **Una vez por pago**: va
+   después del evento, dentro del mismo reclamo; si escribir en el chat falla,
+   no se reintenta (el aviso en vivo ya salió).
+3. Solo alias e importe, como el push. Sin outbox (sin app) no se escribe.
+4. Los pagos de antes de D42 no aparecen en el chat.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

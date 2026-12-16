@@ -648,6 +648,7 @@ export {
   type PaymentEvents,
   publishChargeUpdate,
   type YaCayoTemplate,
+  yaCayoChatText,
   yaCayoTally,
 } from "./use-cases/payment-notices.js";
 export {

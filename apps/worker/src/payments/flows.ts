@@ -406,6 +406,13 @@ export function createPaymentFlows(ports: PaymentPorts) {
         simulated,
         ...(ports.events ? { events: ports.events } : {}),
         ...(ports.yaCayoTemplate ? { template: ports.yaCayoTemplate } : {}),
+        // D42: El Banco lo deja en el chat. Sin push: `payment.verified` ya sonó.
+        ...(say
+          ? {
+              chat: (charge: Charge, text: string) =>
+                say(charge.operatorId, text, false, "banco"),
+            }
+          : {}),
         // Plantilla aprobada; sin ella, texto libre dentro de la ventana de
         // 24 h; si tampoco, no sale y la operadora recibe el aviso.
         remind: async (charge) => {
