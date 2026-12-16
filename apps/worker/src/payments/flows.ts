@@ -1,6 +1,7 @@
 import {
   type Charge,
   type ChatTask,
+  calendarConfirmedText,
   deliverCodiNotices,
   deliverPendingOffers,
   deliverUnconfirmedAlerts,
@@ -423,6 +424,14 @@ export function createPaymentFlows(ports: PaymentPorts) {
           calendar: { connected: connections.calendarConnected, place },
           now,
           ...(ports.log ? { log: ports.log } : {}),
+          // La Agenda lo dice en el chat de la app. Sin push: el «¡Ya cayó!»
+          // o el aviso de «confirmó» ya sonó.
+          ...(say
+            ? {
+                announce: (c: Charge, tag: "pagada" | "confirmada") =>
+                  say(c.operatorId, calendarConfirmedText(c, tag), false),
+              }
+            : {}),
         });
       if (!patient) return;
       // Cambios de cita que vencieron o se rechazaron: el cobro sale de

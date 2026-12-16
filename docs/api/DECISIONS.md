@@ -1792,6 +1792,17 @@ curso» aunque el cobro ya estaba pagado, y también en una cita que ya pasó.
    «…esperando que confirme» en solo asistencia). `result` sigue siendo el
    texto de cuando se ejecutó.
 
+6. **La Agenda lo dice en el chat.** Cuando el evento queda creado
+   (`created`), el worker deja un mensaje del equipo en el chat de la app
+   (`calendarConfirmedText`, por el mismo `say` de D30): «📅 La Agenda: el
+   pago de Juan confirmó su cita del jue 17 de dic, 10:00. Ya está en tu
+   calendario.», o «Juan confirmó su cita…» si confirmó sin pagar. Una vez
+   por evento, sin push (el «¡Ya cayó!» o el aviso de que confirmó ya
+   sonaron). Si el evento falla, se omite o no hay calendario conectado, no
+   hay mensaje. Es mejor esfuerzo: si el chat falla, el evento ya quedó y el
+   mensaje no se reintenta. Al mover una cita no cambia nada: ese texto ya
+   lo da el paso del plan.
+
 **Clientes.** La app (`src/lib/plans.ts` `stepBadge`, y
 `src/lib/process.ts` `stepTone`/`stepNote` que lo usan) y la web
 (`src/lib/process.ts` `stepTone`/`stepNote`, `src/lib/team.ts`
