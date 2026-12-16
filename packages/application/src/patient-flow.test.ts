@@ -620,7 +620,7 @@ describe("sin CLABE activa: solo confirmar asistencia", () => {
     await handlePatientMessage(other.deps, other.message(text("hola")));
     expect(other.get().flow?.step).toBe("offer");
     expect(promptFor("closed", again.get(), "C").text).toContain(
-      "confirmada ✅",
+      "está confirmada.",
     );
   });
 });

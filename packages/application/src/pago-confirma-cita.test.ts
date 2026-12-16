@@ -555,7 +555,7 @@ describe("D36 · «ya pagué» o una imagen del cliente", () => {
     await handlePatientMessage(s.deps, msg({ kind: "text", text: "ya pagué" }));
     // Lo de siempre en `paid`: su cita está apartada.
     expect(s.sent).toHaveLength(1);
-    expect(s.sent[0]?.text).toContain("está apartada ✅");
+    expect(s.sent[0]?.text).toContain("está apartada.");
     expect(s.get("bbbbbbbbbbbbbbbb").flow?.paidClaimAt).toBeUndefined();
   });
 });

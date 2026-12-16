@@ -328,7 +328,7 @@ describe("C · el cliente elige anticipo o total", () => {
     };
     const m = promptFor("offer", c, "Estudio Luna");
     expect(m.text).toBe(
-      "Hola Sofía 👋 ¿Confirmas tu cita en Estudio Luna el mar 15 de dic, 14:00? Para apartarla puedes pagar un anticipo de $200.00 o el total de $500.00 con CoDi, el cobro digital del Banco de México.",
+      "Hola Sofía 👋\n¿Confirmas tu cita en Estudio Luna el *martes 15 de diciembre a las 14:00*?\n\nPara apartarla puedes pagar un anticipo de $200.00 o el total de $500.00 con CoDi, el cobro digital del Banco de México.",
     );
     expect(m.buttons).toEqual([
       { id: B.pagar, title: "Confirmar y apartar" },

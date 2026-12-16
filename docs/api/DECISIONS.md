@@ -1885,6 +1885,22 @@ le preguntaba otra vez si venía, justo después de decirle «¡Te esperamos!».
    cobro sigue `offered` y ella lo ve así en la app. No hay recordatorio
    automático de esa cita.
 
+
+## D40 · Los mensajes al cliente: fecha completa y renglones cortos
+
+Los mensajes libres al cliente (no las plantillas aprobadas por Meta, que no
+cambian) eran un solo párrafo con la fecha abreviada («jue 17 de dic, 11:00»).
+
+1. **Fecha sin abreviaturas** (`patientWhen`): «jueves 17 de diciembre a las
+   11:00», en negritas. Los botones de horario siguen con la forma corta de
+   `formatWhen`: WhatsApp corta el botón a 20 caracteres. Lo que lee la
+   profesional (chat, planes) tampoco cambia.
+2. **Un renglón por idea.** Saludo, dato y pregunta van en renglones aparte;
+   el cobro CoDi dice los pasos numerados («1. Abre la app de tu banco. 2.
+   Toca *Pagar*.»); el comprobante separa «*Pago recibido*» de
+   «*Comprobante*».
+3. No cambia qué se manda, cuándo, ni los botones: solo el texto.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

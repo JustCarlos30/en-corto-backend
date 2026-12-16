@@ -64,8 +64,10 @@ describe("reagendar confirma la cita (D39)", () => {
       appointmentAt: NEW_AT,
       flow: { step: "offer", updatedAt: "", confirmed: "yes" },
     });
-    const m = movedMessage(c, "jue 17 de dic, 11:00");
-    expect(m.text).toContain("tu cita quedó el *jue 17 de dic, 11:00*");
+    const m = movedMessage(c);
+    expect(m.text).toContain(
+      "tu cita quedó el *jueves 17 de diciembre a las 11:00*",
+    );
     expect(m.text).toContain("$150.00");
     expect(m.text).toContain("así queda confirmada");
     expect(m.buttons).toEqual([{ id: B.pagar, title: "Apartar ahora" }]);
@@ -77,13 +79,11 @@ describe("reagendar confirma la cita (D39)", () => {
   it("sin nada que cobrar (pagada o solo asistencia): solo el aviso", () => {
     const paid = movedMessage(
       charge({ status: "verified", flow: { step: "paid", updatedAt: "" } }),
-      "jue 17 de dic, 11:00",
     );
     expect(paid.buttons).toBeUndefined();
     expect(paid.text).not.toContain("CoDi");
     const only = movedMessage(
       charge({ flow: { step: "offer", updatedAt: "", attendanceOnly: true } }),
-      "jue 17 de dic, 11:00",
     );
     expect(only.buttons).toBeUndefined();
   });
