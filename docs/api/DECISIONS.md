@@ -1861,6 +1861,30 @@ mensaje de la operadora con `agent` se rechaza al guardar.
 con su regla por texto. Una app que no conoce el campo lo ignora y firma En
 Corto, como antes: por eso el texto de D37 sigue diciendo «La Agenda».
 
+
+## D39 · Elegir horario al reagendar confirma la cita y ofrece apartarla
+
+Un cliente que pedía cambiar su cita y elegía un horario volvía a quedar «sin
+confirmar»: el cambio borraba `flow.confirmed` y, horas antes, el aviso de D30
+le preguntaba otra vez si venía, justo después de decirle «¡Te esperamos!».
+
+1. **Reagendar confirma.** Cuando la profesional aprueba el cambio que pidió el
+   cliente (`store.reschedule`, paso `moving`), un cobro sin pagar (`offered`)
+   queda con `flow.confirmed: "yes"`. Ya no entra en `unconfirmedDue` ni en
+   `claimUnconfirmed`: no hay aviso de D30 ni recordatorio para esa cita.
+   Mover la cita por cuenta de la profesional (`moveByOperator`, D17) no
+   confirma nada: el cliente no eligió.
+2. **La pagada no cambia.** Sigue en `paid` con `flow.reminded: false`: su
+   recordatorio del día anterior (D25) sale para el horario nuevo.
+3. **El aviso ofrece apartar.** «✅ Listo, tu cita quedó el … ¡Te esperamos!»
+   suma, si hay un cobro por pagar (no solo asistencia), «Si gustas apartarla
+   de una vez, puedes pagar … con CoDi. Si no, así queda confirmada.» con el
+   botón «Apartar ahora» (mismo payload que «Confirmar y apartar»: sigue el
+   flujo de anticipo/total y CoDi). Es mensaje libre, dentro de la ventana.
+4. **Si no paga, no pasa nada más.** La cita queda confirmada sin pago; el
+   cobro sigue `offered` y ella lo ve así en la app. No hay recordatorio
+   automático de esa cita.
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

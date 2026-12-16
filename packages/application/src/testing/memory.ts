@@ -778,6 +778,7 @@ export function memoryPayments(
           return (
             c.status === "offered" &&
             c.flow?.step === "offer" &&
+            c.flow.confirmed !== "yes" &&
             c.attendance !== "cancelled" &&
             at > t &&
             at - t <= 24 * 3_600_000
@@ -798,6 +799,7 @@ export function memoryPayments(
           x.id === id &&
           x.status === "offered" &&
           x.flow?.step === "offer" &&
+          x.flow.confirmed !== "yes" &&
           x.attendance !== "cancelled" &&
           x.appointmentAt === notice.appointmentAt,
       );
@@ -856,6 +858,8 @@ export function memoryPayments(
               : "waiting",
         updatedAt: now.toISOString(),
         reminded: false,
+        // D39: sin pagar, elegir el horario ya es confirmar.
+        ...(c.status === "offered" ? { confirmed: "yes" as const } : {}),
         // Como Mongo: los avisos del cobro CoDi (D29) se conservan.
         ...(c.flow.codi ? { codi: c.flow.codi } : {}),
       };
