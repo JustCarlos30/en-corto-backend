@@ -183,6 +183,12 @@ export interface PaymentStore {
    * Opcional: sin él, el recordatorio de asistencia solo no sale.
    */
   confirmByPayment?(id: string, now: Date): Promise<boolean>;
+  /**
+   * D36: reclama la respuesta a un «ya pagué» o a una imagen del cliente:
+   * true si no se le contestó en los últimos 10 min (`flow.paidClaimAt`).
+   * Nunca toca el estado del cobro. Opcional: sin él no se contesta.
+   */
+  claimPaidAck?(id: string, now: Date): Promise<boolean>;
   receive(event: PaymentEvent, now: Date): Promise<"queued" | "duplicate">;
   nextEvent(now: Date): Promise<PaymentEvent | null>;
   findEventCharge(event: PaymentEvent): Promise<Charge | null>;

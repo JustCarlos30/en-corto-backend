@@ -5,10 +5,15 @@ export type PatientButton = { id: string; title: string };
 /** Texto con hasta 3 botones. */
 export type PatientMessage = { text: string; buttons?: PatientButton[] };
 
-/** Lo que mandó el paciente: un botón conocido o texto libre. */
+/**
+ * Lo que mandó el paciente: un botón conocido, texto libre o un archivo
+ * (imagen, documento o audio; D36). Del archivo no se guarda nada: ni el id
+ * de WhatsApp, ni el contenido, ni el pie de foto.
+ */
 export type PatientInput =
   | { kind: "button"; id: string }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  | { kind: "media" };
 
 /** Mensaje entrante de un paciente con una cita abierta, ya autenticado por la API. */
 export type PatientInboxMessage = {

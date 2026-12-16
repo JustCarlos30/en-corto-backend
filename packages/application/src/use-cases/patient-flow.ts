@@ -575,6 +575,81 @@ export async function offerToPatient(
   }
 }
 
+const plainText = (v: string) =>
+  v
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[¡!¿?.,;:«»"()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * D36: ¿el texto dice que ya pagó? («ya pagué», «ya te pagué mira», «listo,
+ * pagado», «ya hice el pago»…). Sin modelo; solo para contestarle que el
+ * banco lo confirma. Nunca cuenta como pago.
+ */
+export function claimsPaid(text: string): boolean {
+  const t = plainText(text);
+  return (
+    /\bya (te |le |les )?(pague|pagamos|pagado|deposite|transferi|hice (el|la) (pago|transferencia))\b/.test(
+      t,
+    ) ||
+    /\bya (esta|quedo) (pagado|pagada|el pago)\b/.test(t) ||
+    /\blisto (ya )?pagad[oa]\b/.test(t) ||
+    /\bpago (hecho|realizado|listo)\b/.test(t)
+  );
+}
+
+/** Pasos con un cobro por pagar en curso (D36). */
+const PAYING_STEPS: readonly FlowStep[] = [
+  "offer",
+  "amount",
+  "codi",
+  "learn",
+  "method",
+  "phone",
+  "other_phone",
+  "waiting",
+];
+
+/** ¿Tiene un cobro vivo sin pagar en el que un «ya pagué» tiene sentido? */
+function awaitingPayment(c: Charge): boolean {
+  return (
+    !c.flow?.attendanceOnly &&
+    !c.flow?.offerPending &&
+    PAYING_STEPS.includes(c.flow?.step ?? "closed") &&
+    [
+      "offered",
+      "sending",
+      "pending",
+      "unknown",
+      "expired",
+      "rejected",
+    ].includes(c.status)
+  );
+}
+
+export const PAID_CLAIM_TEXT =
+  "Gracias. En cuanto el banco confirme tu pago te aviso por aquí.";
+
+/**
+ * D36: respuesta a un «ya pagué» o a una imagen: el pago solo cuenta cuando
+ * el banco lo confirma. Repite los botones del paso si los tiene.
+ */
+export function paidClaimReply(c: Charge, clinic: string): PatientMessage {
+  const step = c.flow?.step ?? "closed";
+  const buttons = promptFor(step, c, clinic).buttons;
+  if (!buttons?.length) return { text: PAID_CLAIM_TEXT };
+  return {
+    text:
+      step === "waiting"
+        ? PAID_CLAIM_TEXT
+        : `${PAID_CLAIM_TEXT} Si aún no te llega el cobro, elige cómo pagar.`,
+    buttons,
+  };
+}
+
 /** Atiende un mensaje del paciente. false si no tiene una cita abierta. */
 export async function handlePatientMessage(
   d: PatientFlowDeps,
@@ -592,13 +667,32 @@ export async function handlePatientMessage(
     );
     return true;
   }
-  // Palomitas azules y «escribiendo…» antes de preparar la respuesta (D28).
-  await markReadAndTyping(d, message);
-  const clinic = await d.clinic(charge);
+  const decision = decide(charge, message.input);
   const reply = async (m: PatientMessage) => {
     if (!d.simulated) await d.send.send(message.phone, m);
   };
-  const decision = decide(charge, message.input);
+  // D36: una imagen o un «ya pagué» que no responde al paso. Nunca cuenta
+  // como pago (solo el webhook firmado de pey): se le dice que el banco lo
+  // confirma, una vez cada 10 min por cobro. Una imagen sin cobro por pagar
+  // no tiene respuesta.
+  const input = message.input;
+  const claim =
+    input.kind === "media" || (input.kind === "text" && claimsPaid(input.text));
+  if (claim && !decision.change && decision.action.kind === "none") {
+    if (awaitingPayment(charge)) {
+      const first = await (
+        d.store.claimPaidAck?.(charge.id, d.now()) ?? Promise.resolve(false)
+      ).catch(() => false);
+      if (!first) return true;
+      await markReadAndTyping(d, message);
+      await reply(paidClaimReply(charge, await d.clinic(charge)));
+      return true;
+    }
+    if (input.kind === "media") return true;
+  }
+  // Palomitas azules y «escribiendo…» antes de preparar la respuesta (D28).
+  await markReadAndTyping(d, message);
+  const clinic = await d.clinic(charge);
   const from = charge.flow.step;
   if (decision.change) {
     let change = decision.change;

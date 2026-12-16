@@ -616,5 +616,17 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     expect((await s.confirmations(now)).map((c) => c.id)).not.toContain(paid);
     // Un cobro sin pagar no se confirma así.
     expect(await s.confirmByPayment?.(other, now)).toBe(false);
+    // «Ya pagué» / imagen: una respuesta cada 10 min; el cobro no cambia.
+    expect(await s.claimPaidAck?.(other, now)).toBe(true);
+    expect(
+      await s.claimPaidAck?.(other, new Date(now.getTime() + 9 * 60_000)),
+    ).toBe(false);
+    expect(
+      await s.claimPaidAck?.(other, new Date(now.getTime() + 10 * 60_000)),
+    ).toBe(true);
+    expect(await s.get(other)).toMatchObject({
+      status: "offered",
+      flow: { step: "offer" },
+    });
   });
 });
