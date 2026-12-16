@@ -142,6 +142,60 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
     expect(after?.depositPercent ?? 0).toBe(0);
   });
 
+  it("D30: oferta del aviso una sola vez y ajuste aparte del perfil", async () => {
+    const accounts = await openAccountStore(db, "live");
+    const own = { ...profile, clabe: clabe("00201007777777730") };
+    // Prospecto: ni oferta ni ajuste.
+    await accounts.touch("p30", "5215599990030", now);
+    expect(await accounts.claimUnconfirmedOffer?.("p30", now)).toBe(false);
+    expect(await accounts.setUnconfirmedAlert?.("p30", 2, now)).toBe(false);
+    await accounts.completeSignup("p30", own, "c00000000000000000030", now);
+    expect((await accounts.get("p30"))?.settings).toBeUndefined();
+    expect(await accounts.claimUnconfirmedOffer?.("p30", now)).toBe(true);
+    expect(await accounts.claimUnconfirmedOffer?.("p30", now)).toBe(false);
+    expect((await accounts.get("p30"))?.settings).toEqual({
+      unconfirmedOfferAt: now.toISOString(),
+    });
+    expect(await accounts.setUnconfirmedAlert?.("p30", 3, now)).toBe(true);
+    // Un PATCH del perfil no borra el ajuste (escrituras separadas).
+    const writer = accountProfileWriter(db, "live", (id) => accounts.get(id));
+    const patched = await updateAppProfile(
+      { ...accounts, ...writer },
+      "p30",
+      { name: "Ana María" },
+      now,
+    );
+    expect(patched).toMatchObject({
+      account: {
+        profile: { name: "Ana María" },
+        settings: { unconfirmedAlertHours: 3 },
+      },
+    });
+    // Solo el ajuste por PATCH: el perfil no cambia.
+    const only = await updateAppProfile(
+      { ...accounts, ...writer },
+      "p30",
+      { unconfirmedAlertHours: 0 },
+      now,
+    );
+    expect(only).toMatchObject({
+      account: {
+        profile: { name: "Ana María" },
+        settings: { unconfirmedAlertHours: 0 },
+      },
+    });
+    // Ya decidió: otra cuenta igual nunca recibe la oferta tras decidir.
+    await accounts.touch("p31", "5215599990031", now);
+    await accounts.completeSignup(
+      "p31",
+      { ...profile, clabe: clabe("00201007777777731") },
+      "c00000000000000000031",
+      now,
+    );
+    await accounts.setUnconfirmedAlert?.("p31", 1, now);
+    expect(await accounts.claimUnconfirmedOffer?.("p31", now)).toBe(false);
+  });
+
   it("tope global de prospectos nuevos por día", async () => {
     const accounts = await openAccountStore(db, "preview");
     const day = new Date("2026-12-11T10:00:00Z");

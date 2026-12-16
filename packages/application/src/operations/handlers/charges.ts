@@ -179,7 +179,22 @@ export async function reofferCharge(
   if (!sent)
     return `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;
   await d.store.markOfferPending(charge.id, false, d.now());
+  // Cuenta para la regla de un solo recordatorio al día (D30).
+  await markReoffered(d.store, charge.id, d.now());
   return `📨 Le reenvié a ${who} la invitación de su cita del ${formatWhen(charge.appointmentAt)}. Te aviso cuando pague.`;
+}
+
+/** `flow.reofferedAt` (D30), mejor esfuerzo: un store sin él no falla. */
+export async function markReoffered(
+  store: Pick<PaymentStore, "markReoffered">,
+  id: string,
+  now: Date,
+): Promise<void> {
+  try {
+    await store.markReoffered?.(id, now);
+  } catch {
+    // Solo afina la regla de un recordatorio; la invitación ya salió.
+  }
 }
 
 /**

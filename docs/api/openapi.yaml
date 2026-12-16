@@ -446,6 +446,16 @@ paths:
                     entero de 0 a 90.».
                 clabe: { type: string, pattern: "^\\d{18}$" }
                 holder: { type: string, minLength: 2, maxLength: 80 }
+                unconfirmedAlertHours:
+                  type: integer
+                  enum: [0, 1, 2, 3]
+                  description: |
+                    Aviso de citas sin confirmar (D30): horas antes de la cita
+                    en que el equipo le avisa si sigue sin confirmar; 0 =
+                    apagado. No es parte del perfil del alta: se puede mandar
+                    solo (no reescribe el perfil) y basta con una cuenta propia
+                    activa. Otro valor: 422 «El aviso de citas sin confirmar es
+                    0 (apagado), 1, 2 o 3 horas antes.».
       responses:
         "200":
           description: Perfil actualizado.
@@ -1560,7 +1570,7 @@ components:
       description: |
         `profile` y `bank` faltan para una operadora fija de la plataforma (sin
         cuenta propia, ADR 0017): no tiene perfil editable ni cuenta en pey.
-      required: [operatorId, businessId, phone, channel, clientChannel]
+      required: [operatorId, businessId, phone, channel, clientChannel, unconfirmedAlertHours]
       properties:
         operatorId: { type: string }
         businessId: { type: string }
@@ -1627,6 +1637,15 @@ components:
             negocio para abrir la ventana de 24 h. Aun con `template`, una
             invitación puede quedar pendiente (p. ej. solo hay plantilla de hoy
             y la cita es otro día); el resultado del paso lo dice.
+        unconfirmedAlertHours:
+          type: integer
+          enum: [0, 1, 2, 3]
+          description: |
+            Aviso de citas sin confirmar (D30): 1, 2 o 3 horas antes de la
+            cita; 0 = apagado (también si aún no decide o no tiene cuenta
+            propia). Siempre presente (aditivo). La app y la web pueden
+            mostrarlo como un interruptor con las horas y cambiarlo con
+            `PATCH /me`.
     PaymentStatus:
       type: string
       enum: [draft, offered, sending, pending, verified, expired, rejected, unknown, cancelled]
@@ -1859,8 +1878,13 @@ components:
         cobro CoDi venció sin pagarse y el cliente eligió «Pagar después», no
         contestó al aviso de vencimiento ni a su único recordatorio, o ya pidió
         el máximo de códigos nuevos; ella decide si recordarle, cancelarlo o
-        dejarlo (D29). Los clientes deben ignorar valores que no conozcan.
-      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed, patient_unreachable, payment_unanswered]
+        dejarlo (D29). `appointment_unconfirmed`: la cita sigue sin confirmar
+        (invitación sin contestar) a las horas que ella eligió
+        (`unconfirmedAlertHours`); el equipo ya le escribió en el chat y ella
+        decide si recordarle, liberar el espacio o dejarla así (D30). Lleva
+        `alias` y `appointmentAt`. Los clientes deben ignorar valores que no
+        conozcan.
+      enum: [payment_sent, payment_failed, payment_unknown, patient_message, move_requested, move_released, attendance_confirmed, patient_unreachable, payment_unanswered, appointment_unconfirmed]
     PushData:
       description: |
         `data` de cada push de Expo (el texto no lleva teléfonos ni CLABE).
@@ -1925,6 +1949,15 @@ components:
               properties:
                 messageId: { type: string }
                 role: { type: string, enum: [operadora, asistente] }
+                push:
+                  type: boolean
+                  enum: [false]
+                  description: |
+                    Solo `false` (D30): mensaje del equipo que acompaña a un
+                    `patient.alert` `appointment_unconfirmed`; ese aviso ya
+                    manda su push, este no. Los mensajes del equipo (oferta y
+                    aviso de citas sin confirmar) llegan con `role: asistente`
+                    sin que ella haya escrito.
             # bank.updated: registro de la CLABE (worker). Sin CLABE ni motivo:
             # la app recarga GET /me para `message` y `canRetry`.
             - title: bank.updated
@@ -1937,10 +1970,14 @@ components:
             - title: patient.alert
               description: |
                 Aviso del flujo de cita del paciente. Solo ids y el tipo: nombre,
-                importe y estado se leen con GET /charges/{id}.
+                importe y estado se leen con GET /charges/{id}. Excepción:
+                `appointment_unconfirmed` (D30) suma `alias` y `appointmentAt`
+                para el push «Cita sin confirmar».
               type: object
               required: [chargeId, kind]
               properties:
                 chargeId: { type: string }
                 kind: { $ref: "#/components/schemas/PatientAlertKind" }
                 planId: { type: string, description: "Plan «Mover cita» por aprobar, si lo hay." }
+                alias: { type: string, description: "Solo `appointment_unconfirmed` (D30): alias del cliente." }
+                appointmentAt: { type: string, description: "Solo `appointment_unconfirmed` (D30): hora de la cita (ISO con zona)." }

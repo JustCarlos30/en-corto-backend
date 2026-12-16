@@ -88,6 +88,34 @@ export type PatientFlow = {
    * código se reinicia con `retries` + 1.
    */
   codi?: CodiNotices;
+  /**
+   * La invitación se reenvió (`Recordar` de un cobro `offered`) o salió tarde
+   * (pendiente, D24): cuenta para la regla de un solo recordatorio (D30).
+   */
+  reofferedAt?: string;
+  /** Cita sin confirmar (D30): aviso a la profesional y recordatorio único. */
+  unconfirmed?: UnconfirmedNotice;
+};
+
+/**
+ * Cita sin confirmar (D30). El worker lo reclama una vez por cita
+ * (`appointmentAt`): si la cita se mueve, la nueva hora cuenta como otra cita.
+ */
+export type UnconfirmedNotice = {
+  /** Hora de la cita que se avisó (como está guardada en el cobro). */
+  appointmentAt: string;
+  /** Cuándo se reclamó el aviso (a la profesional, una sola vez). */
+  alertedAt: string;
+  /** El recordatorio al cliente salió por plantilla o por la ventana de 24 h. */
+  remindedAt?: string;
+  /** Por dónde salió, o por qué no salió. */
+  client:
+    | "template"
+    | "window"
+    | "no_channel"
+    | "already_reminded"
+    | "no_consent"
+    | "offer_pending";
 };
 
 /** Avisos al cliente sobre la solicitud CoDi en curso (D29). */

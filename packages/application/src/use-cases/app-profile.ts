@@ -9,6 +9,7 @@ import type {
   AccountBank,
   AccountProfile,
   AccountStore,
+  UnconfirmedAlertHours,
 } from "../ports/account-store.js";
 import { DEPOSIT_PERCENT_MESSAGE, parseSignup } from "./accounts.js";
 import {
@@ -18,9 +19,14 @@ import {
   platformBank,
 } from "./clabe-owner.js";
 import { normalizePhone } from "./panel.js";
+import {
+  isUnconfirmedHours,
+  UNCONFIRMED_HOURS_MESSAGE,
+} from "./unconfirmed-alerts.js";
 
 /** `retryBank` es opcional: sin él, `POST /v1/me/bank/retry` responde 501. */
 export type AppProfileStore = Pick<AccountStore, "get" | "clabeInUse"> &
+  Partial<Pick<AccountStore, "setUnconfirmedAlert">> &
   AccountProfileWriter &
   Partial<BankRetryWriter>;
 
@@ -108,6 +114,11 @@ export function appMe(
       : {}),
     channel: account?.channel ?? "en-corto",
     clientChannel,
+    // D30: 0 = apagado (también si aún no decide o no tiene cuenta propia).
+    unconfirmedAlertHours:
+      account?.status === "activa"
+        ? (account.settings?.unconfirmedAlertHours ?? 0)
+        : 0,
   };
 }
 
@@ -191,10 +202,31 @@ export async function updateAppProfile(
   | "conflict"
   | "clabe_taken"
 > {
+  // D30: el aviso de citas sin confirmar no es del perfil del alta: se
+  // valida y se guarda aparte (no exige perfil, sí cuenta activa).
+  const { unconfirmedAlertHours: hours, ...profilePatch } = patch;
+  const withHours = "unconfirmedAlertHours" in patch;
+  if (withHours && !isUnconfirmedHours(hours))
+    return { error: UNCONFIRMED_HOURS_MESSAGE };
   const account = await store.get(operatorId);
+  if (withHours && Object.keys(profilePatch).length === 0) {
+    if (account?.status !== "activa" || !store.setUnconfirmedAlert)
+      return "no_profile";
+    if (
+      !(await store.setUnconfirmedAlert(
+        operatorId,
+        hours as UnconfirmedAlertHours,
+        now,
+      ))
+    )
+      return "conflict";
+    const saved = await store.get(operatorId);
+    return saved ? { account: saved } : "conflict";
+  }
   const current = account?.status === "activa" ? account.profile : undefined;
   if (!account || !current) return "no_profile";
-  const next = patchProfile(current, patch);
+  if (withHours && !store.setUnconfirmedAlert) return "no_profile";
+  const next = patchProfile(current, profilePatch);
   if (typeof next === "string") return { error: next };
   const clabeChanged = next.clabe !== current.clabe;
   const resetBank = clabeChanged || next.holder !== current.holder;
@@ -219,7 +251,14 @@ export async function updateAppProfile(
     now,
   );
   if (saved === "clabe_taken") return saved;
-  return saved ? { account: saved } : "conflict";
+  if (!saved) return "conflict";
+  if (!withHours || !store.setUnconfirmedAlert) return { account: saved };
+  await store.setUnconfirmedAlert(
+    operatorId,
+    hours as UnconfirmedAlertHours,
+    now,
+  );
+  return { account: (await store.get(operatorId)) ?? saved };
 }
 
 /**

@@ -40,7 +40,10 @@ export const APP_EVENT_TYPES: readonly AppEventType[] = [
  * - `payment_unanswered`: el cobro CoDi venció sin pagarse y el cliente eligió
  *   «Pagar después», no contestó al aviso de vencimiento ni a su único
  *   recordatorio, o ya pidió el máximo de códigos nuevos (D29): ella decide
- *   si recordarle, cancelarlo o dejarlo.
+ *   si recordarle, cancelarlo o dejarlo;
+ * - `appointment_unconfirmed`: la cita sigue sin confirmar a las horas que
+ *   ella eligió (D30): decide si recordarle, liberar el espacio o dejarla así.
+ *   Lleva `alias` y `appointmentAt` para el texto del push.
  */
 export type PatientAlertKind =
   | "payment_sent"
@@ -51,7 +54,8 @@ export type PatientAlertKind =
   | "move_released"
   | "attendance_confirmed"
   | "patient_unreachable"
-  | "payment_unanswered";
+  | "payment_unanswered"
+  | "appointment_unconfirmed";
 
 export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "payment_sent",
@@ -63,6 +67,7 @@ export const PATIENT_ALERT_KINDS: readonly PatientAlertKind[] = [
   "attendance_confirmed",
   "patient_unreachable",
   "payment_unanswered",
+  "appointment_unconfirmed",
 ];
 
 /** Datos mínimos de cada evento: IDs y estado, nunca teléfonos ni CLABE. */
@@ -91,12 +96,23 @@ export type AppEventData = {
     planId: string;
     status: "pending" | "done" | "rejected" | "expired";
   };
-  "chat.message": { messageId: string; role: "operadora" | "asistente" };
+  "chat.message": {
+    messageId: string;
+    role: "operadora" | "asistente";
+    /**
+     * false = solo SSE, sin push: el aviso de cita sin confirmar (D30) ya
+     * manda su propio push (`patient.alert`).
+     */
+    push?: false;
+  };
   /** Flujo de cita: solo el cobro, el tipo y, si lo hay, el plan. */
   "patient.alert": {
     chargeId: string;
     kind: PatientAlertKind;
     planId?: string;
+    /** Solo `appointment_unconfirmed` (D30): alias del cliente y hora de la cita. */
+    alias?: string;
+    appointmentAt?: string;
   };
 };
 

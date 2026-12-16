@@ -38,8 +38,22 @@ const toAccount = (doc: AccountDoc): Account => ({
   ...(doc.channel ? { channel: doc.channel } : {}),
   ...(doc.bank ? { bank: publicBank(doc.bank) } : {}),
   ...(doc.platformClabeOwner === true ? { platformClabeOwner: true } : {}),
+  ...(doc.settings ? { settings: publicSettings(doc.settings) } : {}),
   createdAt: doc.createdAt.toISOString(),
 });
+
+/** Solo los ajustes conocidos y con valor válido (D30). */
+function publicSettings(settings: NonNullable<Account["settings"]>) {
+  const hours = settings.unconfirmedAlertHours;
+  return {
+    ...(hours === 0 || hours === 1 || hours === 2 || hours === 3
+      ? { unconfirmedAlertHours: hours }
+      : {}),
+    ...(typeof settings.unconfirmedOfferAt === "string"
+      ? { unconfirmedOfferAt: settings.unconfirmedOfferAt }
+      : {}),
+  };
+}
 
 /** Índice único de la CLABE de las cuentas activas (D22). */
 export const ACTIVE_CLABE_INDEX = "active_clabe_unique";
@@ -232,6 +246,29 @@ export async function openAccountStore(
             updatedAt: now,
           },
         },
+        options,
+      );
+      return result.matchedCount === 1;
+    },
+    async claimUnconfirmedOffer(operatorId, now) {
+      // D30: una sola vez por cuenta; si ella ya decidió (app o chat), no.
+      const result = await accounts.updateOne(
+        {
+          ...id(operatorId),
+          status: "activa",
+          "settings.unconfirmedOfferAt": { $exists: false },
+          "settings.unconfirmedAlertHours": { $exists: false },
+        },
+        { $set: { "settings.unconfirmedOfferAt": now.toISOString() } },
+        options,
+      );
+      return result.modifiedCount === 1;
+    },
+    async setUnconfirmedAlert(operatorId, hours, now) {
+      // Solo el ajuste: no compite con un PATCH del perfil (D30).
+      const result = await accounts.updateOne(
+        { ...id(operatorId), status: "activa" },
+        { $set: { "settings.unconfirmedAlertHours": hours, updatedAt: now } },
         options,
       );
       return result.matchedCount === 1;

@@ -13,6 +13,7 @@ import type { AssistantDeps } from "./assistant-skills.js";
 import { depositHabit } from "./business-facts.js";
 import { stepNumber } from "./conversation.js";
 import { appointmentPast, pastAppointmentText } from "./past-appointment.js";
+import { unconfirmedHabit } from "./unconfirmed-alerts.js";
 
 /** Comandos del asistente que la operadora escribe directamente. */
 export async function executeAssistantOperation(
@@ -200,6 +201,12 @@ export async function runPlanSteps(
       if (habit && d.setDeposit && result.startsWith("🧠"))
         result =
           `${result} ${await d.setDeposit(habit, d.task.operatorId)}`.trim();
+      // «Recuerda Citas sin confirmar | avisarme 2 h antes…» también deja el
+      // aviso de la cuenta (D30); lo escribe el worker.
+      const hours = problem ? null : unconfirmedHabit(step.subject, step.fact);
+      if (hours !== null && d.setUnconfirmedAlert && result.startsWith("🧠"))
+        result =
+          `${result} ${await d.setUnconfirmedAlert(hours, d.task.operatorId)}`.trim();
     }
     results.push({
       n: step.n,

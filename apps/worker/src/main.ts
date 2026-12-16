@@ -22,7 +22,9 @@ import {
   rateLimitedLog,
   type SoulReader,
   saveDepositHabit,
+  saveUnconfirmedHabit,
   strangerPointer,
+  type UnconfirmedAlertHours,
 } from "@encorto/application";
 import {
   readBankRegistration,
@@ -81,6 +83,9 @@ function paymentFlows(
     | "patientWindow"
     | "soul"
     | "business"
+    | "alertAccounts"
+    | "chat"
+    | "setUnconfirmedAlert"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -213,6 +218,12 @@ async function main() {
       ? (habit: DepositHabit, operatorId: string) =>
           saveDepositHabit(accounts, operatorId, habit, new Date())
       : undefined;
+    // `Recuerda Citas sin confirmar | …` aprobado: el worker deja el aviso de
+    // la cuenta (solo `settings.unconfirmedAlertHours`, D30).
+    const unconfirmedOf = accounts
+      ? (hours: UnconfirmedAlertHours, operatorId: string) =>
+          saveUnconfirmedHabit(accounts, operatorId, hours, new Date())
+      : undefined;
     const reply =
       business &&
       createOperatorReply({
@@ -234,6 +245,19 @@ async function main() {
               registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
           })
         : undefined;
+    // Historial del chat de la app: respuestas del asistente y, desde D30,
+    // los mensajes del equipo (oferta y aviso de citas sin confirmar).
+    const appChatStores =
+      v1 && business && outbox ? await mongo.openAppChat() : undefined;
+    // D30: ajustes de cuenta y mensajes del equipo (solo cuentas propias).
+    const alertPorts: Pick<
+      PaymentPorts,
+      "alertAccounts" | "chat" | "setUnconfirmedAlert"
+    > = {
+      ...(accounts ? { alertAccounts: accounts } : {}),
+      ...(appChatStores ? { chat: appChatStores.history } : {}),
+      ...(unconfirmedOf ? { setUnconfirmedAlert: unconfirmedOf } : {}),
+    };
     /** Puertos v1 de los flujos de pagos de un consultorio. */
     const v1Ports = async (
       businessId: string,
@@ -323,6 +347,7 @@ async function main() {
               soul: soulReader(await mongo.openBusinessSoul()),
               business: businessOf,
               ...(depositOf ? { setDeposit: depositOf } : {}),
+              ...alertPorts,
             },
             clinicOf,
             Boolean(patientInbox),
@@ -375,6 +400,7 @@ async function main() {
               soul: soulReader(await stores.openBusinessSoul()),
               business: businessOf,
               ...(depositOf ? { setDeposit: depositOf } : {}),
+              ...alertPorts,
             },
             clinicOf,
             Boolean(patientInbox),
@@ -400,9 +426,9 @@ async function main() {
       });
     // Chat de la app (D6): el asistente de la operadora vive aquí.
     const appChat =
-      v1 && business && outbox
+      v1 && business && outbox && appChatStores
         ? composeAppChat({
-            stores: await mongo.openAppChat(),
+            stores: appChatStores,
             events: outbox,
             appSessions: await mongo.openAppSessionStore(),
             ...registryAccess(registry, business.businessId),

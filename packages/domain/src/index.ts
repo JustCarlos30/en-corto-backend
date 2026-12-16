@@ -9,6 +9,7 @@ export type {
   Patient,
   PatientFlow,
   PaymentStatus,
+  UnconfirmedNotice,
 } from "./payments/charge.js";
 export type { PaymentEvent, PaymentTransaction } from "./payments/event.js";
 export { paymentMatches } from "./payments/match.js";

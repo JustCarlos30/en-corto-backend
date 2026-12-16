@@ -1105,7 +1105,7 @@ variable de hora y no había dónde poner la plantilla de hoy.
 | `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
 | `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de cualquier día | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
 | `recordatorio_cita` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
-| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo`; «Necesito reagendar» → `pac_cambiar` |
+| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
 | `pago_confirmado` | Pendiente | — (no se usa: WhatsApp ya no le escribe a la profesional, D16) | — | — | — |
 
 `KAPSO_TEMPLATE_RECORDATORIO` sigue siendo el recordatorio de **pago**
@@ -1337,7 +1337,142 @@ venció sin pagarse. Decide si recordarle, cancelarlo o dejarlo así.»). La app
 y el dashboard deben actualizar su copia de `openapi.yaml` y darle etiqueta;
 los clientes ya ignoran los valores que no conocen. Su «recuérdale» sigue
 pasando por aprobación.
-||||||| 44f9f45
+
+## D30 · Cita sin confirmar: se le pregunta una vez, un aviso y un solo recordatorio
+
+**Por qué.** La profesional quiere saber a tiempo cuándo una cita sigue sin
+confirmar, para liberar el espacio. El número de WhatsApp es nuevo: **a lo más
+un recordatorio al cliente por situación**, nunca insistir.
+
+**Qué es «sin confirmar».** El cobro está `offered` en el paso `offer`: el
+cliente recibió (o tiene pendiente, D24) la invitación y no ha tocado
+«Confirmar y apartar» (`pac_pagar`) ni «Necesito cambiar». Empezar a pagar
+(cualquier otro paso), pagar (`pending`/`verified`), pedir cambio
+(`reschedule`/`moving`), cancelar o que la cita ya pase lo saca de ahí. Un
+cobro pagado nunca está sin confirmar (su recordatorio de asistencia es el de
+siempre, D25).
+
+**A. La pregunta, una vez por cuenta.** El primer ciclo de mantenimiento en
+que la cuenta tiene una cita sin confirmar en las próximas 24 h y aún no
+decide, el worker reclama `accounts.settings.unconfirmedOfferAt` (solo si no
+existe y ella no ha decidido) y el equipo le escribe en el chat de la app
+(historial + `chat.message`, con push «Te respondió el asistente»):
+
+> ¿Te gustaría que te avise cuando una cita no ha sido confirmada 2 horas antes
+> de la hora, para liberar el espacio? Respóndeme «Sí, avísame» (o dime 1, 2 o
+> 3 horas antes) o «No por ahora».
+
+El chat no tiene respuestas rápidas: es texto que ella contesta. Las cuentas
+fijas (sin documento en `accounts`) no reciben la pregunta ni el aviso.
+
+**B. Su respuesta, sin el modelo.** Antes del planner (también en preview y sin
+LLM), `unconfirmedQuickReply` (`unconfirmed-reply.ts`) entiende:
+
+| Ella escribe | Plan que se propone |
+| --- | --- |
+| «Sí, avísame» (solo con la pregunta abierta) | `Recuerda Citas sin confirmar \| avisarme 2 h antes si una cita sigue sin confirmar` |
+| «Sí, avísame 3 horas antes», «avísame 1 hora antes si no confirman» | igual con 3 o 1 h |
+| «No por ahora» (solo con la pregunta abierta), «ya no me avises de citas sin confirmar» | `Recuerda Citas sin confirmar \| no avisarme de citas sin confirmar` |
+| Otro número de horas («avísame 5 horas antes si no confirman») | Ningún plan: «Puedo avisarte 1, 2 o 3 horas antes. ¿Cuántas prefieres?» |
+
+Un «sí» o «no» suelto no cuenta (puede ser respuesta a otra cosa). Sin
+«sin confirmar»/«no confirman» solo vale si ya se le preguntó o ya decidió y
+la frase es corta («avísame 3 horas antes»). El modelo también lo propone
+(regla «CITAS SIN CONFIRMAR» de la persona). Es el mecanismo de D27: al
+aprobar, el **worker** guarda el hecho en `business_memory` y cambia solo
+`accounts.settings.unconfirmedAlertHours` (`setUnconfirmedAlert`,
+`saveUnconfirmedHabit`). El api lo cambia por `PATCH /v1/me`.
+
+**C. El aviso.** Con el aviso activo (1, 2 o 3 h), cada ciclo el worker toma
+las citas sin confirmar de las próximas 24 h (`unconfirmedDue`) y, cuando
+`ahora ≥ cita − horas` y la cita aún no pasa, **reclama** el cobro antes de
+mandar nada (`claimUnconfirmed`: `offered`, paso `offer`, sin cancelar, misma
+`appointmentAt` y `flow.unconfirmed.appointmentAt` distinta). Una sola vez por
+cita aunque el worker se reinicie; si la cita se mueve, la hora nueva cuenta
+como otra cita. Luego:
+
+1. **Al cliente, un mensaje** (después de revisar permiso/BAJA): plantilla
+   `recordatorioHoy` (`KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY`, Meta
+   `recordatorio_confirmacion`: «Hola {{1}}, tu consulta con {{2}} de hoy a las
+   {{3}} sigue sin confirmar. ¿Confirmas tu asistencia?») solo si la cita es
+   hoy, con botones `pac_pagar` («Sí, confirmo»: sigue con anticipo/total) y
+   `pac_cambiar`; si no, mensaje libre con la ventana de 24 h abierta («Hola
+   Valeria 👋 Tu cita en *Negocio* de hoy a las 17:00 sigue sin confirmar.
+   ¿Confirmas tu asistencia?» con los mismos botones); si no, nada (sin
+   `patient_unreachable` ni log). Tampoco sale si su invitación sigue
+   pendiente (`offerPending`) o si hoy ya recibió otro recordatorio de esa
+   cita (abajo).
+2. **A ella:** `patient.alert` `appointment_unconfirmed` con `chargeId`,
+   `alias` y `appointmentAt` (push «Cita sin confirmar» · «Valeria Ruiz no ha
+   confirmado su cita de las 17:00. ¿Le recuerdo, liberas el espacio o la
+   dejas así?») y un mensaje del equipo en el chat (con `chat.message`
+   `push: false`, para no mandar dos push):
+
+> ⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un
+> recordatorio por WhatsApp para que confirme.
+> ¿Le recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale»,
+> «libera el espacio» o «déjala así».
+
+   (o «No le escribí: no te ha escrito en las últimas 24 horas y la plantilla
+   de recordatorio aún no está aprobada.», «No le escribí otra vez: hoy ya
+   recibió un recordatorio.», «No le escribí: no tiene permiso para
+   mensajes.», «Su invitación todavía no le llega…»).
+3. **Lo que elija**, por el camino determinista y con aprobación:
+   «recuérdale» → `Recordar ID` (reenvía la invitación, D24; permitido porque
+   lo pide ella); «libera el espacio» → `Cancelar ID` (D24); el texto le
+   pide borrar ella el evento del calendario (no hay paso para borrar
+   eventos y no se construyó) y avisarle al cliente si hace falta; «déjala
+   así» → nada. Si hay varias citas avisadas, pregunta de quién («recuérdale
+   a Valeria»). Si no hay ninguna avisada, la frase sigue al modelo.
+
+**Un solo recordatorio por cita y por día.** `remindedToday` mira lo guardado
+en el cobro, en el día del negocio (America/Mexico_City):
+
+| Lo que pudo recibir el cliente de esa cita | Dónde queda | ¿Bloquea el recordatorio de D30? |
+| --- | --- | --- |
+| Invitación a apartar (al aprobar) | flujo `offer` | No: es la invitación, no un recordatorio |
+| Invitación reenviada (`Recordar` de un cobro `offered`) o que salió tarde (pendiente, D24) | `flow.reofferedAt` (nuevo) | Sí, si fue hoy |
+| Avisos del cobro CoDi (D29) | `flow.codi.warnedAt/expiredAt/nudgedAt` | Sí, si fue hoy (no aplica a `offer`, se lee por regla general) |
+| Recordatorio de pago (`Recordar` de un cobro `pending`) | `reminderAt` con `reminderState` ≠ `queued` | Sí, si fue hoy |
+| Recordatorio del día anterior (D25) | `flow.reminded` | No aplica: solo citas pagadas |
+| Recordatorio de cita sin confirmar (D30) | `flow.unconfirmed.remindedAt` | Es el único; nada automático le sigue |
+
+Después del de D30 no sale ningún otro automático para esa cita: los únicos
+automáticos de un cobro `offered` son la invitación pendiente (si está
+pendiente, D30 no le escribe) y este. Un «recuérdale» de ella sí sale.
+
+**Datos guardados (aditivos).**
+
+- `payment_charges.flow.unconfirmed` = `{ appointmentAt, alertedAt,
+  remindedAt?, client }` (`client`: `template`, `window`, `no_channel`,
+  `already_reminded`, `no_consent`, `offer_pending`) y
+  `payment_charges.flow.reofferedAt`. Los escribe el worker; `remindedAt` es
+  el reclamo (si WhatsApp no lo acepta no se reintenta, y el chat lo dice).
+- `accounts.settings.unconfirmedAlertHours` (0–3; lo escriben el api con
+  `PATCH /v1/me` y el worker con el `Recuerda` aprobado) y
+  `accounts.settings.unconfirmedOfferAt` (worker). Escrituras de un solo
+  campo: no compiten con el `PATCH` del perfil.
+
+Sin colección, índice ni permiso de Atlas nuevo: el worker ya tiene UPDATE en
+`payment_charges`, `accounts` (D27) y `chat_messages` (D6); el api ya tiene
+UPDATE en `accounts` y sigue sin escribir cobros (`readOnlyPayments` bloquea
+los métodos nuevos). `unconfirmedDue` usa el índice `{ businessId, mode,
+status, … }`.
+
+**Contrato (aditivo).** `Me.unconfirmedAlertHours` (0–3, siempre presente; 0
+= apagado) en `GET`/`PATCH /v1/me` y `POST /v1/me/bank/retry`; el cuerpo de
+`PATCH /v1/me` acepta `unconfirmedAlertHours` solo o junto con el perfil
+(otro valor: 422 «El aviso de citas sin confirmar es 0 (apagado), 1, 2 o 3
+horas antes.»). `PatientAlertKind` gana `appointment_unconfirmed`; el evento
+`patient.alert` suma `alias` y `appointmentAt` opcionales; `chat.message`
+suma `push: false` opcional. **App y web:** actualizar su copia de
+`openapi.yaml`, mostrar el interruptor (apagado/1/2/3 h) con `PATCH /v1/me`,
+dar etiqueta a `appointment_unconfirmed` (abrir el cobro o el chat) y mostrar
+los mensajes del equipo que llegan sin que ella escriba.
+
+**Recortado.** Respuestas rápidas en el chat (no existen; es texto), borrar el
+evento del calendario al liberar el espacio, avisarle al cliente al cancelar,
+cuentas fijas sin documento en `accounts`, y un interruptor por cita.
 
 ## Migrar teléfonos antes de encender API_V1
 
@@ -1449,7 +1584,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `APP_PUSH_POLL_MS` | worker | Cada cuánto busca eventos para push (por omisión 2000). |
 | `APP_EVENTS_POLL_MS` | api | Cada cuánto sondea el outbox (por omisión 1000). |
 | `KAPSO_TEMPLATE_CITA_HOY` | api, worker | Opcional (D25, D26). Plantilla de invitación para citas de HOY (`confirmacion_cita`: nombre, negocio, hora). En el api solo decide `clientChannel`. |
-| `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | worker | Opcional (D25). Recordatorio de una cita de hoy sin confirmar (`recordatorio_confirmacion`: nombre, negocio, hora). |
+| `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | worker | Opcional (D25, D30). Recordatorio de una cita de hoy sin confirmar (`recordatorio_confirmacion`: nombre, negocio, hora): la pagada sin confirmar asistencia y, desde D30, la invitación sin contestar. |
 | `KAPSO_TEMPLATE_CITA` | api, worker | Ya existía en el worker (invitación `apartar`); ahora el api también la lee para `clientChannel` (D26). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |

@@ -717,6 +717,59 @@ export function memoryPayments(
       delete c.codiId;
       return structuredClone(c);
     },
+    // Como Mongo (D30): invitaciones sin contestar de las próximas 24 h.
+    async unconfirmedDue(now: Date) {
+      const t = now.getTime();
+      return charges
+        .filter((c) => {
+          const at = Date.parse(c.appointmentAt);
+          return (
+            c.status === "offered" &&
+            c.flow?.step === "offer" &&
+            c.attendance !== "cancelled" &&
+            at > t &&
+            at - t <= 24 * 3_600_000
+          );
+        })
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .map((c) => structuredClone(c));
+    },
+    async claimUnconfirmed(
+      id: string,
+      notice: NonNullable<NonNullable<Charge["flow"]>["unconfirmed"]>,
+      now: Date,
+    ) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.status === "offered" &&
+          x.flow?.step === "offer" &&
+          x.attendance !== "cancelled" &&
+          x.appointmentAt === notice.appointmentAt,
+      );
+      if (
+        !c?.flow ||
+        c.flow.unconfirmed?.appointmentAt === notice.appointmentAt
+      )
+        return false;
+      c.flow = {
+        ...c.flow,
+        unconfirmed: notice,
+        ...(notice.remindedAt ? { updatedAt: now.toISOString() } : {}),
+      };
+      return true;
+    },
+    async markReoffered(id: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id && x.status === "offered" && x.flow?.step === "offer",
+      );
+      if (!c?.flow) return false;
+      c.flow = { ...c.flow, reofferedAt: now.toISOString() };
+      return true;
+    },
     async optOut(phone: string) {
       for (const [i, p] of patientRows.entries())
         if (p.phone === phone)
