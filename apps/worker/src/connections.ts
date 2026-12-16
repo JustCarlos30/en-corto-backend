@@ -85,6 +85,8 @@ export function createConnectionFlows(
     sources,
     calendar,
     busy,
+    /** D37: ¿hay calendario conectado? (sin llamar al servidor MCP). */
+    calendarConnected: async () => (await token().catch(() => null)) !== null,
     /** Revoca las conexiones que la operadora quitó desde el panel. */
     disconnectRequested: async () =>
       queue

@@ -1,5 +1,6 @@
 import type { PaymentStore } from "@encorto/application";
 import type { Db } from "mongodb";
+import { calendarOperations } from "./calendar.js";
 import { chargeOperations } from "./charges.js";
 import type { Scope } from "./documents.js";
 import { eventOperations } from "./events.js";
@@ -27,5 +28,6 @@ export async function openPaymentStore(
     ...reminderOperations(context),
     ...evidenceOperations(context),
     ...flowOperations(context),
+    ...calendarOperations(context),
   };
 }

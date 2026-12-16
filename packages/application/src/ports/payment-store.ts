@@ -189,6 +189,35 @@ export interface PaymentStore {
    * Nunca toca el estado del cobro. Opcional: sin él no se contesta.
    */
   claimPaidAck?(id: string, now: Date): Promise<boolean>;
+  /**
+   * D37: citas confirmadas (pagadas, o `offered` con «Sí, confirmo» en modo
+   * solo asistencia) sin evento en el calendario, o con un intento fallido
+   * que ya puede reintentarse; cita desde hace 24 h en adelante, más próxima
+   * primero (hasta 10). Opcional: sin él no se crean eventos.
+   */
+  calendarDue?(now: Date): Promise<Charge[]>;
+  /**
+   * D37: reclama el evento de la cita antes de llamar al calendario: true
+   * solo si el cobro sigue en `appointmentAt`, sin cancelar y sin evento
+   * para esa hora (o con un intento fallido reintentable). Sin `moved`,
+   * además exige que la cita siga confirmada. Con `moved` (la cita cambió de
+   * hora), también reclama si el evento guardado es de otra hora.
+   */
+  claimCalendarEvent?(
+    id: string,
+    appointmentAt: string,
+    now: Date,
+    options?: { moved?: boolean },
+  ): Promise<boolean>;
+  /** D37: cierra un evento reclamado (`calendar.state: "claimed"`). */
+  finishCalendarEvent?(
+    id: string,
+    result:
+      | { state: "created"; eventId?: string; tag?: "pagada" | "confirmada" }
+      | { state: "failed" }
+      | { state: "skipped" },
+    now: Date,
+  ): Promise<boolean>;
   receive(event: PaymentEvent, now: Date): Promise<"queued" | "duplicate">;
   nextEvent(now: Date): Promise<PaymentEvent | null>;
   findEventCharge(event: PaymentEvent): Promise<Charge | null>;

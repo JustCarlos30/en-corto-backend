@@ -1,15 +1,18 @@
 export const packageName = "@encorto/domain";
 
 export * from "./app/index.js";
-export type {
-  Attendance,
-  Charge,
-  CodiNotices,
-  FlowStep,
-  Patient,
-  PatientFlow,
-  PaymentStatus,
-  UnconfirmedNotice,
+export {
+  type Attendance,
+  CALENDAR_EVENT_ATTEMPTS,
+  CALENDAR_EVENT_RETRY_MS,
+  type Charge,
+  type ChargeCalendarEvent,
+  type CodiNotices,
+  type FlowStep,
+  type Patient,
+  type PatientFlow,
+  type PaymentStatus,
+  type UnconfirmedNotice,
 } from "./payments/charge.js";
 export {
   DAY_TALLY_EXCLUDED,

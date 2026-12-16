@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CALENDAR_SCOPES,
+  createdEventId,
   createGoogleCalendarOAuth,
   googleCalendarMcp,
   shapeEvents,
@@ -102,6 +103,16 @@ describe("calendario por MCP", () => {
       endTime: "2026-12-11T11:00:00-06:00",
       description: "Agendada desde En Corto con aprobación por WhatsApp.",
     });
+  });
+
+  it("D37: lee el id del evento creado y descarta lo que no parece id", () => {
+    expect(createdEventId('{"id":"abc123def456"}')).toBe("abc123def456");
+    expect(createdEventId('{"event":{"id":"abc123def456"}}')).toBe(
+      "abc123def456",
+    );
+    expect(createdEventId("Evento creado")).toBe("");
+    expect(createdEventId('{"id":"no es un id"}')).toBe("");
+    expect(googleCalendarMcp.createEvent?.eventId).toBe(createdEventId);
   });
 
   it("un día se pide sin desfase para que Google use la zona de la cuenta", () => {

@@ -12,10 +12,13 @@ export {
   type AppSession,
   type AppSessionScope,
   type Attendance,
+  CALENDAR_EVENT_ATTEMPTS,
+  CALENDAR_EVENT_RETRY_MS,
   CHAT_CLIENT_ID_MAX,
   CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
   type Charge,
+  type ChargeCalendarEvent,
   type ChatChannel,
   type ChatMessage,
   type ChatRole,
@@ -179,6 +182,7 @@ export type {
 export type { EventOutbox, NewAppEvent } from "./ports/event-outbox.js";
 export type {
   CalendarEvent,
+  CalendarPlacement,
   CalendarWriter,
   McpCaller,
   McpEventTool,
@@ -375,16 +379,19 @@ export {
 } from "./use-cases/app-payments.js";
 export {
   type AppPlan,
+  type AppPlanChargeState,
   type AppPlanStatus,
   type AppPlanStep,
   appPlanStatus,
   approveAppPlan,
+  chargeStateOf,
   type DecisionResult,
   decodePlanCursor,
   encodePlanCursor,
   getAppPlan,
   listAppPlans,
   type ProposeResult,
+  planCharges,
   planClaimable,
   planStatus,
   proposeAppPlan,
@@ -452,6 +459,19 @@ export {
   platformBank,
 } from "./use-cases/clabe-owner.js";
 export { UNCERTAIN_GRACE_MS } from "./use-cases/codi-uncertain.js";
+export {
+  CALENDAR_PAST_MS,
+  CALENDAR_RECENT_MS,
+  type ConfirmedCalendar,
+  type ConfirmedCalendarDeps,
+  calendarClaimable,
+  calendarEvent,
+  calendarRecent,
+  calendarTag,
+  calendarTitle,
+  placeMovedEvent,
+  syncConfirmedEvents,
+} from "./use-cases/confirmed-calendar.js";
 export {
   accessToken,
   CONNECT_FROM_SETTINGS,

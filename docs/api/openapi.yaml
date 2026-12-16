@@ -1731,6 +1731,23 @@ components:
           description: Texto que la operadora aprueba; mismo que en WhatsApp.
         state: { type: string, enum: [pending, done, failed, skipped] }
         result: { type: string }
+        chargeState:
+          type: object
+          description: |
+            D37. Solo en pasos `charge`/`chargeNew` con `state: done`: en qué va
+            HOY su cobro, leído del cobro en cada respuesta (el plan no cambia).
+            `result` es el texto de cuando se ejecutó; para la etiqueta del paso
+            usa `label`. `waiting` sigue en curso; `paid`, `confirmed` y
+            `attended` ya quedaron; `cancelled`, `expired` y `missed` no.
+          required: [chargeId, status, label]
+          properties:
+            chargeId: { type: string }
+            status:
+              type: string
+              enum: [waiting, paid, confirmed, attended, missed, cancelled, expired]
+            label:
+              type: string
+              description: "«Pagado, confirmado por el banco», «Confirmó su asistencia», «Mandado, esperando al banco»…"
     Plan:
       type: object
       required: [id, status, createdAt, expiresAt, steps, source]

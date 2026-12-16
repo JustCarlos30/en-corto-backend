@@ -47,6 +47,11 @@ import type {
 import { CANCELLABLE_STATUSES } from "../use-cases/app-charges.js";
 import { UNCERTAIN_GRACE_MS } from "../use-cases/codi-uncertain.js";
 import {
+  CALENDAR_PAST_MS,
+  calendarClaimable,
+  calendarRecent,
+} from "../use-cases/confirmed-calendar.js";
+import {
   OPERATOR_MOVE_STATUSES,
   stepAfterOperatorMove,
 } from "../use-cases/operator-move.js";
@@ -603,13 +608,22 @@ export function memoryPayments(
         amountMinor?: number;
         payMethod?: Charge["payMethod"];
         payPhone?: string;
+        slots?: string[];
+        confirmed?: NonNullable<Charge["flow"]>["confirmed"];
       },
       now: Date,
     ) {
       const c = charges.find((x) => x.id === id && x.flow?.step === from);
       if (!c?.flow) return false;
       const { offerPending: _p, ...flow } = c.flow;
-      c.flow = { ...flow, step: change.step, updatedAt: now.toISOString() };
+      // Como Mongo: también los horarios ofrecidos y la respuesta.
+      c.flow = {
+        ...flow,
+        step: change.step,
+        updatedAt: now.toISOString(),
+        ...(change.slots ? { slots: change.slots } : {}),
+        ...(change.confirmed ? { confirmed: change.confirmed } : {}),
+      };
       // Como Mongo: el monto y el medio que eligió el paciente.
       if (change.amountMinor !== undefined) c.amountMinor = change.amountMinor;
       if (change.payMethod) c.payMethod = change.payMethod;
@@ -915,6 +929,56 @@ export function memoryPayments(
       const c = charges.find((x) => x.id === id);
       if (!c) return false;
       c.attendance = value;
+      return true;
+    },
+    // Como Mongo (D37): confirmadas sin evento (o reintentables), cita desde
+    // hace 24 h, más próxima primero.
+    async calendarDue(now: Date) {
+      return charges
+        .filter(
+          (c) =>
+            calendarClaimable(c, c.appointmentAt, now) &&
+            calendarRecent(c, now) &&
+            Date.parse(c.appointmentAt) >= now.getTime() - CALENDAR_PAST_MS,
+        )
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .slice(0, 10)
+        .map((c) => structuredClone(c));
+    },
+    async claimCalendarEvent(
+      id: string,
+      appointmentAt: string,
+      now: Date,
+      options?: { moved?: boolean },
+    ) {
+      const c = charges.find((x) => x.id === id);
+      if (!c || !calendarClaimable(c, appointmentAt, now, options?.moved))
+        return false;
+      const attempts =
+        c.calendar?.appointmentAt === appointmentAt
+          ? c.calendar.attempts + 1
+          : 1;
+      c.calendar = {
+        state: "claimed",
+        appointmentAt,
+        at: now.toISOString(),
+        attempts,
+      };
+      return true;
+    },
+    async finishCalendarEvent(
+      id: string,
+      result:
+        | { state: "created"; eventId?: string; tag?: "pagada" | "confirmada" }
+        | { state: "failed" }
+        | { state: "skipped" },
+      now: Date,
+    ) {
+      const c = charges.find((x) => x.id === id);
+      if (c?.calendar?.state !== "claimed") return false;
+      c.calendar = { ...c.calendar, ...result, at: now.toISOString() };
       return true;
     },
     // Como Mongo (D34): «Van X de N» de los cobros con cita hoy en CDMX.

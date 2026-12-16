@@ -628,5 +628,54 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
       status: "offered",
       flow: { step: "offer" },
     });
+    // D37: evento de la cita confirmada, reclamado una vez antes de Google.
+    const slot = verified.appointmentAt;
+    const due = (await s.calendarDue?.(now))?.map((c) => c.id) ?? [];
+    expect(due).toContain(paid);
+    expect(due).not.toContain(twin);
+    expect(due).not.toContain(other);
+    expect(await s.claimCalendarEvent?.(twin, slot, now)).toBe(false);
+    expect(await s.claimCalendarEvent?.(other, slot, now)).toBe(false);
+    expect(await s.claimCalendarEvent?.(paid, slot, now)).toBe(true);
+    expect(await s.claimCalendarEvent?.(paid, slot, now)).toBe(false);
+    expect((await s.calendarDue?.(now))?.map((c) => c.id)).not.toContain(paid);
+    expect(await s.finishCalendarEvent?.(paid, { state: "failed" }, now)).toBe(
+      true,
+    );
+    expect((await s.get(paid))?.calendar).toMatchObject({
+      state: "failed",
+      attempts: 1,
+      appointmentAt: slot,
+    });
+    // Reintento después de 10 min; los intentos siguen contando.
+    const later = new Date(now.getTime() + 11 * 60_000);
+    expect(await s.claimCalendarEvent?.(paid, slot, now)).toBe(false);
+    expect(await s.claimCalendarEvent?.(paid, slot, later)).toBe(true);
+    expect(
+      await s.finishCalendarEvent?.(
+        paid,
+        { state: "created", eventId: "evt12345", tag: "pagada" },
+        later,
+      ),
+    ).toBe(true);
+    expect((await s.get(paid))?.calendar).toMatchObject({
+      state: "created",
+      attempts: 2,
+      eventId: "evt12345",
+      tag: "pagada",
+    });
+    expect(await s.claimCalendarEvent?.(paid, slot, later)).toBe(false);
+    // La cita se movió: la hora nueva se reclama con `moved` y empieza en 1.
+    const moved = "2026-12-12T10:00-06:00";
+    await s.moveByOperator(paid, "op", moved, later);
+    expect(await s.claimCalendarEvent?.(paid, moved, later)).toBe(false);
+    expect(
+      await s.claimCalendarEvent?.(paid, moved, later, { moved: true }),
+    ).toBe(true);
+    expect((await s.get(paid))?.calendar).toMatchObject({
+      state: "claimed",
+      attempts: 1,
+      appointmentAt: moved,
+    });
   });
 });
