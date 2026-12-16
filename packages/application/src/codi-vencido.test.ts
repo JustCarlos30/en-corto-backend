@@ -403,7 +403,7 @@ describe("D31 · cobro sin respuesta clara de pey", () => {
     await s.tap(B.telSi);
     expect(s.charge().status).toBe("unknown");
     expect(s.sent.at(-1)?.text).toBe(
-      "Te mandé tu cobro CoDi de *$550.00*. Si te aparece en tu banco, toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco otro.",
+      "Te mandé tu cobro CoDi de *$550.00*.\n\n1. Abre la app de tu banco.\n2. Si te aparece, toca *Pagar*.\n\nVence en 10 min. Si no te aparece, al vencer te ofrezco otro.",
     );
     expect(s.alerts).toEqual([]);
   });

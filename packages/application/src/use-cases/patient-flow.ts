@@ -160,6 +160,19 @@ const timeFormat = new Intl.DateTimeFormat("es-MX", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+const longDayFormat = new Intl.DateTimeFormat("es-MX", {
+  timeZone: BUSINESS_TZ,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+/**
+ * D40: la fecha como se le dice a un cliente por WhatsApp, sin abreviaturas:
+ * «jueves 17 de diciembre a las 11:00». Los botones de horario siguen con la
+ * forma corta de `formatWhen` (WhatsApp corta el botón a 20 caracteres).
+ */
+export const patientWhen = (iso: string) =>
+  `${longDayFormat.format(new Date(iso)).replace(",", "")} a las ${timeFormat.format(new Date(iso))}`;
 /** AAAA-MM-DD del instante en la zona del negocio. */
 export const businessDay = (at: Date) => dayFormat.format(at);
 /** «17:00»: solo la hora, para plantillas que ya dicen «hoy» o «mañana». */
@@ -223,7 +236,7 @@ export function promptFor(
     case "offer":
       if (c.flow?.attendanceOnly)
         return {
-          text: `Hola ${firstName(c)} 👋 Tu cita en ${clinic} es el ${formatWhen(c.appointmentAt)}. ¿Nos confirmas que vienes?`,
+          text: `Hola ${firstName(c)} 👋\nTu cita en ${clinic} es el *${patientWhen(c.appointmentAt)}*.\n\n¿Nos confirmas que vienes?`,
           buttons: [
             { id: B.vengo, title: "Ahí estaré" },
             { id: B.cambiar, title: "Necesito cambiar" },
@@ -232,7 +245,7 @@ export function promptFor(
       return {
         // Primero confirmar la cita; el pago es cómo se aparta. La plantilla
         // aprobada («apartar») no cambia: esto es solo el mensaje libre.
-        text: `Hola ${firstName(c)} 👋 ¿Confirmas tu cita en ${clinic} el ${formatWhen(c.appointmentAt)}? Para apartarla puedes pagar ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
+        text: `Hola ${firstName(c)} 👋\n¿Confirmas tu cita en ${clinic} el *${patientWhen(c.appointmentAt)}*?\n\nPara apartarla puedes pagar ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
         buttons: [
           { id: B.pagar, title: "Confirmar y apartar" },
           { id: B.cambiar, title: "Necesito cambiar" },
@@ -298,7 +311,7 @@ export function promptFor(
     case "remind":
       // Recordatorio del día anterior: se repite si contesta otra cosa.
       return {
-        text: `Hola ${firstName(c)} 👋 Te recuerdo tu cita en ${clinic} el *${formatWhen(c.appointmentAt)}*. ¿Nos vemos?`,
+        text: `Hola ${firstName(c)} 👋\nTe recuerdo tu cita en ${clinic} el *${patientWhen(c.appointmentAt)}*.\n\n¿Nos vemos?`,
         buttons: [
           { id: B.vengo, title: "Ahí estaré" },
           { id: B.cambiar, title: "Necesito cambiar" },
@@ -308,11 +321,11 @@ export function promptFor(
     case "closed":
       if (c.flow?.attendanceOnly)
         return {
-          text: `Tu cita del ${formatWhen(c.appointmentAt)} está confirmada ✅. Si necesitas cambiarla, avísame.`,
+          text: `✅ Tu cita del *${patientWhen(c.appointmentAt)}* está confirmada.\n\nSi necesitas cambiarla, avísame.`,
           buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
         };
       return {
-        text: `Tu cita del ${formatWhen(c.appointmentAt)} está apartada ✅. Si necesitas cambiarla, avísame.`,
+        text: `✅ Tu cita del *${patientWhen(c.appointmentAt)}* está apartada.\n\nSi necesitas cambiarla, avísame.`,
         buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
       };
     case "reschedule":
@@ -935,7 +948,7 @@ async function act(
           )
           .catch(() => undefined);
         return reply({
-          text: `Le pedí a ${clinic} que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
+          text: `Le pedí a ${clinic} que confirme tu cambio al *${patientWhen(action.at)}*.\n\nTe aviso por aquí.`,
         });
       }
       // Sin plan no hay nada que esperar: la conversación pasa al
@@ -1098,7 +1111,7 @@ async function sendCodi(
   await d.store.creationResult(charge.id, result, d.now());
   if (result.status === "accepted") {
     await reply({
-      text: `Te mandé tu cobro CoDi de *${amount}*. Ábrelo en tu banco y toca *Pagar*. Vence en 10 min.`,
+      text: `Te mandé tu cobro CoDi de *${amount}*.\n\n1. Abre la app de tu banco.\n2. Toca *Pagar*.\n\nVence en 10 min.`,
     });
     await tell(d, charge, "payment_sent");
     return;
@@ -1109,7 +1122,7 @@ async function sendCodi(
     // si paga, el webhook lo concilia; si no, al vencer queda `expired`
     // (`expireUncertain`) y recibe el aviso con «Mandar otro código».
     await reply({
-      text: `Te mandé tu cobro CoDi de *${amount}*. Si te aparece en tu banco, toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco otro.`,
+      text: `Te mandé tu cobro CoDi de *${amount}*.\n\n1. Abre la app de tu banco.\n2. Si te aparece, toca *Pagar*.\n\nVence en 10 min. Si no te aparece, al vencer te ofrezco otro.`,
     });
     return;
   }
@@ -1173,7 +1186,7 @@ export async function sendReceipt(
   const clinic = await d.clinic(c);
   await d.send
     .send(c.patient.phone, {
-      text: `✅ Pago recibido. Tu cita del *${formatWhen(c.appointmentAt)}* quedó apartada.\nComprobante: ${c.concept} · ${clinic}\nPagado: ${money(c.amountMinor)} con CoDi, confirmado por el banco.\n¡Muchas gracias, ${firstName(c)}!`,
+      text: `✅ *Pago recibido*\nTu cita del *${patientWhen(c.appointmentAt)}* quedó apartada.\n\n*Comprobante*\n${c.concept} · ${clinic}\n${money(c.amountMinor)} con CoDi, confirmado por el banco.\n\n¡Muchas gracias, ${firstName(c)}!`,
     })
     .catch(() => undefined);
 }
@@ -1270,7 +1283,7 @@ export async function sendPaymentReminder(
   }
   try {
     await d.send.send(c.patient.phone, {
-      text: `Hola ${firstName(c)} 👋 Te recuerdo tu pago pendiente de *${money(c.amountMinor)}* (${c.concept}) con CoDi. Ábrelo en la app de tu banco y toca *Pagar*.`,
+      text: `Hola ${firstName(c)} 👋\nTe recuerdo tu pago pendiente de *${money(c.amountMinor)}* (${c.concept}) con CoDi.\n\nÁbrelo en la app de tu banco y toca *Pagar*.`,
     });
     return true;
   } catch {
@@ -1283,8 +1296,8 @@ export async function sendPaymentReminder(
  * tiene un cobro sin pagar, se le ofrece apartarla de una vez con el mismo
  * botón de la invitación. No pagar no cambia nada: sigue confirmada.
  */
-export function movedMessage(c: Charge, when: string): PatientMessage {
-  const done = `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`;
+export function movedMessage(c: Charge): PatientMessage {
+  const done = `✅ Listo, tu cita quedó el *${patientWhen(c.appointmentAt)}*.\n¡Te esperamos!`;
   const payable =
     c.status === "offered" &&
     c.flow?.step === "offer" &&
@@ -1292,7 +1305,7 @@ export function movedMessage(c: Charge, when: string): PatientMessage {
     total(c) > 0;
   if (!payable) return { text: done };
   return {
-    text: `${done}\nSi gustas apartarla de una vez, puedes pagar ${amountText(c)} con CoDi. Si no, así queda confirmada.`,
+    text: `${done}\n\nSi gustas apartarla de una vez, puedes pagar ${amountText(c)} con CoDi. Si no, así queda confirmada.`,
     buttons: [{ id: B.pagar, title: "Apartar ahora" }],
   };
 }
@@ -1321,13 +1334,11 @@ export async function moveAppointment(
       d.skipped?.("move");
       told = `. ⚠️ No le avisé: ${channel.reason}. Avísale tú del nuevo horario`;
     } else
-      told = await d.send
-        .send(charge.patient.phone, movedMessage(charge, when))
-        .then(
-          () => " y le avisé",
-          () =>
-            ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
-        );
+      told = await d.send.send(charge.patient.phone, movedMessage(charge)).then(
+        () => " y le avisé",
+        () =>
+          ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
+      );
   }
   // El calendario conectado solo acepta crear eventos (no hay herramienta
   // para moverlo ni borrarlo): se agenda el nuevo, su id queda en el cobro
@@ -1421,7 +1432,7 @@ export async function releaseStaleMoves(
           plan?.rejectedAt
             ? "no se pudo confirmar"
             : "no se alcanzó a confirmar"
-        }. Sigue el *${formatWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
+        }. Sigue el *${patientWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
         ...(prompt.buttons ? { buttons: prompt.buttons } : {}),
       })
       .catch(() => undefined);

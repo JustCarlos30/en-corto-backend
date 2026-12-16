@@ -609,6 +609,7 @@ export {
   type PatientFlowDeps,
   type PatientUnreachable,
   paidClaimReply,
+  patientWhen,
   promptFor,
   releaseStaleMoves,
   sendConfirmation,
