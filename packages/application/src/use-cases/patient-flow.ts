@@ -1199,9 +1199,9 @@ export async function sendConfirmation(
   >,
   c: Charge,
 ): Promise<boolean> {
-  // D36: pagó dentro de las 24 h antes de la cita: pagar ya fue su
-  // confirmación. Queda confirmada sin escribirle (no sale «sigue sin
-  // confirmar» justo después de «✅ Pago recibido»).
+  // D36: pagó dentro de las 36 h antes de la cita: pagar ya fue su
+  // confirmación. Queda confirmada sin escribirle (no sale «¿Confirmas tu
+  // asistencia?» poco después de «✅ Pago recibido»).
   if (paidInReminderWindow(c)) {
     await d.store.confirmByPayment?.(c.id, d.now()).catch(() => false);
     return false;

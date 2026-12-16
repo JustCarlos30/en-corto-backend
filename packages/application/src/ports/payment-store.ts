@@ -177,7 +177,7 @@ export interface PaymentStore {
   /** Reclama el recordatorio de asistencia una sola vez. */
   claimConfirmation(id: string, now: Date): Promise<boolean>;
   /**
-   * D36: pagó dentro de las 24 h antes de la cita, así que pagar fue su
+   * D36: pagó dentro de las 36 h antes de la cita, así que pagar fue su
    * confirmación: `flow.reminded` y `flow.confirmed: "yes"` sin cambiar el
    * paso ni escribirle. Solo un cobro `verified` aún sin recordatorio.
    * Opcional: sin él, el recordatorio de asistencia solo no sale.
