@@ -201,9 +201,14 @@ export function flowOperations({
               },
               "flow.updatedAt": now.toISOString(),
               "flow.reminded": false,
+              // D39: el cliente eligió este horario; sin pagar, eso ya es su
+              // confirmación. La pagada sigue con su recordatorio (D25).
+              "flow.confirmed": {
+                $cond: [{ $eq: ["$status", "offered"] }, "yes", "$$REMOVE"],
+              },
             },
           },
-          { $unset: ["flow.slots", "flow.confirmed"] },
+          { $unset: ["flow.slots"] },
         ],
         after,
       );
@@ -436,6 +441,8 @@ export function flowOperations({
             ...scope,
             status: "offered",
             "flow.step": "offer",
+            // D39: quien eligió su horario al reagendar ya confirmó.
+            "flow.confirmed": { $ne: "yes" },
             attendance: { $ne: "cancelled" },
           })
           .limit(200)
@@ -462,6 +469,7 @@ export function flowOperations({
               ...scope,
               status: "offered",
               "flow.step": "offer",
+              "flow.confirmed": { $ne: "yes" },
               attendance: { $ne: "cancelled" },
               appointmentAt: notice.appointmentAt,
               "flow.unconfirmed.appointmentAt": { $ne: notice.appointmentAt },

@@ -1279,6 +1279,25 @@ export async function sendPaymentReminder(
 }
 
 /**
+ * D39: el aviso de «tu cita quedó». Elegir el horario ya confirmó la cita; si
+ * tiene un cobro sin pagar, se le ofrece apartarla de una vez con el mismo
+ * botón de la invitación. No pagar no cambia nada: sigue confirmada.
+ */
+export function movedMessage(c: Charge, when: string): PatientMessage {
+  const done = `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`;
+  const payable =
+    c.status === "offered" &&
+    c.flow?.step === "offer" &&
+    !c.flow.attendanceOnly &&
+    total(c) > 0;
+  if (!payable) return { text: done };
+  return {
+    text: `${done}\nSi gustas apartarla de una vez, puedes pagar ${amountText(c)} con CoDi. Si no, así queda confirmada.`,
+    buttons: [{ id: B.pagar, title: "Apartar ahora" }],
+  };
+}
+
+/**
  * Ejecuta el «Mover cita» que aprobó la operadora y avisa al paciente (solo
  * mensaje libre, dentro de la ventana de 24 h). Si no se le pudo avisar, el
  * resultado lo dice.
@@ -1303,9 +1322,7 @@ export async function moveAppointment(
       told = `. ⚠️ No le avisé: ${channel.reason}. Avísale tú del nuevo horario`;
     } else
       told = await d.send
-        .send(charge.patient.phone, {
-          text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
-        })
+        .send(charge.patient.phone, movedMessage(charge, when))
         .then(
           () => " y le avisé",
           () =>

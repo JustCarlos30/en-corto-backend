@@ -601,6 +601,7 @@ export {
   MAX_CODI_RETRIES,
   MOVE_STALE_MS,
   moveAppointment,
+  movedMessage,
   offerToPatient,
   PAID_CLAIM_TEXT,
   PATIENT_BUTTON_ID,
