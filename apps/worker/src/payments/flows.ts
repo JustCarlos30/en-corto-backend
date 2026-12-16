@@ -1,5 +1,6 @@
 import {
   type Charge,
+  type ChatAgent,
   type ChatTask,
   calendarConfirmedText,
   deliverCodiNotices,
@@ -148,7 +149,12 @@ export function createPaymentFlows(ports: PaymentPorts) {
   // D30: mensaje del equipo en el chat de la app (historial + `chat.message`).
   const say =
     ports.chat && ports.events
-      ? async (operatorId: string, text: string, push?: false) => {
+      ? async (
+          operatorId: string,
+          text: string,
+          push?: false,
+          agent?: ChatAgent,
+        ) => {
           const { chat, events } = ports;
           if (!chat || !events) return;
           const at = now();
@@ -159,6 +165,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
               role: "asistente",
               channel: "app",
               text,
+              ...(agent ? { agent } : {}),
               at: at.toISOString(),
             },
             at,
@@ -429,7 +436,12 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ...(say
             ? {
                 announce: (c: Charge, tag: "pagada" | "confirmada") =>
-                  say(c.operatorId, calendarConfirmedText(c, tag), false),
+                  say(
+                    c.operatorId,
+                    calendarConfirmedText(c, tag),
+                    false,
+                    "agenda",
+                  ),
               }
             : {}),
         });

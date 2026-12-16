@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type ChatTask,
+  chatMessageWire,
   memoryAppChatQueue,
   memoryChatHistory,
   memoryEventOutbox,
@@ -254,5 +255,29 @@ describe("processNextAppChatMessage", () => {
       now: () => NOW,
     });
     expect(grant).toBeNull();
+  });
+});
+
+describe("chatMessageWire", () => {
+  const base = {
+    id: "m1",
+    businessId: "biz-1",
+    operatorId: "op-1",
+    role: "asistente" as const,
+    channel: "app" as const,
+    text: "📅 La Agenda: ya está en tu calendario.",
+    at: NOW.toISOString(),
+  };
+
+  it("incluye quién del equipo firma el mensaje, si lo trae (D38)", () => {
+    expect(chatMessageWire({ ...base, agent: "agenda" })).toEqual({
+      id: "m1",
+      role: "asistente",
+      channel: "app",
+      text: base.text,
+      agent: "agenda",
+      at: base.at,
+    });
+    expect(chatMessageWire(base)).not.toHaveProperty("agent");
   });
 });

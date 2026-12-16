@@ -107,6 +107,7 @@ function setup(
   const templates: { params: string[]; buttons: string[] }[] = [];
   const said: string[] = [];
   const pushes: (false | undefined)[] = [];
+  const agents: (string | undefined)[] = [];
   const notified: string[] = [];
   const deps = (): UnconfirmedAlertDeps & PatientFlowDeps => ({
     store,
@@ -139,9 +140,10 @@ function setup(
             : new Date(now - MIN),
     },
     accounts,
-    say: async (_op, text, push) => {
+    say: async (_op, text, push, agent) => {
       said.push(text);
       pushes.push(push);
+      agents.push(agent);
     },
     notify: async (c) => {
       notified.push(c.id);
@@ -155,6 +157,7 @@ function setup(
     templates,
     said,
     pushes,
+    agents,
     notified,
     at: (ms: number) => {
       now = ms;
@@ -175,6 +178,8 @@ describe("oferta del aviso (una vez por cuenta)", () => {
     expect(await s.tick()).toEqual({ offers: 1, alerts: 0, reminders: 0 });
     expect(s.said).toEqual([UNCONFIRMED_OFFER_TEXT]);
     expect(s.pushes).toEqual([undefined]);
+    // La pregunta única no la firma nadie en particular (En Corto).
+    expect(s.agents).toEqual([undefined]);
     expect(UNCONFIRMED_OFFER_TEXT).toContain(
       "¿Te gustaría que te avise cuando una cita no ha sido confirmada 2 horas antes de la hora, para liberar el espacio?",
     );
@@ -231,6 +236,8 @@ describe("aviso de cita sin confirmar", () => {
       expect(s.notified).toEqual(["abcdef0123456789"]);
       // El mensaje del chat va sin push (ya lo manda el aviso).
       expect(s.pushes).toEqual([false]);
+      // D38: el aviso lo firma El Recordatorio.
+      expect(s.agents).toEqual(["recordatorio"]);
       expect(s.said).toEqual([
         "⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un recordatorio por WhatsApp para que confirme.\n¿Liberas el espacio o la dejas así? Respóndeme «libera el espacio» o «déjala así».",
       ]);

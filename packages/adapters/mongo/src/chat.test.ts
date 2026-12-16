@@ -82,6 +82,33 @@ describe.skipIf(!uri)("app chat against real Mongo", () => {
     ).rejects.toBeInstanceOf(InvalidChatCursor);
   });
 
+  it("guarda quién del equipo firma el mensaje y solo en mensajes del asistente (D38)", async () => {
+    const { history } = await openAppChat(db, platform);
+    const saved = await history.append(
+      msg("📅 La Agenda: ya está en tu calendario.", {
+        role: "asistente",
+        agent: "agenda",
+      }),
+      now,
+    );
+    expect(saved.agent).toBe("agenda");
+    await history.append(msg("sin firma", { role: "asistente" }), now);
+    const page = await history.page("biz", "op", { limit: 5 });
+    expect(page.messages.map((m) => m.agent)).toEqual([undefined, "agenda"]);
+    await expect(
+      history.append(
+        msg("de ella", { role: "operadora", agent: "agenda" }),
+        now,
+      ),
+    ).rejects.toThrow("Invalid chat message");
+    await expect(
+      history.append(
+        msg("rol inventado", { role: "asistente", agent: "jefe" as never }),
+        now,
+      ),
+    ).rejects.toThrow("Invalid chat message");
+  });
+
   it("appendOnce es idempotente por clientId y setStatus solo toca mensajes de la operadora en la app", async () => {
     const { history } = await openAppChat(db, platform);
     const a = await history.appendOnce(

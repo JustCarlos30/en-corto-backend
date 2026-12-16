@@ -7,6 +7,27 @@ export type ChatRole = "operadora" | "asistente";
 /** Estado de un mensaje de la operadora desde la app (cola del worker). */
 export type ChatStatus = "queued" | "done" | "failed";
 
+/**
+ * Rol del equipo que firma un mensaje del asistente (D38). Son los mismos
+ * seis que muestran la app y la web. Sin él, el cliente decide (En Corto).
+ */
+export type ChatAgent =
+  | "encorto"
+  | "agenda"
+  | "quien"
+  | "memoria"
+  | "banco"
+  | "recordatorio";
+
+export const CHAT_AGENTS: readonly ChatAgent[] = [
+  "encorto",
+  "agenda",
+  "quien",
+  "memoria",
+  "banco",
+  "recordatorio",
+];
+
 export type ChatMessage = {
   id: string;
   businessId: string;
@@ -14,6 +35,8 @@ export type ChatMessage = {
   role: ChatRole;
   channel: ChatChannel;
   text: string;
+  /** Quién del equipo lo firma (solo mensajes del asistente, D38). */
+  agent?: ChatAgent;
   /** Plan que propuso esta respuesta, si hubo pasos. */
   planId?: string;
   /** Solo mensajes de la operadora desde la app. */
