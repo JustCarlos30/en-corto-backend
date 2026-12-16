@@ -206,6 +206,30 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
     expect(await accounts.get("nuevo")).toBeNull();
   });
 
+  it("D36: el gasto de la demo se suma atómico, por modo y sin crear cuentas", async () => {
+    const accounts = await openAccountStore(db, "live");
+    const preview = await openAccountStore(db, "preview");
+    expect(await accounts.touch("demo1", "5215511119999", now)).toBe("ok");
+    expect(await accounts.get("demo1")).not.toHaveProperty("demoSpendMicros");
+    // Sumas concurrentes: ninguna se pierde.
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        accounts.addDemoSpend?.("demo1", 20_000, now),
+      ),
+    );
+    const after = await accounts.addDemoSpend?.("demo1", 1_234.4, now);
+    expect(after?.demoSpendMicros).toBe(201_234);
+    expect((await accounts.get("demo1"))?.demoSpendMicros).toBe(201_234);
+    // Sin cuenta (operadora fija) u otro modo: no se crea nada.
+    expect(await accounts.addDemoSpend?.("fija", 5_000, now)).toBeNull();
+    expect(await accounts.get("fija")).toBeNull();
+    expect(await preview.addDemoSpend?.("demo1", 5_000, now)).toBeNull();
+    // Montos inválidos no escriben.
+    expect(await accounts.addDemoSpend?.("demo1", 0, now)).toBeNull();
+    expect(await accounts.addDemoSpend?.("demo1", -5, now)).toBeNull();
+    expect((await accounts.get("demo1"))?.demoSpendMicros).toBe(201_234);
+  });
+
   describe("una CLABE, una cuenta (D22)", () => {
     it("dos «Sí» simultáneos con la misma CLABE: activa uno, el otro clabe_taken", async () => {
       const accounts = await openAccountStore(db, "live");

@@ -1,3 +1,4 @@
+import type { LlmBudget } from "../use-cases/demo-budget.js";
 import type { ChatTurn } from "./assistant-store.js";
 
 // Puerto del modelo que arma planes (ADR 0014): consulta skills y no tiene efectos.
@@ -30,6 +31,12 @@ export type PlannerRequest = {
   instructions: string;
   skills: readonly SkillSpec[];
   runSkill: (name: string, args: unknown) => Promise<string>;
+  /**
+   * D36: tope de la demo de esta operadora. El adaptador pregunta antes de
+   * cada llamada al modelo y suma el `usage` de cada respuesta. Sin esto, sin
+   * tope.
+   */
+  budget?: LlmBudget;
 };
 export type PlannerResult = { reply: string; steps: string[] };
 /** Adaptador de modelo: encadena consultas y devuelve un plan sin efectos. */

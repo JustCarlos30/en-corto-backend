@@ -1,5 +1,6 @@
 import { readAppEventsConfig, readAppPushConfig } from "./app-events.js";
 import { readBankRouting } from "./bank.js";
+import { readDemoBudget } from "./demo-budget.js";
 import { type Env, integer, required } from "./env.js";
 import { readTestLoginUsers } from "./test-login.js";
 
@@ -72,6 +73,7 @@ export function readApiV1Config(env: Env) {
     throw new Error("Revisa APP_RATE_SECRET");
   // Entrar con correo, solo usuarios de prueba (D23). Solo la lee el api.
   const testLoginUsers = readTestLoginUsers(env);
+  const demoBudget = readDemoBudget(env);
   // D26: cómo le llega la invitación al cliente. Solo importa si hay un
   // nombre de plantilla de invitación (las mismas variables del worker).
   const clientChannel: "template" | "window" =
@@ -88,6 +90,8 @@ export function readApiV1Config(env: Env) {
     ...(testLoginUsers.length > 0 ? { testLoginUsers } : {}),
     /** BANK_ROUTING=required: `Me.canCharge` es false hasta que la CLABE esté activa. */
     requireOwnAccount: readBankRouting(env) === "required",
+    /** D36: tope de la demo; solo para `Me.demo` (el worker es quien topa). */
+    ...(demoBudget ? { demoBudget } : {}),
   };
 }
 

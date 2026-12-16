@@ -24,6 +24,7 @@ import type {
   UnconfirmedAlertHours,
 } from "../ports/account-store.js";
 import type { PatientMessage } from "../ports/patient-sender.js";
+import { templateAllowed, templateSpent } from "./demo-budget.js";
 import { patientChannel } from "./patient-channel.js";
 import {
   appointmentDay,
@@ -161,7 +162,7 @@ export function unconfirmedChatText(
 
 export type UnconfirmedAlertDeps = Pick<
   PatientFlowDeps,
-  "store" | "send" | "clinic" | "simulated" | "now" | "window"
+  "store" | "send" | "clinic" | "simulated" | "now" | "window" | "templates"
 > & {
   /** Cuentas: el ajuste y la oferta única. Sin cuenta (fijas): nada. */
   accounts: Pick<AccountStore, "get" | "claimUnconfirmedOffer">;
@@ -209,9 +210,11 @@ async function planClient(
   if (await repliedAfterOffer(d, c))
     return { client: "client_replied", template: false };
   // La plantilla dice «de hoy a las»: solo para citas de hoy (D25).
+  // D36: en el tope de la demo no sale la plantilla (la ventana sí).
   const template =
     appointmentDay(c.appointmentAt, now) === "today" &&
-    d.send.hasTemplate("recordatorioHoy");
+    d.send.hasTemplate("recordatorioHoy") &&
+    (await templateAllowed(d.templates, c.operatorId));
   const channel = await patientChannel(d, c.patient.phone, template);
   if (channel.kind === "none") return { client: "no_channel", template };
   return { client: channel.kind, template };
@@ -292,14 +295,15 @@ export async function deliverUnconfirmedAlerts(
     if (sending) {
       try {
         if (d.simulated) delivered = true;
-        else if (plan.client === "template" && plan.template)
+        else if (plan.client === "template" && plan.template) {
           delivered = await d.send.sendTemplate(
             c.patient.phone,
             "recordatorioHoy",
             [firstName(c), await d.clinic(c), businessTime(c.appointmentAt)],
             [PATIENT_BUTTONS.pagar, PATIENT_BUTTONS.cambiar],
           );
-        else {
+          if (delivered) await templateSpent(d.templates, c.operatorId);
+        } else {
           await d.send.send(
             c.patient.phone,
             unconfirmedReminder(c, await d.clinic(c), now),

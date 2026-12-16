@@ -84,6 +84,11 @@ export type Account = {
   platformClabeOwner?: true;
   /** Ajustes de la cuenta que no son del perfil del alta (D30). */
   settings?: AccountSettings;
+  /**
+   * D36: gasto estimado de la demo (modelo + plantillas), en micro-dólares
+   * enteros. Lo suma el worker; ausente = 0.
+   */
+  demoSpendMicros?: number;
   createdAt: string;
 };
 
@@ -166,4 +171,14 @@ export interface AccountStore {
     hours: UnconfirmedAlertHours,
     now: Date,
   ): Promise<boolean>;
+  /**
+   * D36: suma `micros` (entero > 0) al gasto de la demo de una cuenta que ya
+   * existe (nunca crea una) y devuelve la cuenta ya sumada; null si no hay
+   * cuenta (p. ej. una operadora fija).
+   */
+  addDemoSpend?(
+    operatorId: string,
+    micros: number,
+    now: Date,
+  ): Promise<Account | null>;
 }

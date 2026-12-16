@@ -19,6 +19,7 @@ import {
   type PlatformClabe,
   platformBank,
 } from "./clabe-owner.js";
+import { type DemoBudgetConfig, demoStatus } from "./demo-budget.js";
 import { normalizePhone } from "./panel.js";
 import {
   isUnconfirmedHours,
@@ -92,13 +93,18 @@ export function appMe(
    */
   clientChannel: "template" | "window" = "window",
   /** BANK_ROUTING=required: sin CLABE activa en pey no hay cobros. */
-  options: { requireOwnAccount?: boolean } = {},
+  options: {
+    requireOwnAccount?: boolean;
+    /** D36: DEMO_BUDGET_USD; sin él no hay `demo`. */
+    demo?: DemoBudgetConfig;
+  } = {},
 ) {
   const profile = account?.status === "activa" ? account.profile : undefined;
   // Mismo criterio que el gateway: con `required` solo cobra quien tiene su
   // CLABE activa (una operadora fija, sin cuenta, tampoco).
   const canCharge =
     !options.requireOwnAccount || Boolean(receivingBankAccount(account));
+  const demo = demoStatus(account, options.demo);
   return {
     operatorId: caller.operatorId,
     businessId: caller.businessId,
@@ -132,6 +138,12 @@ export function appMe(
      * asistencia y no se cobra nada.
      */
     canCharge,
+    /**
+     * D36: tope de la demo (solo lectura). Falta sin DEMO_BUDGET_USD, sin
+     * cuenta propia o con la cuenta exenta. Con `capped`, el equipo responde
+     * «Llegaste al límite de la demo…» y no salen plantillas.
+     */
+    ...(demo ? { demo } : {}),
   };
 }
 

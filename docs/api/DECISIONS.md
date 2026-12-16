@@ -1675,6 +1675,72 @@ la marca es de mejor esfuerzo y nunca frena la invitación).
 **Recortado.** «Ya contestó» se lee por teléfono, no por cobro: si el mismo
 cliente tiene dos citas abiertas, un mensaje cuenta para ambas.
 
+## D36 · Tope de gasto de la demo por cuenta
+
+**Por qué.** Cualquiera puede abrir una cuenta con Google y probar el equipo.
+Cada mensaje al equipo llama a Claude y cada invitación o recordatorio por
+plantilla de WhatsApp cuesta. Sin un tope, una sola cuenta de demo podría
+gastar sin límite.
+
+**Decisión.**
+
+1. **Medidor por cuenta.** `accounts.demoSpendMicros` (entero, micro-dólares)
+   acumula el costo **estimado** de atender a esa cuenta, con `$inc` atómico
+   y sin upsert (una operadora fija no tiene cuenta y no se le crea una). Lo
+   escribe solo el worker; no hay colección ni permiso nuevo (el worker ya
+   tiene UPDATE en `accounts`).
+   - **Modelo:** cada respuesta de la API de Claude (cada ronda del planner y
+     `propose`) suma `input_tokens`, `output_tokens`,
+     `cache_creation_input_tokens` y `cache_read_input_tokens` por su precio.
+     Los precios son configuración (`DEMO_PRICE_*`); por omisión, los de
+     Claude Sonnet 5.5 (`LLM_MODEL=claude-sonnet-5-5`): entrada $2/MTok,
+     salida $10/MTok, escritura de caché de 5 min $2.50/MTok, lectura de
+     caché $0.10/MTok. El alta no llama al modelo, así que no mide nada.
+   - **Plantillas de WhatsApp:** cada plantilla que WhatsApp acepta por esa
+     cuenta (invitación `apartar`/`apartarHoy`, recordatorios `recordatorio`,
+     `recordatorioHoy` y el de pago, «¡Ya cayó!» a la profesional) suma
+     `DEMO_PRICE_TEMPLATE_USD` (por omisión 0.02). El texto libre dentro de la
+     ventana de 24 h no cuesta y no suma.
+2. **Tope.** `DEMO_BUDGET_USD`: total de por vida por cuenta. Sin definir o
+   en 0 la función está **apagada**: no se lee ni se escribe nada y nada
+   cambia.
+3. **Exentas.** La cuenta con `platformClabeOwner` (la de
+   `PLATFORM_CLABE_OWNER_EMAILS`, D22), los `operatorId` de
+   `DEMO_BUDGET_EXEMPT_OPERATORS` y las operadoras fijas (sin cuenta) nunca
+   se topan.
+4. **En el tope** (gasto ≥ tope):
+   - el equipo **no llama al modelo** y contesta en el mismo chat (app y web)
+     el texto fijo «Llegaste al límite de la demo. Escríbenos para seguir.».
+     Las respuestas deterministas (aviso de citas sin confirmar, D30) siguen;
+   - **no sale ninguna plantilla** de esa cuenta. Lo que tenga ventana de
+     24 h abierta sale como texto libre (gratis); si no, la invitación queda
+     pendiente (D24) con el motivo «llegaste al límite de la demo y ya no se
+     mandan plantillas de WhatsApp (escríbenos para seguir)», y los
+     recordatorios avisan `patient_unreachable` como cuando no hay canal;
+   - lo que ya está en curso sigue: cobros CoDi, webhooks de pey,
+     conciliación, push y SSE (incluido «¡Ya cayó!» por push; solo se omite
+     su plantilla, y el aviso se cierra como entregado por la app).
+5. **Cuándo se revisa.** Antes de cada llamada al modelo (también entre
+   rondas del planner) y antes de cada plantilla; el costo se suma después.
+   La llamada o plantilla que cruza el tope ya se hizo, así que el gasto
+   puede **pasarse por una llamada** (o una plantilla). Es aceptable. Si
+   leer la cuenta falla, se deja pasar (con una línea en el log): no se
+   rompe el flujo por una lectura.
+6. **Log.** Una sola línea al cruzar el tope: `Demo budget reached:
+   operatorId=…` (solo el id opaco, sin datos personales).
+7. **API.** `Me.demo` (`{ capped, spentUsd, budgetUsd }`), solo lectura y
+   aditivo: falta sin tope, sin cuenta propia o con la cuenta exenta. El api
+   lee `DEMO_BUDGET_USD` y `DEMO_BUDGET_EXEMPT_OPERATORS` solo para esto; el
+   worker es quien topa. La app y la web no necesitan cambiar: el texto del
+   tope llega como un mensaje normal del chat.
+
+**Recortado.** Es una estimación: no cuadra al centavo con la factura de
+Anthropic ni con la de Meta (precio por país y categoría). Las escrituras de
+caché de 1 h se cobrarían más caro y se miden al precio de 5 min (hoy el
+adaptador no usa caché de 1 h). No hay reinicio del medidor desde la app:
+subir el tope o exentar la cuenta se hace por configuración, o en Mongo a
+mano (`$unset: { demoSpendMicros: "" }`).
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`
@@ -1789,12 +1855,16 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `KAPSO_TEMPLATE_CITA` | api, worker | Ya existía en el worker (invitación `apartar`); ahora el api también la lee para `clientChannel` (D26). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). Desde D34, `pago_confirmado` con 4 variables: alias, importe, confirmados y total del día. |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
+| `DEMO_BUDGET_USD` | worker, api | Opcional (D36). Tope de gasto de la demo por cuenta, total de por vida en USD (p. ej. `4`). Sin definir o `0`: apagado. El worker mide y topa; el api solo llena `Me.demo`. |
+| `DEMO_BUDGET_EXEMPT_OPERATORS` | worker, api | Opcional (D36). `operatorId`s sin tope, separados por coma (máx. 50). La dueña de la CLABE de la plataforma ya está exenta sin esto. |
+| `DEMO_PRICE_INPUT_MTOK_USD`, `DEMO_PRICE_OUTPUT_MTOK_USD`, `DEMO_PRICE_CACHE_WRITE_MTOK_USD`, `DEMO_PRICE_CACHE_READ_MTOK_USD` | worker | Opcionales (D36). USD por millón de tokens; por omisión los de Claude Sonnet 5.5: `2`, `10`, `2.5` y `0.1`. |
+| `DEMO_PRICE_TEMPLATE_USD` | worker | Opcional (D36). USD por plantilla de WhatsApp enviada; por omisión `0.02`. |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker y api | `off` (omisión): todo a la cuenta de la plataforma. `on`: a la CLABE propia ya activa, si no a la plataforma. `required`: solo a la CLABE propia activa; sin ella no se llama a pey, el paciente solo confirma asistencia y `Me.canCharge` es false. La conciliación además exige que el pago llegue a la cuenta guardada en `Charge.bankAccountId` (la que se usó al crear el cobro). Requiere `BANK_REGISTRATION` ≠ `off`. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
-variables (salvo `TRUST_PROXY_HOPS`, `BANK_*`, `PLATFORM_CLABE_*` y las
-plantillas `KAPSO_TEMPLATE_CITA*` en el worker). **Ojo:** desde D16 la
+variables (salvo `TRUST_PROXY_HOPS`, `BANK_*`, `PLATFORM_CLABE_*`, `DEMO_*`
+y las plantillas `KAPSO_TEMPLATE_CITA*` en el worker). **Ojo:** desde D16 la
 operadora ya no trabaja por WhatsApp, así que con `API_V1` apagada no tiene
 ninguna vía: ni `/v1`, ni avisos por push/SSE (sin outbox), ni panel. Solo le
 llegaría «¡Ya cayó!» por plantilla, si está configurada. `API_V1=on` es

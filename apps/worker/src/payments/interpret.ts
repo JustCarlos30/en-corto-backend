@@ -1,6 +1,7 @@
 import {
   type ChatTask,
   type ConnectionProvider,
+  DEMO_LIMIT_REPLY,
   executeOperation,
   planFromMessage,
   unconfirmedQuickReply,
@@ -58,11 +59,15 @@ export function createInterpreter(ports: PaymentPorts) {
     try {
       const { text } = input;
       if (!llm) return MISSING_INTERPRETER;
+      // D36: cuenta en el tope de la demo: sin modelo, respuesta fija en el
+      // mismo chat. El adaptador vuelve a preguntar antes de cada llamada.
+      const budget = ports.demoBudget?.llm(task.operatorId);
+      if (budget && !(await budget.allow())) return DEMO_LIMIT_REPLY;
       // Con asistente: plan numerado con consultas de solo lectura (ADR 0014).
       const { connections } = ports;
       if (ports.assistant)
         return await planFromMessage({
-          planner: llm.plan,
+          planner: budget ? (req) => llm.plan({ ...req, budget }) : llm.plan,
           text,
           origin: "text",
           ...(ports.connections ? { sources: ports.connections.sources } : {}),
@@ -96,7 +101,9 @@ export function createInterpreter(ports: PaymentPorts) {
           now,
           simulated,
         });
-      const proposal = await llm.propose(text, now());
+      const proposal = budget
+        ? await llm.propose(text, now(), undefined, budget)
+        : await llm.propose(text, now());
       if (!proposal)
         return "No preparé cobros. Si es una captura de transferencia: no cuenta como pago verificado; solo PEY o un CEP de Banxico lo confirman. Para cobrar envía Cobrar Nombre | importe | fecha ISO con zona | concepto.";
       // Sin await a propósito: un fallo aquí se propaga, no se disfraza de error de archivo.

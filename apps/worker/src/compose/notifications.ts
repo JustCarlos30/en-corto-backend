@@ -6,6 +6,9 @@ import {
   type EventOutbox,
   type PaymentEvents,
   type PushSender,
+  type TemplateBudget,
+  templateAllowed,
+  templateSpent,
   type YaCayoTemplate,
 } from "@encorto/application";
 import type { readAppPushConfig } from "@encorto/config";
@@ -28,6 +31,11 @@ export function createYaCayoTemplate(options: {
   phoneNumberId: string;
   /** Teléfono de WhatsApp de la operadora (registro o cuenta). */
   phoneOf: (operatorId: string) => Promise<string | undefined>;
+  /**
+   * D36: tope de la demo. Con la cuenta en el tope la plantilla no sale (el
+   * push y el SSE ya salieron: el aviso se cierra como entregado por la app).
+   */
+  budget?: TemplateBudget;
 }): YaCayoTemplate | undefined {
   const template = options.config.yaCayoTemplate;
   if (!template || options.mode !== "live" || !options.apiKey?.trim())
@@ -39,16 +47,22 @@ export function createYaCayoTemplate(options: {
     language: template.language,
   });
   return async (operatorId, charge, tally) => {
+    // D36: «failed» con outbox cuenta como entregado por la app (push/SSE),
+    // igual que una plantilla rechazada: no se reintenta.
+    if (!(await templateAllowed(options.budget, operatorId))) return "failed";
     const phone = await options.phoneOf(operatorId).catch(() => undefined);
     if (!phone) return "failed";
     // D34: las 4 variables de `pago_confirmado`; el conteo lo hace el store
     // de cobros del consultorio (`dayTally`), no aquí.
-    return send(phone, {
+    const result = await send(phone, {
       alias: charge.patient.alias,
       amount: templateAmount(charge.amountMinor),
       confirmed: tally.confirmed,
       total: tally.total,
     });
+    // `unknown` pudo haber salido: también cuenta (mejor sobrar que faltar).
+    if (result !== "failed") await templateSpent(options.budget, operatorId);
+    return result;
   };
 }
 
