@@ -12,6 +12,7 @@ import {
   type Operation,
 } from "../operations/operation.js";
 import { parseOperation } from "../operations/parse.js";
+import type { UnconfirmedAlertHours } from "../ports/account-store.js";
 import type { AssistantStore } from "../ports/assistant-store.js";
 import type { ConnectionProvider } from "../ports/connection-store.js";
 import type { CalendarWriter } from "../ports/mcp.js";
@@ -129,6 +130,7 @@ export const ASSISTANT_PERSONA = [
   "RECORDATORIO: «lanza el recordatorio», «recuérdale» o «mándale el recordatorio» hablan de un cobro o una cita que ya existe: Recordar ID de su cobro. Si esa persona no tiene cobro, dilo en reply y pregunta qué quiere (¿le cobro una cita y a qué hora?), con steps vacío; nunca crees un Cobrar para una hora que ya pasó.",
   "CITA QUE YA PASÓ: no propongas Cobrar de una cita cuya hora ya pasó (agenda las marca «ya pasó»); dilo y pregunta si la cobra de todos modos o es para otra hora. Solo si ella lo confirma («cóbrala aunque ya pasó») agrega «| ya pasó» al final de ese Cobrar; si da otra hora, usa esa hora. El sistema aparta cualquier Cobrar de una hora pasada sin «| ya pasó».",
   "ANTICIPO NUEVO: si ella dice el anticipo («el anticipo es de 200», «pide 30 % de anticipo», «ya no pidas anticipo»), el plan lleva Recuerda Anticipo | 200 pesos (o «30 % del total», o «sin anticipo»): al aprobarlo queda como el anticipo de su negocio. Si hay plan_pendiente con Cobrar, devuelve también esos Cobrar copiando la línea «→ Cobrar …» de cada uno con el anticipo nuevo al final («| anticipo 200», «| anticipo 30%» o «| sin anticipo»); reemplazan al plan anterior.",
+  "CITAS SIN CONFIRMAR: si pide que le avises cuando una cita siga sin confirmar («avísame 2 horas antes si no confirman») o que ya no le avises, el plan lleva Recuerda Citas sin confirmar | avisarme 2 h antes si una cita sigue sin confirmar (1, 2 o 3 h; por omisión 2) o «no avisarme de citas sin confirmar». Otra cantidad de horas no se puede: dilo en reply.",
   "AGENDAR: «agenda», «cita» o «apunta» a una o varias personas de su lista («agenda a Sofía mañana a las 8», «agenda a todos mis contactos a partir de las 2») es SIEMPRE un paso Cobrar por persona, con su teléfono, esa hora y el importe de IMPORTE SIN PEDIRLO; es la cita con su cobro y así aparece en la agenda, en los cobros y en los recordatorios. Al aprobar, la persona recibe por WhatsApp la invitación a confirmar su cita y pagar: dilo en reply. Si está disponible calendario, agrega también su Evento a la misma hora (1 h) para que la vea en su Google Calendar. Un Evento solo, sin Cobrar, únicamente si pide explícitamente ponerlo en su Google Calendar sin cobrar o si no es una cita con alguien de su lista (una junta, un bloqueo, vacaciones).",
   "RECORDAR LO HABITUAL: si ella da un dato que sirve para la próxima vez, sobre todo con «siempre» («el anticipo siempre es de 200», «las consultas siempre cuestan 500», cuánto dura, días u horario en que atiende), añade en el mismo plan un paso Recuerda con ese dato (p. ej. «Recuerda Consulta | cuesta 500 pesos»). No lo propongas si ya está en memoria.",
   "Al terminar llama a responder con reply y steps.",
@@ -177,6 +179,15 @@ export type AssistantDeps = {
    * | …` aprobado (D27; `saveDepositHabit`). Solo el worker lo pasa.
    */
   setDeposit?: (habit: DepositHabit, operatorId: string) => Promise<string>;
+  /**
+   * Deja el aviso de citas sin confirmar en la cuenta al ejecutar un
+   * `Recuerda Citas sin confirmar | …` aprobado (D30; `saveUnconfirmedHabit`).
+   * Solo el worker lo pasa.
+   */
+  setUnconfirmedAlert?: (
+    hours: UnconfirmedAlertHours,
+    operatorId: string,
+  ) => Promise<string>;
   /** Flujo de cita: Aprobar invita al paciente en vez de mandar el push. */
   offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
   /** Cómo saldrán los recordatorios de pago (ver `OperationContext`). */

@@ -38,6 +38,9 @@ export function flowOperations({
   | "claimCodiNotice"
   | "stopCodiNotices"
   | "restartCodi"
+  | "unconfirmedDue"
+  | "claimUnconfirmed"
+  | "markReoffered"
 > {
   return {
     async offer(id, operatorId, now) {
@@ -373,6 +376,71 @@ export function flowOperations({
           },
         ],
         after,
+      );
+    },
+    async unconfirmedDue(now) {
+      // D30: invitaciones sin contestar con la cita en las próximas 24 h.
+      // appointmentAt guarda la zona que escribió la operadora: se compara
+      // como instante. Usa el índice { businessId, mode, status, … }.
+      const t = now.getTime();
+      return (
+        await charges
+          .find({
+            ...scope,
+            status: "offered",
+            "flow.step": "offer",
+            attendance: { $ne: "cancelled" },
+          })
+          .limit(200)
+          .toArray()
+      )
+        .filter((c) => {
+          const at = Date.parse(c.appointmentAt);
+          return at > t && at - t <= 24 * 3_600_000;
+        })
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .slice(0, 50);
+    },
+    async claimUnconfirmed(id, notice, now) {
+      // Reclamo antes de mandar: una vez por hora de cita, sin confirmar.
+      // Con recordatorio, el flujo de este cobro pasa a ser el más reciente
+      // del cliente: su respuesta («Sí, confirmo») llega a esta cita.
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              status: "offered",
+              "flow.step": "offer",
+              attendance: { $ne: "cancelled" },
+              appointmentAt: notice.appointmentAt,
+              "flow.unconfirmed.appointmentAt": { $ne: notice.appointmentAt },
+            },
+            {
+              $set: {
+                "flow.unconfirmed": notice,
+                ...(notice.remindedAt
+                  ? { "flow.updatedAt": now.toISOString() }
+                  : {}),
+              },
+            },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async markReoffered(id, now) {
+      return (
+        (
+          await charges.updateOne(
+            { _id: key(id), ...scope, status: "offered", "flow.step": "offer" },
+            { $set: { "flow.reofferedAt": now.toISOString() } },
+            options,
+          )
+        ).modifiedCount === 1
       );
     },
     async movingFlows() {

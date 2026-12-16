@@ -81,11 +81,13 @@ export type {
   Account,
   AccountBank,
   AccountProfile,
+  AccountSettings,
   AccountStatus,
   AccountStore,
   BankStatus,
   PatientChannel,
   ProspectGate,
+  UnconfirmedAlertHours,
 } from "./ports/account-store.js";
 export {
   NEW_PROSPECTS_DAILY,
@@ -469,6 +471,7 @@ export {
   type PushDeliveryDeps,
   pushContent,
   RECEIPT_DELAY_MS,
+  unconfirmedPushBody,
 } from "./use-cases/deliver-push.js";
 // Casos de uso.
 export { enqueueTemplateTest } from "./use-cases/enqueue-template-test.js";
@@ -630,6 +633,27 @@ export {
   validTestPassword,
   verifyTestPassword,
 } from "./use-cases/test-login.js";
+export {
+  deliverUnconfirmedAlerts,
+  isUnconfirmedHours,
+  readHours,
+  remindedToday,
+  saveUnconfirmedHabit,
+  UNCONFIRMED_DEFAULT_HOURS,
+  UNCONFIRMED_HOURS_MESSAGE,
+  UNCONFIRMED_OFFER_TEXT,
+  type UnconfirmedAlertDeps,
+  unconfirmedChatText,
+  unconfirmedFact,
+  unconfirmedHabit,
+  unconfirmedReminder,
+} from "./use-cases/unconfirmed-alerts.js";
+export {
+  parseUnconfirmedIntent,
+  type UnconfirmedIntent,
+  type UnconfirmedReplyDeps,
+  unconfirmedQuickReply,
+} from "./use-cases/unconfirmed-reply.js";
 export {
   type CompleteGoogleLoginDeps,
   clientChallengeOf,

@@ -31,8 +31,11 @@ cobros, recordatorios, asistencia, la memoria del negocio y las conexiones (MCP)
   o negocios): una frase que dice que solo ayuda con la agenda y los cobros, sin
   herramientas y con `steps` vacío.
 - **Reactivo:** solo responde cuando una operadora autenticada le escribe. No hay
-  heartbeat, cron ni mensajes por iniciativa propia; los recordatorios programados
-  son pasos que la operadora aprobó. La conversación con el paciente (flujo de
+  heartbeat, cron ni mensajes por iniciativa propia del modelo; los recordatorios
+  programados son pasos que la operadora aprobó. Los únicos mensajes del equipo
+  sin que ella escriba son textos fijos del worker para las citas sin confirmar
+  ([D30](../../docs/api/DECISIONS.md)): la pregunta, una vez por cuenta, y el
+  aviso de cada cita; el modelo no los escribe. La conversación con el paciente (flujo de
   cita, [ADR 0019](https://github.com/JustCarlos30/en-corto/blob/main/docs/tecnico/asistente/0019-flujo-paciente.md)) no pasa por este
   agente: son botones fijos y el paciente solo elige entre opciones que fijó la
   operadora. Si el paciente pide cambiar de horario, a ella le llega un plan
@@ -116,6 +119,19 @@ solo reciben `cliente` y «sin anticipo».
   «consultorio» solo si el negocio es de salud (`specialty` «consultorio» o una
   especialidad libre de las altas anteriores); si no, «cliente» y «tu negocio». Los textos fijos del sistema para ella dicen
   «cliente» y «tu negocio».
+
+### Citas sin confirmar ([D30](../../docs/api/DECISIONS.md))
+
+- **Sin modelo:** «Sí, avísame», «No por ahora», «avísame 3 horas antes si no
+  confirman», «ya no me avises de citas sin confirmar» y, ante un aviso,
+  «recuérdale», «libera el espacio» o «déjala así» los atiende
+  `unconfirmedQuickReply` ([`unconfirmed-reply.ts`](src/use-cases/unconfirmed-reply.ts))
+  antes del planner. Proponen `Recuerda Citas sin confirmar | …`, `Recordar ID`
+  o `Cancelar ID` (o nada, con «déjala así»); todo con su aprobación.
+- **Con modelo:** si lo pide con otras palabras, el plan lleva `Recuerda Citas
+  sin confirmar | avisarme 2 h antes si una cita sigue sin confirmar` (1, 2 o
+  3 h) o `… | no avisarme de citas sin confirmar`. Al aprobarlo, el worker deja
+  ese aviso en la cuenta.
 
 ### Citas, cobros y «siempre»
 

@@ -286,6 +286,8 @@ describe("perfil v1", () => {
       phone: "5512345678",
       channel: "en-corto",
       clientChannel: "window",
+      // D30: aviso de citas sin confirmar apagado (sin cuenta propia).
+      unconfirmedAlertHours: 0,
     });
     // D26: con plantilla de invitación configurada.
     expect(appMe(caller, null, "template").clientChannel).toBe("template");

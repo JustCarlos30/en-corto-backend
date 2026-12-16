@@ -17,6 +17,7 @@ import {
   formatPesos,
   type PatientAlertKind,
 } from "@encorto/domain";
+import { markReoffered } from "../operations/handlers/charges.js";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type { AssistantStore } from "../ports/assistant-store.js";
 import type {
@@ -725,7 +726,11 @@ export async function deliverPendingOffers(
       }
       // WhatsApp no la aceptó: no se reintenta sola (el cobro sigue
       // ofrecido; «Recuérdale» la vuelve a intentar).
-      if (result) sent++;
+      if (result) {
+        sent++;
+        // Salió tarde: cuenta para la regla de un solo recordatorio (D30).
+        await markReoffered(d.store, c.id, now);
+      }
     }
   }
   return sent;
