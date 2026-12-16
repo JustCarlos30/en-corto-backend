@@ -29,6 +29,12 @@ import type {
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { FlowChange, PaymentStore } from "../ports/payment-store.js";
+import {
+  DEMO_LIMIT_REASON,
+  type TemplateBudget,
+  templateAllowed,
+  templateSpent,
+} from "./demo-budget.js";
 import { paidInReminderWindow } from "./paid-appointment.js";
 import {
   type PatientPurpose,
@@ -522,6 +528,12 @@ export type PatientFlowDeps = {
   window?: PatientWindow;
   /** Un aviso no salió por ventana cerrada sin plantilla (log sin datos). */
   skipped?: (purpose: PatientPurpose) => void;
+  /**
+   * D41: tope de la demo. Con la cuenta en el tope no sale ninguna plantilla
+   * (solo texto libre dentro de la ventana de 24 h, que no cuesta); cada
+   * plantilla aceptada suma su costo. Sin esto, sin tope.
+   */
+  templates?: TemplateBudget;
 };
 
 /** No se le pudo escribir: el motivo va al resultado que ve la operadora. */
@@ -551,19 +563,26 @@ async function hasConsent(store: PaymentStore, c: Charge): Promise<boolean> {
 export async function offerToPatient(
   d: Pick<
     PatientFlowDeps,
-    "send" | "clinic" | "simulated" | "now" | "window" | "skipped"
+    "send" | "clinic" | "simulated" | "now" | "window" | "skipped" | "templates"
   >,
   c: Charge,
 ): Promise<boolean | PatientUnreachable> {
   if (d.simulated) return true;
-  const template = offerTemplate(d, c);
+  const configured = offerTemplate(d, c);
+  // D41: en el tope de la demo la plantilla no sale; la ventana sí.
+  const capped =
+    Boolean(configured) && !(await templateAllowed(d.templates, c.operatorId));
+  const template = capped ? undefined : configured;
   const channel = await patientChannel(d, c.patient.phone, Boolean(template));
   if (channel.kind === "none") {
     d.skipped?.("offer");
     // Hay plantilla, pero solo para citas de hoy: se dice tal cual (D25).
     return {
-      reason:
-        !c.flow?.attendanceOnly && !template && d.send.hasTemplate("apartarHoy")
+      reason: capped
+        ? DEMO_LIMIT_REASON
+        : !c.flow?.attendanceOnly &&
+            !template &&
+            d.send.hasTemplate("apartarHoy")
           ? WINDOW_CLOSED_TODAY_ONLY_REASON
           : channel.reason,
     };
@@ -572,8 +591,8 @@ export async function offerToPatient(
   try {
     // «Sí, confirmo» lleva el mismo payload que «Confirmar y apartar»: el
     // flujo sigue con anticipo/total y CoDi como mensajes libres (D25).
-    if (channel.kind === "template" && template)
-      return await d.send.sendTemplate(
+    if (channel.kind === "template" && template) {
+      const sent = await d.send.sendTemplate(
         c.patient.phone,
         template,
         template === "apartar"
@@ -581,6 +600,9 @@ export async function offerToPatient(
           : [firstName(c), clinic, businessTime(c.appointmentAt)],
         c.flow?.attendanceOnly ? [B.vengo, B.cambiar] : [B.pagar, B.cambiar],
       );
+      if (sent) await templateSpent(d.templates, c.operatorId);
+      return sent;
+    }
     await d.send.send(c.patient.phone, promptFor("offer", c, clinic));
     return true;
   } catch {
@@ -1209,6 +1231,7 @@ export async function sendConfirmation(
     | "window"
     | "skipped"
     | "alert"
+    | "templates"
   >,
   c: Charge,
 ): Promise<boolean> {
@@ -1225,12 +1248,17 @@ export async function sendConfirmation(
   // Las plantillas dicen «mañana a las» o «hoy a las»: solo la que corresponde
   // al día de la cita, y la variable es solo la hora (D25).
   const day = appointmentDay(c.appointmentAt, d.now());
-  const template =
+  const configured =
     day === "tomorrow" && d.send.hasTemplate("recordatorio")
       ? "recordatorio"
       : day === "today" && d.send.hasTemplate("recordatorioHoy")
         ? "recordatorioHoy"
         : undefined;
+  // D41: en el tope de la demo solo sale dentro de la ventana.
+  const template =
+    configured && (await templateAllowed(d.templates, c.operatorId))
+      ? configured
+      : undefined;
   const channel = await patientChannel(d, c.patient.phone, Boolean(template));
   if (channel.kind === "none") {
     d.skipped?.("confirmation");
@@ -1239,13 +1267,16 @@ export async function sendConfirmation(
   }
   const clinic = await d.clinic(c);
   try {
-    if (channel.kind === "template" && template)
-      return await d.send.sendTemplate(
+    if (channel.kind === "template" && template) {
+      const sent = await d.send.sendTemplate(
         c.patient.phone,
         template,
         [firstName(c), clinic, businessTime(c.appointmentAt)],
         [B.vengo, B.cambiar],
       );
+      if (sent) await templateSpent(d.templates, c.operatorId);
+      return sent;
+    }
     await d.send.send(c.patient.phone, promptFor("remind", c, clinic));
     return true;
   } catch {
@@ -1260,7 +1291,10 @@ export async function sendConfirmation(
  * Consentimiento y estado del cobro los revisa `runPaymentMaintenance`.
  */
 export async function sendPaymentReminder(
-  d: Pick<PatientFlowDeps, "now" | "window" | "skipped" | "alert"> & {
+  d: Pick<
+    PatientFlowDeps,
+    "now" | "window" | "skipped" | "alert" | "templates"
+  > & {
     /** Plantilla aprobada de recordatorio; sin ella, undefined. */
     template?: (phone: string) => Promise<boolean>;
     /** Mensajes libres al paciente; sin ellos, solo plantilla. */
@@ -1268,14 +1302,22 @@ export async function sendPaymentReminder(
   },
   c: Charge,
 ): Promise<boolean> {
+  // D41: en el tope de la demo la plantilla no sale; la ventana sí.
+  const template =
+    d.template && (await templateAllowed(d.templates, c.operatorId))
+      ? d.template
+      : undefined;
   const channel = await patientChannel(
     // Sin cómo mandar texto libre, la ventana no sirve: cuenta como cerrada.
     d.send && d.window ? { window: d.window, now: d.now } : { now: d.now },
     c.patient.phone,
-    Boolean(d.template),
+    Boolean(template),
   );
-  if (channel.kind === "template" && d.template)
-    return d.template(c.patient.phone).catch(() => false);
+  if (channel.kind === "template" && template) {
+    const sent = await template(c.patient.phone).catch(() => false);
+    if (sent) await templateSpent(d.templates, c.operatorId);
+    return sent;
+  }
   if (channel.kind !== "window" || !d.send) {
     d.skipped?.("payment_reminder");
     await tell(d, c, "patient_unreachable");

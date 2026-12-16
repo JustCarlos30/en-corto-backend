@@ -1654,6 +1654,26 @@ components:
             tanto, al aprobar una cita el cliente solo recibe «¿nos confirmas
             que vienes?» y no se cobra nada; la app y la web deben avisarlo.
             Siempre presente (aditivo).
+        demo:
+          type: object
+          description: |
+            Tope de gasto de la demo (D41), solo lectura y aditivo. Falta si el
+            servidor no tiene tope (`DEMO_BUDGET_USD` sin definir), si es una
+            operadora fija o si la cuenta está exenta. Con `capped`, el equipo
+            contesta en el chat «Llegaste al límite de la demo. Escríbenos para
+            seguir.» y ya no salen plantillas de WhatsApp; los cobros en curso
+            siguen. La app y la web no necesitan mostrarlo.
+          required: [capped, spentUsd, budgetUsd]
+          properties:
+            capped: { type: boolean }
+            spentUsd:
+              type: number
+              minimum: 0
+              description: Gasto estimado (modelo + plantillas), en USD con 2 decimales.
+            budgetUsd:
+              type: number
+              exclusiveMinimum: 0
+              description: Tope total de por vida de la cuenta, en USD.
     PaymentStatus:
       type: string
       enum: [draft, offered, sending, pending, verified, expired, rejected, unknown, cancelled]

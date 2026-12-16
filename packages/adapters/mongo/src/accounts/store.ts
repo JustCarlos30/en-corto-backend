@@ -39,6 +39,11 @@ const toAccount = (doc: AccountDoc): Account => ({
   ...(doc.bank ? { bank: publicBank(doc.bank) } : {}),
   ...(doc.platformClabeOwner === true ? { platformClabeOwner: true } : {}),
   ...(doc.settings ? { settings: publicSettings(doc.settings) } : {}),
+  ...(typeof doc.demoSpendMicros === "number" &&
+  Number.isFinite(doc.demoSpendMicros) &&
+  doc.demoSpendMicros > 0
+    ? { demoSpendMicros: doc.demoSpendMicros }
+    : {}),
   createdAt: doc.createdAt.toISOString(),
 });
 
@@ -272,6 +277,18 @@ export async function openAccountStore(
         options,
       );
       return result.matchedCount === 1;
+    },
+    async addDemoSpend(operatorId, micros, now) {
+      // D41: `$inc` atómico, sin upsert (una operadora fija no tiene cuenta y
+      // no se le crea una). Entero: nunca se acumulan decimales.
+      const amount = Math.round(micros);
+      if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+      const doc = await accounts.findOneAndUpdate(
+        id(operatorId),
+        { $inc: { demoSpendMicros: amount }, $set: { updatedAt: now } },
+        { returnDocument: "after", ...options },
+      );
+      return doc ? toAccount(doc) : null;
     },
     async pendingBanks() {
       const docs = await accounts

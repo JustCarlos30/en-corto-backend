@@ -156,6 +156,7 @@ export async function composeV1(input: {
     ...(platformClabe ? { platformClabe } : {}),
     clientChannel: config.clientChannel,
     ...(config.requireOwnAccount ? { requireOwnAccount: true } : {}),
+    ...(config.demoBudget ? { demo: config.demoBudget } : {}),
     ...(input.connections ? { connections: input.connections } : {}),
   });
   const plansCharges = composePlansCharges({

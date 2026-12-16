@@ -7,6 +7,7 @@ import type {
   ConnectionCloseQueue,
   ConnectionReturnStore,
   ConnectionStore,
+  DemoBudgetConfig,
   PanelMemoryStore,
   PatientDirectory,
   PaymentHistory,
@@ -77,6 +78,8 @@ export function composeV1Resources(d: {
   clientChannel?: "template" | "window";
   /** BANK_ROUTING=required: `Me.canCharge` depende de la CLABE activa. */
   requireOwnAccount?: boolean;
+  /** D41: DEMO_BUDGET_USD, para `Me.demo`. */
+  demo?: DemoBudgetConfig;
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
   connections?: {
     config: ConnectionsConfig;
@@ -155,6 +158,7 @@ export function composeV1Resources(d: {
         : {}),
       ...(d.clientChannel ? { clientChannel: d.clientChannel } : {}),
       ...(d.requireOwnAccount ? { requireOwnAccount: true } : {}),
+      ...(d.demo ? { demo: d.demo } : {}),
     },
     memory: { open: async (businessId) => (await tenant(businessId)).memory },
     soul: { open: async (businessId) => (await tenant(businessId)).soul },

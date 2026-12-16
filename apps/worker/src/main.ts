@@ -12,6 +12,7 @@ import {
 import type { ChatTask } from "@encorto/application";
 import {
   businessFactsOf,
+  createDemoBudget,
   createOperatorRegistry,
   type DepositHabit,
   errorTag,
@@ -86,6 +87,7 @@ function paymentFlows(
     | "alertAccounts"
     | "chat"
     | "setUnconfirmedAlert"
+    | "demoBudget"
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
@@ -236,6 +238,15 @@ async function main() {
         phoneOf: async (id) =>
           registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
       });
+    // D41: tope de gasto de la demo por cuenta (modelo y plantillas). Sin
+    // DEMO_BUDGET_USD (o sin cuentas propias) no existe y nada cambia.
+    const demoBudget = accounts
+      ? createDemoBudget({
+          config: cfg.demoBudget,
+          accounts,
+          log: (line) => console.error(line),
+        })
+      : undefined;
     // ── API v1: outbox de eventos, push, «¡Ya cayó!» y chat ──
     const outbox = v1 && business ? await mongo.openEventOutbox() : undefined;
     const yaCayo =
@@ -247,6 +258,7 @@ async function main() {
             phoneNumberId: business.phoneNumberId,
             phoneOf: async (id) =>
               registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
+            ...(demoBudget ? { budget: demoBudget } : {}),
           })
         : undefined;
     // Historial del chat de la app: respuestas del asistente y, desde D30,
@@ -256,9 +268,10 @@ async function main() {
     // D30: ajustes de cuenta y mensajes del equipo (solo cuentas propias).
     const alertPorts: Pick<
       PaymentPorts,
-      "alertAccounts" | "chat" | "setUnconfirmedAlert"
+      "alertAccounts" | "chat" | "setUnconfirmedAlert" | "demoBudget"
     > = {
       ...(accounts ? { alertAccounts: accounts } : {}),
+      ...(demoBudget ? { demoBudget } : {}),
       ...(appChatStores ? { chat: appChatStores.history } : {}),
       ...(unconfirmedOf ? { setUnconfirmedAlert: unconfirmedOf } : {}),
     };

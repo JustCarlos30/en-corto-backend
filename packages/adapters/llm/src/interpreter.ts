@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { LlmBudget } from "@encorto/application";
 import { createPlanner } from "./planner.js";
 import {
   type DraftOperation,
@@ -29,6 +30,8 @@ export function createProposalInterpreter(options: {
       text: string,
       now: Date,
       image?: { data: Buffer; mime: string },
+      /** D41: tope de la demo de la operadora; sin esto, sin tope. */
+      budget?: LlmBudget,
     ): Promise<DraftOperation | null> {
       if (text.length > 4096) return null;
       if (
@@ -43,7 +46,10 @@ export function createProposalInterpreter(options: {
         now,
         image && { data: image.data, mime: image.mime as ImageType },
       );
-      return parseProposal(await client.messages.create(request));
+      if (budget && !(await budget.allow())) return null;
+      const response = await client.messages.create(request);
+      await budget?.record(response.usage).catch(() => undefined);
+      return parseProposal(response);
     },
   };
 }

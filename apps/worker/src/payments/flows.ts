@@ -66,6 +66,8 @@ export function createPaymentFlows(ports: PaymentPorts) {
         // Ventana de 24 h: mensajes libres por iniciativa del consultorio.
         ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
         skipped,
+        // D41: tope de la demo para las plantillas al paciente.
+        ...(ports.demoBudget ? { templates: ports.demoBudget } : {}),
         ...(ports.events
           ? {
               // `patient.alert` para la app: solo el cobro, el tipo y el plan.
@@ -418,6 +420,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
               ...(ports.patients ? { send: ports.patients.send } : {}),
               ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
               ...(patient?.alert ? { alert: patient.alert } : {}),
+              ...(ports.demoBudget ? { templates: ports.demoBudget } : {}),
             },
             charge,
           );

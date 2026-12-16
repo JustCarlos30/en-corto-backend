@@ -501,6 +501,23 @@ export {
   RECEIPT_DELAY_MS,
   unconfirmedPushBody,
 } from "./use-cases/deliver-push.js";
+export {
+  createDemoBudget,
+  DEMO_LIMIT_REASON,
+  DEMO_LIMIT_REPLY,
+  type DemoBudget,
+  type DemoBudgetConfig,
+  type DemoPrices,
+  type DemoStatus,
+  demoStatus,
+  type LlmBudget,
+  type LlmUsage,
+  llmCostMicros,
+  type TemplateBudget,
+  templateAllowed,
+  templateSpent,
+  usdToMicros,
+} from "./use-cases/demo-budget.js";
 // Casos de uso.
 export { enqueueTemplateTest } from "./use-cases/enqueue-template-test.js";
 export {

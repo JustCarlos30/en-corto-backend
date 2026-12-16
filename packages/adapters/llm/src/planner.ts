@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  DEMO_LIMIT_REPLY,
   MAX_PLAN_STEPS,
   type PlannerRequest,
   type PlannerResult,
@@ -137,6 +138,9 @@ export function createPlanner(client: Anthropic, model: string) {
     ];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
       const last = round === MAX_ROUNDS;
+      // D41: antes de cada llamada; la que cruza el tope ya se hizo.
+      if (req.budget && !(await req.budget.allow()))
+        return { reply: DEMO_LIMIT_REPLY, steps: [] };
       const response = await client.messages.create({
         model,
         max_tokens: 4000,
@@ -149,6 +153,7 @@ export function createPlanner(client: Anthropic, model: string) {
           : { type: "auto" },
         messages,
       });
+      await req.budget?.record(response.usage).catch(() => undefined);
       if (response.stop_reason === "refusal") return null;
       const calls = response.content.filter(
         (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",

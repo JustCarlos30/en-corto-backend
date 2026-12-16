@@ -6,6 +6,7 @@ import {
   type AppProfileStore,
   appMe,
   CLABE_TAKEN_MESSAGE,
+  type DemoBudgetConfig,
   type PlatformClabe,
   retryBankRegistration,
   updateAppProfile,
@@ -27,6 +28,8 @@ export type MeDeps = {
   clientChannel?: "template" | "window";
   /** BANK_ROUTING=required (ver `appMe`). */
   requireOwnAccount?: boolean;
+  /** D41: DEMO_BUDGET_USD, para `Me.demo` (solo lectura). */
+  demo?: DemoBudgetConfig;
 };
 
 // GET /v1/me
@@ -44,6 +47,7 @@ const getMe = operation<"operator">({
       200,
       appMe(ctx.caller, account, deps.clientChannel, {
         requireOwnAccount: Boolean(deps.requireOwnAccount),
+        ...(deps.demo ? { demo: deps.demo } : {}),
       }),
     );
   },
@@ -79,6 +83,7 @@ const updateMe = operation<"operator">({
       200,
       appMe(ctx.caller, result.account, deps.clientChannel, {
         requireOwnAccount: Boolean(deps.requireOwnAccount),
+        ...(deps.demo ? { demo: deps.demo } : {}),
       }),
     );
   },
@@ -120,6 +125,7 @@ const retryBankRegistrationOp = operation<"operator">({
       202,
       appMe(ctx.caller, result.account, deps.clientChannel, {
         requireOwnAccount: Boolean(deps.requireOwnAccount),
+        ...(deps.demo ? { demo: deps.demo } : {}),
       }),
     );
   },

@@ -6,6 +6,7 @@ import type {
   Charge,
   ChargeRequestWorker,
   ChatHistoryStore,
+  DemoBudget,
   DepositHabit,
   Operation,
   PatientSender,
@@ -80,6 +81,11 @@ export interface PaymentPorts {
   alertAccounts?: Pick<AccountStore, "get" | "claimUnconfirmedOffer">;
   /** D30: historial del chat de la app, para los mensajes del equipo. */
   chat?: Pick<ChatHistoryStore, "append">;
+  /**
+   * D41: tope de gasto de la demo por cuenta (modelo y plantillas). Sin esto
+   * (DEMO_BUDGET_USD sin definir) no hay tope.
+   */
+  demoBudget?: DemoBudget;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;
