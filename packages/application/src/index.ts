@@ -465,6 +465,7 @@ export {
   type ConfirmedCalendar,
   type ConfirmedCalendarDeps,
   calendarClaimable,
+  calendarConfirmedText,
   calendarEvent,
   calendarRecent,
   calendarTag,

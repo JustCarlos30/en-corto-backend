@@ -4,6 +4,7 @@ import {
   type CalendarEvent,
   type CalendarPlacement,
   type Charge,
+  calendarConfirmedText,
   handlePatientMessage,
   type PatientFlowDeps,
   type PatientInput,
@@ -145,12 +146,20 @@ function setup(
     }),
   };
   const logs: string[] = [];
+  const said: { operatorId: string; text: string }[] = [];
+  const announce = vi.fn(async (c: Charge, tag: "pagada" | "confirmada") => {
+    said.push({
+      operatorId: c.operatorId,
+      text: calendarConfirmedText(c, tag),
+    });
+  });
   const sync = () =>
     syncConfirmedEvents({
       store,
       calendar,
       now: () => new Date(now),
       log: (_k, line) => logs.push(line),
+      announce,
     });
   const deps = {
     store,
@@ -183,6 +192,8 @@ function setup(
     calendar,
     placed,
     logs,
+    said,
+    announce,
     sync,
     deps,
     msg,
@@ -214,9 +225,17 @@ describe("D37 · la cita confirmada llega al calendario", () => {
       appointmentAt: AT,
       attempts: 1,
     });
+    // La Agenda lo dice una vez: qué la confirmó y cuándo es.
+    expect(s.said).toEqual([
+      {
+        operatorId: "op",
+        text: "📅 La Agenda: el pago de Mario Gómez confirmó su cita del mar 15 de dic, 23:40. Ya está en tu calendario.",
+      },
+    ]);
     // Otro ciclo no crea otro.
     expect(await s.sync()).toBe(0);
     expect(s.calendar.place).toHaveBeenCalledTimes(1);
+    expect(s.announce).toHaveBeenCalledTimes(1);
   });
 
   it("solo asistencia: «Sí, confirmo» crea un evento con «(confirmada)»", async () => {
@@ -234,6 +253,19 @@ describe("D37 · la cita confirmada llega al calendario", () => {
       state: "created",
       tag: "confirmada",
     });
+    expect(s.said.map((m) => m.text)).toEqual([
+      "📅 La Agenda: Mario Gómez confirmó su cita del mar 15 de dic, 23:40. Ya está en tu calendario.",
+    ]);
+  });
+
+  it("si el aviso en el chat falla, el evento queda creado y no se repite", async () => {
+    const s = setup([paidCharge()]);
+    s.at(NEXT);
+    s.announce.mockRejectedValueOnce(new Error("chat caído"));
+    expect(await s.sync()).toBe(1);
+    expect(s.get(ID).calendar).toMatchObject({ state: "created" });
+    expect(await s.sync()).toBe(0);
+    expect(s.announce).toHaveBeenCalledTimes(1);
   });
 
   it("pagó y luego dijo «Sí, confirmo»: sigue siendo un solo evento", async () => {

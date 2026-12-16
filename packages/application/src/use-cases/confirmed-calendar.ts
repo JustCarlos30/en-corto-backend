@@ -30,6 +30,11 @@ export type ConfirmedCalendarDeps = {
   now: () => Date;
   /** Una línea sin datos personales (sin nombre, teléfono ni id). */
   log?: (key: string, line: string) => void;
+  /**
+   * Aviso a la profesional cuando el evento quedó creado (el chat de la app).
+   * Mejor esfuerzo: si falla, el evento ya quedó y no se repite.
+   */
+  announce?: (c: Charge, tag: "pagada" | "confirmada") => Promise<void>;
 };
 
 const HOUR = 60 * 60_000;
@@ -86,6 +91,20 @@ export function calendarTitle(c: Charge, tag?: "pagada" | "confirmada") {
   const head = `${tag ? "✅ " : ""}${c.patient.alias} · ${c.concept}`;
   return `${head.slice(0, TITLE_MAX - suffix.length)}${suffix}`;
 }
+
+/**
+ * Lo que La Agenda le dice a la profesional cuando la cita confirmada quedó
+ * en su calendario: qué la confirmó (el pago o el «Sí, confirmo») y cuándo es.
+ */
+export const calendarConfirmedText = (
+  c: Charge,
+  tag: "pagada" | "confirmada",
+) =>
+  `📅 La Agenda: ${
+    tag === "pagada"
+      ? `el pago de ${c.patient.alias} confirmó`
+      : `${c.patient.alias} confirmó`
+  } su cita del ${formatWhen(c.appointmentAt)}. Ya está en tu calendario.`;
 
 /** Evento de 1 h a la hora de la cita. */
 export const calendarEvent = (
@@ -158,6 +177,7 @@ export async function syncConfirmedEvents(
           d.now(),
         );
         created++;
+        if (d.announce) await d.announce(c, tag).catch(() => undefined);
         continue;
       }
       // Sin datos personales: solo el motivo.
