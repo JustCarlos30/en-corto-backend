@@ -1,9 +1,11 @@
 import type { createProposalInterpreter } from "@encorto/adapter-llm";
 import type {
+  AccountStore,
   AssistantStore,
   BusinessFactsReader,
   Charge,
   ChargeRequestWorker,
+  ChatHistoryStore,
   DepositHabit,
   Operation,
   PatientSender,
@@ -13,6 +15,7 @@ import type {
   PaymentStore,
   PlanStep,
   SoulReader,
+  UnconfirmedAlertHours,
   YaCayoTemplate,
 } from "@encorto/application";
 import type { ConnectionFlows } from "../connections.js";
@@ -63,6 +66,18 @@ export interface PaymentPorts {
   business?: BusinessFactsReader;
   /** Anticipo habitual de la cuenta tras un `Recuerda Anticipo | …` (D27). */
   setDeposit?: (habit: DepositHabit, operatorId: string) => Promise<string>;
+  /** Aviso de citas sin confirmar tras un `Recuerda Citas sin confirmar | …` (D30). */
+  setUnconfirmedAlert?: (
+    hours: UnconfirmedAlertHours,
+    operatorId: string,
+  ) => Promise<string>;
+  /**
+   * D30: cuentas (ajuste y oferta única del aviso de citas sin confirmar).
+   * Sin esto (sin cuentas propias) no hay avisos.
+   */
+  alertAccounts?: Pick<AccountStore, "get" | "claimUnconfirmedOffer">;
+  /** D30: historial del chat de la app, para los mensajes del equipo. */
+  chat?: Pick<ChatHistoryStore, "append">;
   // Flujo de cita: el paciente aparta, elige monto y forma de pago.
   patients?: {
     send: PatientSender;

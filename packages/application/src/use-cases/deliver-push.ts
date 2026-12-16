@@ -10,6 +10,7 @@ import type {
   PushSender,
 } from "../ports/device-store.js";
 import type { EventOutbox } from "../ports/event-outbox.js";
+import { businessTime } from "./patient-flow.js";
 
 // Push desde el worker (DECISIONS.md, D5): reclama eventos del outbox una sola
 // vez, aplica las preferencias de cada operadora, busca sus dispositivos y
@@ -40,7 +41,8 @@ export type PushData =
 
 /**
  * Título y texto del push de cada aviso del flujo de cita. Sin nombre ni
- * teléfono del paciente: la app los muestra al abrir el cobro.
+ * teléfono del paciente: la app los muestra al abrir el cobro. La cita sin
+ * confirmar (D30) lleva alias y hora, como «¡Ya cayó!»; nunca el teléfono.
  */
 export const PATIENT_ALERT_PUSH: Readonly<
   Record<PatientAlertKind, { title: string; body: string }>
@@ -81,7 +83,18 @@ export const PATIENT_ALERT_PUSH: Readonly<
     title: "Cobro sin pagar",
     body: "El cobro CoDi de un cliente venció sin pagarse. Decide si recordarle, cancelarlo o dejarlo así.",
   },
+  // D30: el push lleva alias y hora (`unconfirmedPushBody`); este es el
+  // respaldo si el evento llega sin ellos.
+  appointment_unconfirmed: {
+    title: "Cita sin confirmar",
+    body: "Un cliente no ha confirmado su cita. ¿Le recuerdo, liberas el espacio o la dejas así?",
+  },
 };
+
+/** «Ana no ha confirmado su cita de las 17:00. ¿Le recuerdo…?» (D30). */
+export function unconfirmedPushBody(alias: string, appointmentAt: string) {
+  return `${alias} no ha confirmado su cita de las ${businessTime(appointmentAt)}. ¿Le recuerdo, liberas el espacio o la dejas así?`;
+}
 
 type Content = {
   pref: keyof NotificationPreferences;
@@ -116,6 +129,8 @@ export function pushContent(event: AppEvent): Content | null {
     case "chat.message":
       // Lo que ella misma escribió no se le avisa.
       if (event.data.role !== "asistente") return null;
+      // D30: el mensaje del equipo que acompaña a un `patient.alert`.
+      if (event.data.push === false) return null;
       return {
         pref: "chatMessage",
         title: "En Corto",
@@ -129,10 +144,17 @@ export function pushContent(event: AppEvent): Content | null {
         return null;
       const text = PATIENT_ALERT_PUSH[event.data.kind];
       if (!text) return null;
+      const { alias, appointmentAt } = event.data;
       return {
         pref: "patientAlert",
         title: text.title,
-        body: text.body,
+        body:
+          event.data.kind === "appointment_unconfirmed" &&
+          alias &&
+          appointmentAt &&
+          Number.isFinite(Date.parse(appointmentAt))
+            ? unconfirmedPushBody(alias, appointmentAt)
+            : text.body,
         data: {
           type: "patient.alert",
           chargeId: event.data.chargeId,

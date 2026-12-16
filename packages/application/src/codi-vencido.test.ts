@@ -382,3 +382,54 @@ describe("cobro CoDi que vence (D29)", () => {
     );
   });
 });
+
+// D31: pey no contestó claro al crear el cobro (timeout o respuesta rara),
+// pero la solicitud pudo llegar al banco. Ni al paciente se le dice que
+// falló ni a ella se le alarma; al vencer queda `expired` como cualquier otro.
+describe("D31 · cobro sin respuesta clara de pey", () => {
+  const unknownOnce = (s: ReturnType<typeof setup>) => {
+    s.gateway.create.mockImplementationOnce(
+      async () => ({ status: "unknown" }) as never,
+    );
+  };
+  // El paso del ciclo del worker (runPaymentMaintenance → expireUncertain).
+  const maintain = (s: ReturnType<typeof setup>, ms: number) =>
+    s.store.expireUncertain?.(new Date(T0 + ms));
+
+  it("el paciente lee que revise su banco y ella no recibe alarma", async () => {
+    const s = setup();
+    unknownOnce(s);
+    s.at(0);
+    await s.tap(B.telSi);
+    expect(s.charge().status).toBe("unknown");
+    expect(s.sent.at(-1)?.text).toBe(
+      "Te mandé tu cobro CoDi de *$550.00*. Si te aparece en tu banco, toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco otro.",
+    );
+    expect(s.alerts).toEqual([]);
+  });
+
+  it("sin pago, al vencer con margen queda expired, se le ofrece otro y el nuevo sí se crea", async () => {
+    const s = setup();
+    unknownOnce(s);
+    s.at(0);
+    await s.tap(B.telSi);
+    // Antes del margen sigue en unknown (un webhook aún podría llegar).
+    await maintain(s, 11 * MIN);
+    expect(s.charge().status).toBe("unknown");
+    await maintain(s, 13 * MIN);
+    expect(s.charge().status).toBe("expired");
+    s.at(13 * MIN);
+    s.sent.length = 0;
+    expect(await s.tick()).toBe(1);
+    expect(s.sent.at(-1)?.text).toBe(
+      "Tu cobro CoDi venció sin pagarse. ¿Qué prefieres?",
+    );
+    await s.tap(B.otroCodigo);
+    // No hay transactionId que consultar: ya no se puede pagar, va otro.
+    expect(s.gateway.get).not.toHaveBeenCalled();
+    expect(s.gateway.create).toHaveBeenCalledTimes(2);
+    expect(s.charge().status).toBe("pending");
+    // La única alerta es la del cobro nuevo que sí salió.
+    expect(s.alerts).toEqual(["payment_sent"]);
+  });
+});

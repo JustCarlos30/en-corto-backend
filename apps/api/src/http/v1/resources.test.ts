@@ -265,6 +265,57 @@ describe("v1 pacientes, pagos, perfil, memoria y conexiones", () => {
     );
   });
 
+  it("aviso de citas sin confirmar: GET y PATCH /v1/me (D30)", async () => {
+    const r = resources();
+    let settings: NonNullable<Account["settings"]> = {};
+    const setUnconfirmedAlert = vi.fn(
+      async (_id: string, hours: 0 | 1 | 2 | 3) => {
+        settings = { ...settings, unconfirmedAlertHours: hours };
+        return true;
+      },
+    );
+    r.deps.me = {
+      accounts: {
+        get: async () => ({ ...account, settings }),
+        clabeInUse: async () => false,
+        updateProfile: r.updateProfile,
+        setUnconfirmedAlert,
+      },
+    };
+    const call = await fixture(r.deps);
+    const me = async () =>
+      (await (await call("/v1/me", { headers: bearer })).json()) as {
+        unconfirmedAlertHours: number;
+      };
+    // Sin decidir: apagado.
+    expect((await me()).unconfirmedAlertHours).toBe(0);
+    const on = await call("/v1/me", {
+      method: "PATCH",
+      ...json({ unconfirmedAlertHours: 3 }),
+    });
+    expect(on.status).toBe(200);
+    expect(await on.json()).toMatchObject({ unconfirmedAlertHours: 3 });
+    expect(setUnconfirmedAlert).toHaveBeenCalledWith("op-1", 3, NOW);
+    // Solo el ajuste: el perfil no se reescribe.
+    expect(r.updateProfile).not.toHaveBeenCalled();
+    expect((await me()).unconfirmedAlertHours).toBe(3);
+    for (const bad of [4, -1, 1.5, "2", null]) {
+      const res = await call("/v1/me", {
+        method: "PATCH",
+        ...json({ unconfirmedAlertHours: bad }),
+      });
+      expect(res.status).toBe(422);
+    }
+    // Junto con el perfil: los dos cambios.
+    const both = await call("/v1/me", {
+      method: "PATCH",
+      ...json({ name: "Ana María", unconfirmedAlertHours: 0 }),
+    });
+    expect(both.status).toBe(200);
+    expect(r.updateProfile).toHaveBeenCalledTimes(1);
+    expect((await me()).unconfirmedAlertHours).toBe(0);
+  });
+
   it("memoria: lista y olvida con auditoría de quién", async () => {
     const r = resources();
     const call = await fixture(r.deps);

@@ -44,6 +44,7 @@ import type {
   PaymentStore,
 } from "../ports/payment-store.js";
 import { CANCELLABLE_STATUSES } from "../use-cases/app-charges.js";
+import { UNCERTAIN_GRACE_MS } from "../use-cases/codi-uncertain.js";
 import {
   OPERATOR_MOVE_STATUSES,
   stepAfterOperatorMove,
@@ -636,6 +637,18 @@ export function memoryPayments(
       if (result.transactionId) c.transactionId = result.transactionId;
       if (result.qrId) c.codiId = result.qrId;
     },
+    // Como Mongo: unknown cuya solicitud venció hace más del margen → expired.
+    async expireUncertain(now: Date) {
+      const limit = now.getTime() - UNCERTAIN_GRACE_MS;
+      const due = charges.filter(
+        (c) =>
+          c.status === "unknown" &&
+          c.expiresAt !== undefined &&
+          Date.parse(c.expiresAt) < limit,
+      );
+      for (const c of due) c.status = "expired";
+      return due.map((c) => structuredClone(c));
+    },
     // Como Mongo: offered en `waiting` → sending con 10 min de vigencia.
     async startPayment(id: string, now: Date) {
       const c = charges.find(
@@ -716,6 +729,59 @@ export function memoryPayments(
       delete c.transactionId;
       delete c.codiId;
       return structuredClone(c);
+    },
+    // Como Mongo (D30): invitaciones sin contestar de las próximas 24 h.
+    async unconfirmedDue(now: Date) {
+      const t = now.getTime();
+      return charges
+        .filter((c) => {
+          const at = Date.parse(c.appointmentAt);
+          return (
+            c.status === "offered" &&
+            c.flow?.step === "offer" &&
+            c.attendance !== "cancelled" &&
+            at > t &&
+            at - t <= 24 * 3_600_000
+          );
+        })
+        .sort(
+          (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
+        )
+        .map((c) => structuredClone(c));
+    },
+    async claimUnconfirmed(
+      id: string,
+      notice: NonNullable<NonNullable<Charge["flow"]>["unconfirmed"]>,
+      now: Date,
+    ) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.status === "offered" &&
+          x.flow?.step === "offer" &&
+          x.attendance !== "cancelled" &&
+          x.appointmentAt === notice.appointmentAt,
+      );
+      if (
+        !c?.flow ||
+        c.flow.unconfirmed?.appointmentAt === notice.appointmentAt
+      )
+        return false;
+      c.flow = {
+        ...c.flow,
+        unconfirmed: notice,
+        ...(notice.remindedAt ? { updatedAt: now.toISOString() } : {}),
+      };
+      return true;
+    },
+    async markReoffered(id: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id && x.status === "offered" && x.flow?.step === "offer",
+      );
+      if (!c?.flow) return false;
+      c.flow = { ...c.flow, reofferedAt: now.toISOString() };
+      return true;
     },
     async optOut(phone: string) {
       for (const [i, p] of patientRows.entries())

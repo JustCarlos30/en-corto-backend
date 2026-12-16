@@ -33,6 +33,13 @@ export async function runPaymentMaintenance(d: {
       if (d.events) await announceExpired(d.events, d.store, charge.id, d.now);
     }
   }
+  // Sin respuesta clara de pey al crearlos (D31): si nadie pagó cuando ya
+  // venció la solicitud, queda vencido como cualquier otro, sin alarma; el
+  // paciente recibe el aviso de vencido con «Mandar otro código».
+  for (const charge of (await d.store.expireUncertain?.(d.now())) ?? []) {
+    console.log(`pey codi: charge=${charge.id.slice(0, 8)} unknown→expired`);
+    if (d.events) await announceExpired(d.events, d.store, charge.id, d.now);
+  }
   await deliverPaymentNotices(d);
   for (const candidate of await d.store.reminders(d.now())) {
     if (!(await d.store.claimReminder(candidate.id, d.now()))) continue;

@@ -313,6 +313,67 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     expect((await s.get(paid))?.status).toBe("verified");
   });
 
+  it("D30: cita sin confirmar: candidatos, reclamo único por hora de cita y reenvío", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const id = `b${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    const phone = "5500000030";
+    const at = "2026-12-11T10:00-06:00"; // 16:00 Z, 22 h después de `now`
+    await s.draft({ ...draft(id, phone), appointmentAt: at });
+    // Un borrador no es candidato ni se reclama.
+    expect((await s.unconfirmedDue?.(now))?.map((c) => c.id)).not.toContain(id);
+    const notice = {
+      appointmentAt: at,
+      alertedAt: now.toISOString(),
+      client: "window" as const,
+      remindedAt: now.toISOString(),
+    };
+    expect(await s.claimUnconfirmed?.(id, notice, now)).toBe(false);
+    expect(await s.markReoffered?.(id, now)).toBe(false);
+    await s.offer(id, "op", now);
+    expect((await s.unconfirmedDue?.(now))?.map((c) => c.id)).toContain(id);
+    // A más de 24 h o ya pasada: no.
+    expect(
+      (await s.unconfirmedDue?.(new Date("2026-12-09T18:00:00Z")))?.map(
+        (c) => c.id,
+      ),
+    ).not.toContain(id);
+    expect(
+      (await s.unconfirmedDue?.(new Date("2026-12-11T17:00:00Z")))?.map(
+        (c) => c.id,
+      ),
+    ).not.toContain(id);
+    // Otra hora de cita (ya movida): no reclama.
+    expect(
+      await s.claimUnconfirmed?.(
+        id,
+        { ...notice, appointmentAt: "2026-12-11T11:00-06:00" },
+        now,
+      ),
+    ).toBe(false);
+    const later = new Date(now.getTime() + 60_000);
+    expect(await s.claimUnconfirmed?.(id, notice, later)).toBe(true);
+    expect(await s.claimUnconfirmed?.(id, notice, later)).toBe(false);
+    const claimed = await s.get(id);
+    expect(claimed?.flow).toMatchObject({
+      step: "offer",
+      unconfirmed: notice,
+      updatedAt: later.toISOString(),
+    });
+    expect(await s.markReoffered?.(id, later)).toBe(true);
+    expect((await s.get(id))?.flow?.reofferedAt).toBe(later.toISOString());
+    // Confirmó (tocó «Confirmar y apartar»): deja de ser candidato.
+    await s.advanceFlow(id, "offer", { step: "amount" }, later);
+    expect((await s.unconfirmedDue?.(now))?.map((c) => c.id)).not.toContain(id);
+    expect(
+      await s.claimUnconfirmed?.(
+        id,
+        { ...notice, appointmentAt: at, alertedAt: later.toISOString() },
+        later,
+      ),
+    ).toBe(false);
+  });
+
   it("D29: avisos del cobro CoDi una vez por solicitud y otra solicitud en el mismo cobro (máx 2)", async () => {
     const s = await store();
     if (!s || !mongo) throw new Error();

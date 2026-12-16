@@ -6,6 +6,7 @@ import type {
   PatientFlow,
   PaymentEvent,
   PaymentStatus,
+  UnconfirmedNotice,
 } from "@encorto/domain";
 import type { CreationResult } from "./payment-gateway.js";
 
@@ -92,6 +93,28 @@ export interface PaymentStore {
     expiresAt: string,
     now: Date,
   ): Promise<Charge | null>;
+  /**
+   * D30: cobros `offered` en el paso `offer`, sin cancelar, con la cita en
+   * las próximas 24 h (más próxima primero, hasta 50). Opcional: sin él no
+   * hay avisos de cita sin confirmar.
+   */
+  unconfirmedDue?(now: Date): Promise<Charge[]>;
+  /**
+   * D30: reclama el aviso de cita sin confirmar antes de mandar nada: true
+   * solo la primera vez para esa hora de cita (`notice.appointmentAt`) y si
+   * el cobro sigue `offered` en el paso `offer` sin cancelar. Guarda
+   * `flow.unconfirmed` en la misma escritura.
+   */
+  claimUnconfirmed?(
+    id: string,
+    notice: UnconfirmedNotice,
+    now: Date,
+  ): Promise<boolean>;
+  /**
+   * D30: la invitación de un cobro `offered` se reenvió o salió tarde
+   * (`flow.reofferedAt`): cuenta para la regla de un solo recordatorio.
+   */
+  markReoffered?(id: string, now: Date): Promise<boolean>;
   /** Cita abierta más reciente de ese teléfono (10 dígitos). */
   activeFlow(phone: string): Promise<Charge | null>;
   /** Avanza el flujo solo si sigue en `from` (sin carreras entre mensajes). */
@@ -140,6 +163,13 @@ export interface PaymentStore {
   settle(charge: Charge, event: PaymentEvent, now: Date): Promise<boolean>;
   expiring(now: Date): Promise<Charge[]>;
   expire(id: string, now: Date): Promise<void>;
+  /**
+   * Cobros en `unknown` (pey no contestó claro al crearlos) cuya solicitud ya
+   * venció hace más de `UNCERTAIN_GRACE_MS`: pasan a `expired` y se devuelven.
+   * Un CoDi vencido ya no se puede pagar; si el pago sí entró, el webhook lo
+   * concilia igual (settle acepta `expired`).
+   */
+  expireUncertain?(now: Date): Promise<Charge[]>;
   /**
    * Reclama un «¡Ya cayó!» recién verificado (`queued` → `sending`), tenga o
    * no la operadora sesión de WhatsApp: el evento y el push salen siempre.

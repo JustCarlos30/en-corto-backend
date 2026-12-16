@@ -3,6 +3,7 @@ import {
   type ChatTask,
   deliverCodiNotices,
   deliverPendingOffers,
+  deliverUnconfirmedAlerts,
   executeAssistantOperation,
   executeOperation,
   freeSlots,
@@ -141,6 +142,59 @@ export function createPaymentFlows(ports: PaymentPorts) {
   const offer = patient
     ? (charge: Charge) => offerToPatient(patient, charge)
     : undefined;
+  // D30: mensaje del equipo en el chat de la app (historial + `chat.message`).
+  const say =
+    ports.chat && ports.events
+      ? async (operatorId: string, text: string, push?: false) => {
+          const { chat, events } = ports;
+          if (!chat || !events) return;
+          const at = now();
+          const saved = await chat.append(
+            {
+              businessId: events.businessId,
+              operatorId,
+              role: "asistente",
+              channel: "app",
+              text,
+              at: at.toISOString(),
+            },
+            at,
+          );
+          await events.outbox
+            .publish(
+              {
+                businessId: events.businessId,
+                operatorId,
+                type: "chat.message",
+                data: {
+                  messageId: saved.id,
+                  role: "asistente",
+                  ...(push === false ? { push } : {}),
+                },
+              },
+              at,
+            )
+            .catch(() => undefined);
+        }
+      : undefined;
+  // D30: `patient.alert` con alias y hora para el push «Cita sin confirmar».
+  const unconfirmedAlert = async (charge: Charge) => {
+    if (!ports.events) return;
+    await ports.events.outbox.publish(
+      {
+        businessId: ports.events.businessId,
+        operatorId: charge.operatorId,
+        type: "patient.alert",
+        data: {
+          chargeId: charge.id,
+          kind: "appointment_unconfirmed",
+          alias: charge.patient.alias,
+          appointmentAt: charge.appointmentAt,
+        },
+      },
+      now(),
+    );
+  };
   // Evento de la cita en el calendario conectado (fecha nueva, 1 h).
   const agenda = connections?.calendar
     ? (charge: Charge, at: string) =>
@@ -242,6 +296,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
                 moveByOperator: moveByOperatorStep,
                 ...(message ? { message } : {}),
                 ...(ports.setDeposit ? { setDeposit: ports.setDeposit } : {}),
+                ...(ports.setUnconfirmedAlert
+                  ? { setUnconfirmedAlert: ports.setUnconfirmedAlert }
+                  : {}),
                 converse: (text) =>
                   interpret({ kind: "proposal", text }, task, allowed),
               }),
@@ -281,6 +338,9 @@ export function createPaymentFlows(ports: PaymentPorts) {
           moveByOperator: moveByOperatorStep,
           ...(message ? { message } : {}),
           ...(ports.setDeposit ? { setDeposit: ports.setDeposit } : {}),
+          ...(ports.setUnconfirmedAlert
+            ? { setUnconfirmedAlert: ports.setUnconfirmedAlert }
+            : {}),
           ...(ports.chargeUpdated ? { after: ports.chargeUpdated } : {}),
           ...(ports.events
             ? {
@@ -348,6 +408,15 @@ export function createPaymentFlows(ports: PaymentPorts) {
       await deliverPendingOffers(patient).catch(() => 0);
       // Cobro CoDi por vencer, vencido y su único recordatorio (D29).
       await deliverCodiNotices(patient).catch(() => 0);
+      // Cita sin confirmar: la oferta única del aviso y, si está activo, un
+      // aviso a ella y un solo recordatorio al cliente por cita (D30).
+      if (ports.alertAccounts)
+        await deliverUnconfirmedAlerts({
+          ...patient,
+          accounts: ports.alertAccounts,
+          ...(say ? { say } : {}),
+          ...(ports.events ? { notify: unconfirmedAlert } : {}),
+        }).catch(() => undefined);
       // Comprobante al paciente y recordatorio del día anterior.
       for (const charge of await store.receipts(now()))
         await sendReceipt(patient, charge);

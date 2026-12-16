@@ -82,7 +82,23 @@ export type Account = {
    * plataforma (D22). Solo el indicador; el correo no se guarda.
    */
   platformClabeOwner?: true;
+  /** Ajustes de la cuenta que no son del perfil del alta (D30). */
+  settings?: AccountSettings;
   createdAt: string;
+};
+
+/** Horas antes de la cita para avisar de una cita sin confirmar; 0 = apagado. */
+export type UnconfirmedAlertHours = 0 | 1 | 2 | 3;
+
+export type AccountSettings = {
+  /**
+   * D30: avisarle cuando una cita siga sin confirmar N horas antes. Ausente =
+   * aún no decide (apagado). Lo escriben el api (`PATCH /v1/me`) y el worker
+   * (un `Recuerda Citas sin confirmar | …` aprobado).
+   */
+  unconfirmedAlertHours?: UnconfirmedAlertHours;
+  /** D30: cuándo el equipo le ofreció el aviso (una sola vez por cuenta). */
+  unconfirmedOfferAt?: string;
 };
 
 /** Límites de prospectos: protegen el costo del modelo. */
@@ -137,6 +153,17 @@ export interface AccountStore {
   setDeposit?(
     operatorId: string,
     deposit: { depositMinor: number; depositPercent: number },
+    now: Date,
+  ): Promise<boolean>;
+  /**
+   * D30: reclama la oferta del aviso de citas sin confirmar (una sola vez por
+   * cuenta activa): true solo si nunca se ofreció ni ella lo decidió ya.
+   */
+  claimUnconfirmedOffer?(operatorId: string, now: Date): Promise<boolean>;
+  /** D30: cambia solo `settings.unconfirmedAlertHours` de una cuenta activa. */
+  setUnconfirmedAlert?(
+    operatorId: string,
+    hours: UnconfirmedAlertHours,
     now: Date,
   ): Promise<boolean>;
 }

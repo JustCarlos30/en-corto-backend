@@ -3,6 +3,7 @@ import {
   type ConnectionProvider,
   executeOperation,
   planFromMessage,
+  unconfirmedQuickReply,
 } from "@encorto/application";
 import type { InterpretInput, PaymentPorts } from "./ports.js";
 
@@ -14,6 +15,31 @@ const MISSING_INTERPRETER =
 // que ya no se interpreta (D16): una operación `media` no se procesa.
 export function createInterpreter(ports: PaymentPorts) {
   const { store, gateway, llm, now, simulated } = ports;
+  const quickReply = async (
+    text: string,
+    task: ChatTask,
+    allowed: () => Promise<boolean>,
+  ): Promise<string | null> => {
+    if (!ports.assistant) return null;
+    const { alertAccounts } = ports;
+    return unconfirmedQuickReply(
+      {
+        task,
+        store,
+        assistant: ports.assistant,
+        allowed,
+        now,
+        simulated,
+        ...(alertAccounts
+          ? {
+              settings: async (operatorId: string) =>
+                (await alertAccounts.get(operatorId))?.settings ?? null,
+            }
+          : {}),
+      },
+      text,
+    );
+  };
   return async (
     input: InterpretInput,
     task: ChatTask,
@@ -23,6 +49,10 @@ export function createInterpreter(ports: PaymentPorts) {
       return "Tu sesión terminó. Vuelve a entrar en la app.";
     if (input.kind !== "proposal")
       return "Solo puedo leer texto. Escríbeme lo que necesitas.";
+    // Respuestas al aviso de citas sin confirmar (D30): deterministas, sin
+    // modelo ni proveedor externo (también en preview).
+    const quick = await quickReply(input.text, task, allowed).catch(() => null);
+    if (quick !== null) return quick;
     // Preview nunca envía medios ni texto del paciente a una IA/proveedor externo.
     if (simulated) return "SIMULACIÓN: usa Cobrar para probar propuestas.";
     try {
