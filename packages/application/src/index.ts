@@ -514,6 +514,13 @@ export {
   type OperatorRegistry,
 } from "./use-cases/operator-registry.js";
 export {
+  attendanceConfirmed,
+  cancelPaidSiblings,
+  paidInReminderWindow,
+  sameAppointment,
+  sameAppointmentCharges,
+} from "./use-cases/paid-appointment.js";
+export {
   canonicalWhatsAppPhone,
   normalizePhone,
   PANEL_IMPORT_LIMIT,
@@ -613,6 +620,7 @@ export { recordTestReply } from "./use-cases/record-test-reply.js";
 export {
   cancelReplacedCharges,
   replacedPlanChain,
+  retirableCharge,
 } from "./use-cases/replaced-plan.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 export {

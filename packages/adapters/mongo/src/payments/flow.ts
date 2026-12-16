@@ -32,6 +32,7 @@ export function flowOperations({
   | "moveByOperator"
   | "confirmations"
   | "claimConfirmation"
+  | "confirmByPayment"
   | "receipts"
   | "movingFlows"
   | "codiNotices"
@@ -534,6 +535,25 @@ export function flowOperations({
       )
         .filter((c) => due(c.appointmentAt))
         .slice(0, 10);
+    },
+    async confirmByPayment(id) {
+      // D36: el pago fue la confirmación. No cambia el paso: si falta el
+      // comprobante (`waiting`), sigue saliendo.
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              status: "verified",
+              flow: { $type: "object" },
+              "flow.reminded": { $ne: true },
+            },
+            { $set: { "flow.reminded": true, "flow.confirmed": "yes" } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
     },
     async claimConfirmation(id, now) {
       return (

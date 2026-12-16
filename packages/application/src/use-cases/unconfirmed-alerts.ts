@@ -16,6 +16,9 @@
 // D35: nada de esto sale si la invitación le llegó hace menos de 30 min
 // (`flow.offeredAt`): ni aviso a ella ni recordatorio al cliente. Se vuelve a
 // revisar en los ciclos siguientes; si la cita llega antes, no se avisa.
+//
+// D36: tampoco sale si el cliente ya pagó o confirmó la MISMA cita con otro
+// cobro (mismo teléfono, mismo instante); si la pagó, este cobro se cancela.
 import type { Charge, UnconfirmedNotice } from "@encorto/domain";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type {
@@ -24,6 +27,11 @@ import type {
   UnconfirmedAlertHours,
 } from "../ports/account-store.js";
 import type { PatientMessage } from "../ports/patient-sender.js";
+import {
+  attendanceConfirmed,
+  cancelPaidSiblings,
+  sameAppointmentCharges,
+} from "./paid-appointment.js";
 import { patientChannel } from "./patient-channel.js";
 import {
   appointmentDay,
@@ -191,6 +199,23 @@ async function repliedAfterOffer(
   return Boolean(last && last.getTime() > offered);
 }
 
+/**
+ * D36: ¿el cliente ya pagó o confirmó ESTA cita (mismo teléfono, mismo
+ * instante) con otro cobro? Entonces no está sin confirmar. Si otro cobro de
+ * la cita está pagado, los que sobran sin pagar ni enviados (este incluido)
+ * se cancelan. Si no se pudo leer, tampoco se avisa en este ciclo.
+ */
+async function confirmedElsewhere(
+  d: Pick<UnconfirmedAlertDeps, "store">,
+  c: Charge,
+): Promise<boolean> {
+  const others = await sameAppointmentCharges(d.store, c).catch(() => null);
+  if (!others) return true;
+  const paid = others.find((x) => x.status === "verified");
+  if (paid) await cancelPaidSiblings(d.store, paid);
+  return others.some(attendanceConfirmed);
+}
+
 /** Por dónde (o por qué no) le escribimos al cliente. */
 async function planClient(
   d: UnconfirmedAlertDeps,
@@ -276,6 +301,8 @@ export async function deliverUnconfirmedAlerts(
     // D35: invitación recién entregada: todavía no (sin reclamo; se revisa
     // en el siguiente ciclo, y si la cita llega antes no se avisa).
     if (offerIsFresh(c, now)) continue;
+    // D36: pagar (o confirmar) la misma cita con otro cobro ya la confirmó.
+    if (await confirmedElsewhere(d, c)) continue;
     const plan = await planClient(d, c, now);
     const sending = plan.client === "template" || plan.client === "window";
     const stamp = now.toISOString();

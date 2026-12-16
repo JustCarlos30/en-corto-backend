@@ -892,6 +892,14 @@ export function memoryPayments(
         .slice(0, 10)
         .map((c) => ({ ...c }));
     },
+    // Como Mongo (D36): pagado y sin recordatorio; el paso no cambia.
+    async confirmByPayment(id: string) {
+      const c = charges.find((x) => x.id === id);
+      if (c?.status !== "verified" || !c.flow || c.flow.reminded === true)
+        return false;
+      c.flow = { ...c.flow, reminded: true, confirmed: "yes" };
+      return true;
+    },
     async attendance(id: string, value: Charge["attendance"]) {
       const c = charges.find((x) => x.id === id);
       if (!c) return false;

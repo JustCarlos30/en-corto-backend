@@ -65,7 +65,7 @@ export async function replacedPlanChain(
  * Cobro que el plan corregido dejó vivo y que se puede retirar sin tocar
  * dinero: borrador o invitación (`draft`/`offered`) sin solicitud CoDi en pey.
  */
-const retirable = (c: Charge) =>
+export const retirableCharge = (c: Charge) =>
   (c.status === "draft" || c.status === "offered") &&
   !c.transactionId &&
   !c.codiId;
@@ -105,7 +105,7 @@ export async function cancelReplacedCharges(d: {
       if (
         !old ||
         old.patient.phone !== d.kept.patient.phone ||
-        !retirable(old) ||
+        !retirableCharge(old) ||
         cancelBlocked(old, d.operatorId)
       )
         continue;

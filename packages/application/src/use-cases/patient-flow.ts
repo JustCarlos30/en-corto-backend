@@ -29,6 +29,7 @@ import type {
 import type { PatientWindow } from "../ports/patient-window.js";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { FlowChange, PaymentStore } from "../ports/payment-store.js";
+import { paidInReminderWindow } from "./paid-appointment.js";
 import {
   type PatientPurpose,
   patientChannel,
@@ -1104,6 +1105,13 @@ export async function sendConfirmation(
   >,
   c: Charge,
 ): Promise<boolean> {
+  // D36: pagó dentro de las 24 h antes de la cita: pagar ya fue su
+  // confirmación. Queda confirmada sin escribirle (no sale «sigue sin
+  // confirmar» justo después de «✅ Pago recibido»).
+  if (paidInReminderWindow(c)) {
+    await d.store.confirmByPayment?.(c.id, d.now()).catch(() => false);
+    return false;
+  }
   if (!(await hasConsent(d.store, c))) return false;
   if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
   if (d.simulated) return true;

@@ -1,4 +1,4 @@
-import type { Charge } from "@encorto/application";
+import { type Charge, cancelPaidSiblings } from "@encorto/application";
 import { afterAll, describe, expect, it } from "vitest";
 import { connectTemplateStore } from "./index.js";
 
@@ -537,5 +537,84 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
       status: "pending",
       flow: { step: "waiting" },
     });
+  });
+
+  it("D36: pagar confirma la cita y cancela el gemelo sin pagar de la misma cita", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const stamp = Date.now().toString(16).padStart(14, "0");
+    const paid = `f1${stamp}`.slice(0, 16);
+    const twin = `f2${stamp}`.slice(0, 16);
+    const other = `f3${stamp}`.slice(0, 16);
+    const phone = "5500000036";
+    const at = "2026-12-10T23:40-06:00"; // 05:40 Z del 11, 11 h 40 después de `now`
+    // El gemelo guarda la misma hora con otra zona: es la misma cita.
+    await s.draft({
+      ...draft(twin, phone),
+      appointmentAt: "2026-12-11T05:40:00.000Z",
+    });
+    await s.offer(twin, "op", now);
+    await s.draft({
+      ...draft(other, phone),
+      appointmentAt: "2026-12-10T23:55-06:00",
+    });
+    await s.offer(other, "op", now);
+    await s.draft({
+      ...draft(paid, phone),
+      appointmentAt: at,
+      amountMinor: 20000,
+    });
+    await s.offer(paid, "op", now);
+    await s.advanceFlow(
+      paid,
+      "offer",
+      { step: "waiting", payMethod: "qr" },
+      now,
+    );
+    await s.startPayment(paid, now);
+    await s.creationResult(
+      paid,
+      { status: "accepted", qrId: "qr36abcdef" },
+      now,
+    );
+    const charge = await s.get(paid);
+    if (!charge) throw new Error();
+    expect(
+      await s.settle(
+        charge,
+        {
+          id: `ev${stamp}`,
+          transactionId: `tx${stamp}`,
+          amountMinor: 20000,
+          apiKeyId: "api",
+          bankAccountId: "bank",
+          datePaid: now.getTime() / 1000,
+          codiQrId: "qr36abcdef",
+        },
+        now,
+      ),
+    ).toBe(true);
+    const verified = await s.get(paid);
+    if (!verified) throw new Error();
+    expect(await cancelPaidSiblings(s, verified)).toEqual([twin]);
+    expect(await s.get(twin)).toMatchObject({
+      status: "cancelled",
+      attendance: "cancelled",
+      flow: { step: "closed" },
+    });
+    expect((await s.get(other))?.status).toBe("offered");
+    // El recordatorio de asistencia: confirmada por el pago, una sola vez y
+    // sin cambiar el paso (el comprobante sigue pendiente).
+    expect((await s.confirmations(now)).map((c) => c.id)).toContain(paid);
+    expect(await s.confirmByPayment?.(paid, now)).toBe(true);
+    expect(await s.confirmByPayment?.(paid, now)).toBe(false);
+    expect((await s.get(paid))?.flow).toMatchObject({
+      step: "waiting",
+      reminded: true,
+      confirmed: "yes",
+    });
+    expect((await s.confirmations(now)).map((c) => c.id)).not.toContain(paid);
+    // Un cobro sin pagar no se confirma así.
+    expect(await s.confirmByPayment?.(other, now)).toBe(false);
   });
 });

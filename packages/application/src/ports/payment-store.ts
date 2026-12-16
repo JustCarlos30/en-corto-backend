@@ -176,6 +176,13 @@ export interface PaymentStore {
   confirmations(now: Date): Promise<Charge[]>;
   /** Reclama el recordatorio de asistencia una sola vez. */
   claimConfirmation(id: string, now: Date): Promise<boolean>;
+  /**
+   * D36: pagó dentro de las 24 h antes de la cita, así que pagar fue su
+   * confirmación: `flow.reminded` y `flow.confirmed: "yes"` sin cambiar el
+   * paso ni escribirle. Solo un cobro `verified` aún sin recordatorio.
+   * Opcional: sin él, el recordatorio de asistencia solo no sale.
+   */
+  confirmByPayment?(id: string, now: Date): Promise<boolean>;
   receive(event: PaymentEvent, now: Date): Promise<"queued" | "duplicate">;
   nextEvent(now: Date): Promise<PaymentEvent | null>;
   findEventCharge(event: PaymentEvent): Promise<Charge | null>;
