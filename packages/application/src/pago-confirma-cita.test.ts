@@ -417,6 +417,35 @@ describe("D36 · pagar confirma la cita", () => {
     });
     expect(s.get("bbbbbbbbbbbbbbbb").flow?.confirmed).toBeUndefined();
   });
+
+  it("pagó 25 h antes (poco antes del recordatorio): no se le pregunta y queda confirmada", async () => {
+    const TOMORROW = "2026-12-16T10:00-06:00";
+    const recent = paidCharge({
+      appointmentAt: TOMORROW,
+      verifiedAt: new Date(Date.parse(TOMORROW) - 25 * HOUR).toISOString(),
+    });
+    const s = setup([recent]);
+    s.at(Date.parse(TOMORROW) - 24 * HOUR);
+    await s.cycle();
+    expect(s.templates).toEqual([]);
+    expect(s.get("bbbbbbbbbbbbbbbb").flow).toMatchObject({
+      reminded: true,
+      confirmed: "yes",
+    });
+  });
+
+  it("pagó 37 h antes: el recordatorio del día anterior sí sale", async () => {
+    const TOMORROW = "2026-12-16T10:00-06:00";
+    const early = paidCharge({
+      appointmentAt: TOMORROW,
+      verifiedAt: new Date(Date.parse(TOMORROW) - 37 * HOUR).toISOString(),
+    });
+    const s = setup([early]);
+    s.at(Date.parse(TOMORROW) - 20 * HOUR);
+    await s.cycle();
+    expect(s.templates.map((t) => t.name)).toEqual(["recordatorio"]);
+    expect(s.get("bbbbbbbbbbbbbbbb").flow?.confirmed).toBeUndefined();
+  });
 });
 
 describe("D36 · «ya pagué» o una imagen del cliente", () => {

@@ -1690,8 +1690,13 @@ disparar el aviso de D30.
 **Decisión.** «Misma cita» = mismo teléfono del cliente y mismo instante de
 `appointmentAt` (se compara como instante, no como texto).
 
-1. **Pago dentro de las 24 h antes de la cita** (`verifiedAt ≥ cita − 24 h`):
-   pagar fue su confirmación. `sendConfirmation` no le escribe y marca el
+1. **Pago dentro de las 36 h antes de la cita** (`verifiedAt ≥ cita − 36 h`,
+   `PAID_CONFIRMS_MS`; eran 24 h): pagar fue su confirmación. El
+   recordatorio del día anterior sale 24 h antes de la cita, así que 36 h
+   cubre también a quien pagó en las 12 h previas a ese recordatorio: en
+   producción un cliente pagó a las 8:40 su cita del día siguiente a las
+   10:00 (25 h 20 min antes) y a las 10:00 le llegó «¿Confirmas tu
+   asistencia?». `sendConfirmation` no le escribe y marca el
    cobro con `PaymentStore.confirmByPayment` (`flow.reminded: true`,
    `flow.confirmed: "yes"`, sin cambiar el paso: el comprobante sigue
    saliendo). Si pagó antes, el recordatorio del día anterior sale como

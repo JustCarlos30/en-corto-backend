@@ -537,6 +537,7 @@ export {
 export {
   attendanceConfirmed,
   cancelPaidSiblings,
+  PAID_CONFIRMS_MS,
   paidInReminderWindow,
   sameAppointment,
   sameAppointmentCharges,

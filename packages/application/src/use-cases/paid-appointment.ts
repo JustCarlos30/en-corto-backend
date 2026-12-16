@@ -8,7 +8,6 @@ import type { PaymentStore } from "../ports/payment-store.js";
 import { cancelBlocked } from "./app-charges.js";
 import { retirableCharge } from "./replaced-plan.js";
 
-const DAY = 24 * 3_600_000;
 /** Cobros del cliente que se revisan al buscar los de la misma cita. */
 const CLIENT_CHARGES = 200;
 
@@ -35,14 +34,21 @@ export const attendanceConfirmed = (c: Charge) =>
   (c.status === "verified" || c.flow?.confirmed === "yes");
 
 /**
- * ¿El pago llegó dentro de las 24 h antes de la cita? Entonces pagar ya fue
- * su confirmación y el recordatorio de asistencia (D25) no sale: diría «sigue
- * sin confirmar» minutos después de «✅ Pago recibido».
+ * Cuánto antes de la cita un pago cuenta como confirmación. El recordatorio
+ * de asistencia (D25) sale 24 h antes; 36 h cubre también a quien pagó en las
+ * 12 h previas a ese recordatorio.
+ */
+export const PAID_CONFIRMS_MS = 36 * 3_600_000;
+
+/**
+ * ¿El pago llegó dentro de las 36 h antes de la cita? Entonces pagar ya fue
+ * su confirmación y el recordatorio de asistencia (D25) no sale: preguntaría
+ * «¿Confirmas tu asistencia?» poco después de «✅ Pago recibido».
  */
 export function paidInReminderWindow(c: Charge): boolean {
   if (c.status !== "verified" || !c.verifiedAt) return false;
   const left = Date.parse(c.appointmentAt) - Date.parse(c.verifiedAt);
-  return Number.isFinite(left) && left <= DAY;
+  return Number.isFinite(left) && left <= PAID_CONFIRMS_MS;
 }
 
 /** Los otros cobros del mismo cliente para la misma cita. */
