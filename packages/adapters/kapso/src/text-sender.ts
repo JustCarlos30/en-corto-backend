@@ -33,6 +33,10 @@ export async function postKapso(
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5_000);
+  const started = Date.now();
+  // Una línea por envío fallido, sin teléfono ni texto: tipo de mensaje,
+  // código HTTP (o timeout/red) y milisegundos.
+  let status = "";
   try {
     const response = await fetch(`${KAPSO_API}/${phoneNumberId}/messages`, {
       method: "POST",
@@ -47,8 +51,12 @@ export async function postKapso(
       }),
     });
     await response.body?.cancel();
+    status = `http=${response.status}`;
     if (!response.ok) throw new Error();
   } catch {
+    console.error(
+      `kapso send failed: type=${typeof message.type === "string" ? message.type.slice(0, 20) : "?"} ${status || (controller.signal.aborted ? "timeout=5s" : "network")} ms=${Date.now() - started}`,
+    );
     throw new Error("Business text delivery failed");
   } finally {
     clearTimeout(timer);

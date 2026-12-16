@@ -248,6 +248,33 @@ describe("PEY transport", () => {
     });
   });
 
+  it("201 with valid IDs is accepted and logs one line without personal data", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { transactionId, codiId: "12345678901234567890" },
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }, { status: 200 }));
+    const gateway = createPeyGateway({
+      apiKey: "test-key",
+      bankAccountId,
+      transport,
+    });
+    expect(await gateway.create(charge)).toMatchObject({ status: "accepted" });
+    expect(await gateway.create(charge)).toEqual({ status: "unknown" });
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines[0]).toMatch(
+      /^pey codi\.pn: charge=\w{8} accepted http=201 ms=\d+$/,
+    );
+    expect(lines[1]).toMatch(/unknown http=200 body=ok ms=/);
+    expect(lines.join(" ")).not.toContain(charge.patient.phone);
+    log.mockRestore();
+  });
+
   it("requires valid response IDs; queries never create", async () => {
     const transport = vi
       .fn<typeof fetch>()
