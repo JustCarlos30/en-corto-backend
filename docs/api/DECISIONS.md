@@ -1107,7 +1107,7 @@ variable de hora y no había dónde poner la plantilla de hoy.
 | `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy (gana sobre `apartar`, D35) | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
 | `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de otro día (y de hoy solo si no hay `apartarHoy`, D35) | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
 | `recordatorio_cita` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
-| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
+| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar (no si pagó en las 24 h previas, D36); desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
 | `pago_confirmado` | Pendiente | — (no se usa: WhatsApp ya no le escribe a la profesional, D16) | — | — | — |
 
 `KAPSO_TEMPLATE_RECORDATORIO` sigue siendo el recordatorio de **pago**
@@ -1674,6 +1674,65 @@ la marca es de mejor esfuerzo y nunca frena la invitación).
 
 **Recortado.** «Ya contestó» se lee por teléfono, no por cobro: si el mismo
 cliente tiene dos citas abiertas, un mensaje cuenta para ambas.
+
+## D36 · Pagar confirma la cita; «ya pagué» no cuenta como pago
+
+**Por qué.** En producción el cliente eligió «Código QR» a las 23:28 para su
+cita de hoy a las 23:40, pagó a las 23:29 y recibió «✅ Pago recibido…». A las
+23:30 le llegó `recordatorio_confirmacion`: «…de hoy a las 23:40 sigue sin
+confirmar. ¿Confirmas tu asistencia?». Lo mandó el recordatorio de asistencia
+de D25 (`sendConfirmation`): `confirmations` toma cualquier cita pagada de las
+próximas 24 h, y la cita de hoy usa `recordatorioHoy`. Su «Sí, confirmo» llevó
+`pac_vengo` (de ahí «¡Perfecto, …! Te esperamos.»), no `pac_pagar` (D30).
+Además, otro cobro sin pagar de la misma cita (otro plan) seguía vivo y podía
+disparar el aviso de D30.
+
+**Decisión.** «Misma cita» = mismo teléfono del cliente y mismo instante de
+`appointmentAt` (se compara como instante, no como texto).
+
+1. **Pago dentro de las 24 h antes de la cita** (`verifiedAt ≥ cita − 24 h`):
+   pagar fue su confirmación. `sendConfirmation` no le escribe y marca el
+   cobro con `PaymentStore.confirmByPayment` (`flow.reminded: true`,
+   `flow.confirmed: "yes"`, sin cambiar el paso: el comprobante sigue
+   saliendo). Si pagó antes, el recordatorio del día anterior sale como
+   siempre (D25).
+2. **Al conciliar el pago** (`reconcilePayment`, worker), los otros cobros de
+   la misma cita en `draft`/`offered` sin `transactionId` ni `codiId` se
+   cancelan con el mismo `store.cancel` de D24/D32 (`cancelPaidSiblings`).
+   Nunca se toca un cobro pagado, enviándose o ya en CoDi. Si falla, el pago
+   ya quedó.
+3. **Red de seguridad en D30.** Antes de reclamar el aviso, si otro cobro de
+   la misma cita está pagado o con «Sí, confirmo» / «Ahí estaré»
+   (`flow.confirmed: "yes"`), no hay aviso a ella ni recordatorio al cliente;
+   si está pagado, este cobro se cancela como en 2. No se reclama
+   (`flow.unconfirmed` queda sin escribir). Otra cita del mismo cliente se
+   avisa igual.
+
+4. **«Ya pagué» o una imagen.** Antes, una imagen del cliente se descartaba
+   en el decodificador de pacientes; si el número también era de una
+   operadora (la dueña probándose como cliente), recibía «Este WhatsApp
+   ahora es solo para tus pacientes…». Ahora, con cita abierta (gana el
+   cliente, como en D24), una imagen, un documento o un audio llega al flujo
+   como `{ kind: "media" }`. No se guarda ni el archivo, ni su id, ni el pie
+   de foto. Lo mismo pasa con un texto que dice que ya pagó (`claimsPaid`:
+   «ya pagué», «ya te pagué», «listo, pagado»…, por regex, sin modelo)
+   cuando ese texto no responde al paso (10 dígitos en «otro celular» siguen
+   su camino). Si el cobro sigue sin pagar (pasos `offer` a `waiting`, sin
+   invitación pendiente ni modo solo asistencia), se le contesta «Gracias.
+   En cuanto el banco confirme tu pago te aviso por aquí.» con los botones
+   del paso. Sale una vez cada 10 min por cobro (`claimPaidAck`,
+   `flow.paidClaimAt`). **Nunca cuenta como pago**: el cobro no cambia
+   (regla de oro). Sin cobro por pagar, una imagen no tiene respuesta y el
+   texto sigue como antes. Sin cita abierta, todo sigue igual (la operadora
+   recibe el aviso de la app).
+
+**Datos.** `flow.reminded` y `flow.confirmed` ya existían; `flow.paidClaimAt`
+(ISO) es nuevo. `confirmByPayment` y `claimPaidAck` son escrituras del
+worker: el api sigue sin escribir cobros (`readOnlyPayments` las bloquea).
+Sin índice ni permiso nuevo. `PatientInput` gana `{ kind: "media" }`.
+
+**Recortado.** Si la cita pagada se mueve y la hora nueva queda dentro de
+las 24 h del pago, tampoco sale el recordatorio de asistencia.
 
 ## Migrar teléfonos antes de encender API_V1
 

@@ -514,6 +514,13 @@ export {
   type OperatorRegistry,
 } from "./use-cases/operator-registry.js";
 export {
+  attendanceConfirmed,
+  cancelPaidSiblings,
+  paidInReminderWindow,
+  sameAppointment,
+  sameAppointmentCharges,
+} from "./use-cases/paid-appointment.js";
+export {
   canonicalWhatsAppPhone,
   normalizePhone,
   PANEL_IMPORT_LIMIT,
@@ -559,6 +566,7 @@ export {
   CODI_EXPIRED_GRACE_MS,
   CODI_NUDGE_AFTER_MS,
   CODI_WARN_BEFORE_MS,
+  claimsPaid,
   codiExpiredPrompt,
   codiWarning,
   decide,
@@ -570,10 +578,12 @@ export {
   MOVE_STALE_MS,
   moveAppointment,
   offerToPatient,
+  PAID_CLAIM_TEXT,
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
   type PatientUnreachable,
+  paidClaimReply,
   promptFor,
   releaseStaleMoves,
   sendConfirmation,
@@ -613,6 +623,7 @@ export { recordTestReply } from "./use-cases/record-test-reply.js";
 export {
   cancelReplacedCharges,
   replacedPlanChain,
+  retirableCharge,
 } from "./use-cases/replaced-plan.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 export {

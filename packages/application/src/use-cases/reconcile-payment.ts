@@ -1,6 +1,7 @@
 import { paymentMatches } from "@encorto/domain";
 import type { PaymentGateway } from "../ports/payment-gateway.js";
 import type { PaymentStore } from "../ports/payment-store.js";
+import { cancelPaidSiblings } from "./paid-appointment.js";
 
 /** Concilia un evento firmado pendiente; true si había trabajo. */
 export async function reconcilePayment(
@@ -25,8 +26,11 @@ export async function reconcilePayment(
       await store.eventResult(event.id, "review", now);
       return true;
     }
-    await store.settle(charge, event, now);
+    const settled = await store.settle(charge, event, now);
     await store.eventResult(event.id, "done", now);
+    // D36: pagar confirma la cita; los otros cobros sin pagar ni enviados
+    // de la misma cita se cancelan (nunca lanza: el pago ya quedó).
+    if (settled) await cancelPaidSiblings(store, charge);
   } catch {
     await store.eventResult(event.id, "retry", now);
   }

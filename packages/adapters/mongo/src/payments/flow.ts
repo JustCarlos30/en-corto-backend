@@ -32,6 +32,8 @@ export function flowOperations({
   | "moveByOperator"
   | "confirmations"
   | "claimConfirmation"
+  | "confirmByPayment"
+  | "claimPaidAck"
   | "receipts"
   | "movingFlows"
   | "codiNotices"
@@ -534,6 +536,50 @@ export function flowOperations({
       )
         .filter((c) => due(c.appointmentAt))
         .slice(0, 10);
+    },
+    async confirmByPayment(id) {
+      // D36: el pago fue la confirmación. No cambia el paso: si falta el
+      // comprobante (`waiting`), sigue saliendo.
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              status: "verified",
+              flow: { $type: "object" },
+              "flow.reminded": { $ne: true },
+            },
+            { $set: { "flow.reminded": true, "flow.confirmed": "yes" } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
+    },
+    async claimPaidAck(id, now) {
+      // D36: una respuesta por ráfaga (cada 10 min). Solo la marca; el cobro
+      // no cambia: un pago cuenta solo con el webhook firmado de pey.
+      return (
+        (
+          await charges.updateOne(
+            {
+              _id: key(id),
+              ...scope,
+              flow: { $type: "object" },
+              $or: [
+                { "flow.paidClaimAt": { $exists: false } },
+                {
+                  "flow.paidClaimAt": {
+                    $lte: new Date(now.getTime() - 600_000).toISOString(),
+                  },
+                },
+              ],
+            },
+            { $set: { "flow.paidClaimAt": now.toISOString() } },
+            options,
+          )
+        ).modifiedCount === 1
+      );
     },
     async claimConfirmation(id, now) {
       return (

@@ -346,3 +346,58 @@ describe("decodificador del paciente: wamid para el acuse", () => {
     ).toMatchObject({ phone: "5500001111", waMessageId: WAMID });
   });
 });
+
+describe("decodificador del paciente: archivos (D36)", () => {
+  const now = new Date(1797000000 * 1000);
+  const inbound = (message: Record<string, unknown>) =>
+    webhook("whatsapp.message.received", {
+      phone_number_id: "123456",
+      message: {
+        id: WAMID,
+        from: "5215500001111",
+        timestamp: "1797000000",
+        kapso: { direction: "inbound", origin: "cloud_api" },
+        ...message,
+      },
+      conversation: {
+        phone_number: "5215500001111",
+        phone_number_id: "123456",
+      },
+    });
+  const decode = (w: ReturnType<typeof inbound>) =>
+    createPatientDecoder({ secret, phoneNumberId: "123456", mode: "live" })(
+      w.raw,
+      w.headers,
+      now,
+    );
+
+  it("una imagen con pie de foto llega como archivo, sin id ni texto", () => {
+    const decoded = decode(
+      inbound({
+        type: "image",
+        image: { id: "media-123", caption: "Ya pague mira" },
+      }),
+    );
+    expect(decoded).toMatchObject({
+      phone: "5500001111",
+      input: { kind: "media" },
+    });
+    expect(JSON.stringify(decoded)).not.toContain("media-123");
+    expect(JSON.stringify(decoded)).not.toContain("Ya pague");
+  });
+
+  it("documento y audio también; un archivo sin id válido no", () => {
+    expect(
+      decode(inbound({ type: "document", document: { id: "doc-1" } }))?.input,
+    ).toEqual({ kind: "media" });
+    expect(
+      decode(inbound({ type: "audio", audio: { id: "aud-1" } }))?.input,
+    ).toEqual({ kind: "media" });
+    expect(
+      decode(inbound({ type: "image", image: { id: "../x" } })),
+    ).toBeNull();
+    expect(
+      decode(inbound({ type: "sticker", sticker: { id: "s1" } })),
+    ).toBeNull();
+  });
+});

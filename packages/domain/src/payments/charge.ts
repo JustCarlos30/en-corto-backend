@@ -101,6 +101,11 @@ export type PatientFlow = {
    * (D30) espera 30 min desde aquí (D35).
    */
   offeredAt?: string;
+  /**
+   * D36: última vez que se le contestó «En cuanto el banco confirme tu pago
+   * te aviso» a un «ya pagué» o a una imagen (una vez cada 10 min).
+   */
+  paidClaimAt?: string;
   /** Cita sin confirmar (D30): aviso a la profesional y recordatorio único. */
   unconfirmed?: UnconfirmedNotice;
   /**

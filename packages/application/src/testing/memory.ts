@@ -892,6 +892,25 @@ export function memoryPayments(
         .slice(0, 10)
         .map((c) => ({ ...c }));
     },
+    // Como Mongo (D36): una respuesta a «ya pagué» cada 10 min.
+    async claimPaidAck(id: string, now: Date) {
+      const c = charges.find((x) => x.id === id);
+      if (!c?.flow) return false;
+      const last = c.flow.paidClaimAt
+        ? Date.parse(c.flow.paidClaimAt)
+        : Number.NaN;
+      if (Number.isFinite(last) && now.getTime() - last < 600_000) return false;
+      c.flow = { ...c.flow, paidClaimAt: now.toISOString() };
+      return true;
+    },
+    // Como Mongo (D36): pagado y sin recordatorio; el paso no cambia.
+    async confirmByPayment(id: string) {
+      const c = charges.find((x) => x.id === id);
+      if (c?.status !== "verified" || !c.flow || c.flow.reminded === true)
+        return false;
+      c.flow = { ...c.flow, reminded: true, confirmed: "yes" };
+      return true;
+    },
     async attendance(id: string, value: Charge["attendance"]) {
       const c = charges.find((x) => x.id === id);
       if (!c) return false;
