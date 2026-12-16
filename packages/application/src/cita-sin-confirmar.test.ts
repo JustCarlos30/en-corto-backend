@@ -5,6 +5,7 @@ import {
   type AssistantDeps,
   type Charge,
   deliverUnconfirmedAlerts,
+  executeOperation,
   handlePatientMessage,
   type PatientFlowDeps,
   type PatientMessage,
@@ -13,6 +14,8 @@ import {
   remindedToday,
   runPlanSteps,
   saveUnconfirmedHabit,
+  UNCONFIRMED_CHOICES,
+  UNCONFIRMED_CHOICES_REMINDED,
   UNCONFIRMED_OFFER_TEXT,
   type UnconfirmedAlertDeps,
   unconfirmedHabit,
@@ -91,6 +94,8 @@ function setup(
     window?: "open" | "closed";
     template?: boolean;
     charge?: Partial<Charge>;
+    /** Último mensaje del cliente (ms); manda sobre `window`. */
+    inbound?: number;
   } = {},
 ) {
   let now = T0;
@@ -127,7 +132,11 @@ function setup(
     clinic: async () => "Consultorio Dra. López",
     window: {
       lastInbound: async () =>
-        o.window === "closed" ? new Date(now - 25 * HOUR) : new Date(now - MIN),
+        o.inbound !== undefined
+          ? new Date(o.inbound)
+          : o.window === "closed"
+            ? new Date(now - 25 * HOUR)
+            : new Date(now - MIN),
     },
     accounts,
     say: async (_op, text, push) => {
@@ -223,7 +232,7 @@ describe("aviso de cita sin confirmar", () => {
       // El mensaje del chat va sin push (ya lo manda el aviso).
       expect(s.pushes).toEqual([false]);
       expect(s.said).toEqual([
-        "⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un recordatorio por WhatsApp para que confirme.\n¿Le recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale», «libera el espacio» o «déjala así».",
+        "⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un recordatorio por WhatsApp para que confirme.\n¿Liberas el espacio o la dejas así? Respóndeme «libera el espacio» o «déjala así».",
       ]);
       expect(s.charge().flow?.unconfirmed).toEqual({
         appointmentAt: AT,
@@ -340,6 +349,8 @@ describe("aviso de cita sin confirmar", () => {
     );
     expect(s.charge().flow?.unconfirmed?.client).toBe("no_channel");
     expect(s.charge().flow?.unconfirmed?.remindedAt).toBeUndefined();
+    // Sin recordatorio, «recuérdale» sí es una opción (D35).
+    expect(s.said[0]?.endsWith(`\n${UNCONFIRMED_CHOICES}`)).toBe(true);
   });
 
   it("con la plantilla de hoy sale aunque la ventana esté cerrada", async () => {
@@ -453,7 +464,7 @@ describe("aviso de cita sin confirmar", () => {
     });
     expect(content).toMatchObject({
       title: "Cita sin confirmar",
-      body: "Valeria Ruiz no ha confirmado su cita de las 17:00. ¿Le recuerdo, liberas el espacio o la dejas así?",
+      body: "Valeria Ruiz no ha confirmado su cita de las 17:00. ¿Liberas el espacio o la dejas así?",
       data: { type: "patient.alert", kind: "appointment_unconfirmed" },
     });
     // Su mensaje en el chat llega por SSE, sin un segundo push.
@@ -467,6 +478,152 @@ describe("aviso de cita sin confirmar", () => {
         data: { messageId: "000000000001", role: "asistente", push: false },
       }),
     ).toBeNull();
+  });
+});
+
+describe("D35 · el aviso no se encima a una invitación recién entregada", () => {
+  /** Invitación entregada en `ms`. */
+  const deliveredAt = (ms: number): Partial<Charge> => ({
+    flow: {
+      step: "offer",
+      updatedAt: new Date(ms).toISOString(),
+      offeredAt: new Date(ms).toISOString(),
+    },
+  });
+
+  it("la cita de hoy aprobada 21 min antes: 20 s después no sale nada, ni después", async () => {
+    // Lo que pasó: aviso a 2 h, cita en 21 min, plantilla de hoy aprobada.
+    const sentAt = AT_MS - 21 * MIN;
+    const s = setup({
+      window: "closed",
+      template: true,
+      charge: deliveredAt(sentAt),
+    });
+    s.at(sentAt + 20_000);
+    expect(await s.tick()).toEqual({ offers: 0, alerts: 0, reminders: 0 });
+    expect(s.said).toEqual([]);
+    expect(s.notified).toEqual([]);
+    expect(s.templates).toEqual([]);
+    expect(s.sent).toEqual([]);
+    // Sin marca: no quedó como avisada.
+    expect(s.charge().flow?.unconfirmed).toBeUndefined();
+    // Los ciclos siguientes hasta la cita (nunca se cumplen los 30 min) y
+    // después: nada.
+    for (const t of [
+      AT_MS - 10 * MIN,
+      AT_MS - MIN,
+      AT_MS + MIN,
+      sentAt + 31 * MIN,
+    ]) {
+      s.at(t);
+      await s.tick();
+    }
+    expect(s.said).toEqual([]);
+    expect(s.notified).toEqual([]);
+    expect(s.templates).toEqual([]);
+    expect(s.charge().flow?.unconfirmed).toBeUndefined();
+  });
+
+  it("espera los 30 min y luego avisa una vez, con un solo recordatorio", async () => {
+    const sentAt = AT_MS - 2 * HOUR;
+    const s = setup({
+      window: "closed",
+      template: true,
+      charge: deliveredAt(sentAt),
+    });
+    s.at(sentAt + 20_000);
+    await s.tick();
+    s.at(sentAt + 29 * MIN);
+    await s.tick();
+    expect(s.notified).toEqual([]);
+    expect(s.templates).toEqual([]);
+    s.at(sentAt + 30 * MIN);
+    expect(await s.tick()).toEqual({ offers: 0, alerts: 1, reminders: 1 });
+    expect(s.templates).toHaveLength(1);
+    expect(s.notified).toHaveLength(1);
+    expect(s.said).toEqual([
+      `⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un recordatorio por WhatsApp para que confirme.\n${UNCONFIRMED_CHOICES_REMINDED}`,
+    ]);
+    // Ya le llegó un recordatorio: no se le ofrece «recuérdale».
+    expect(s.said[0]).not.toContain("recuérdale");
+    expect(s.charge().flow?.unconfirmed?.client).toBe("template");
+    s.at(sentAt + 60 * MIN);
+    await s.tick();
+    expect(s.templates).toHaveLength(1);
+    expect(s.said).toHaveLength(1);
+  });
+
+  it("invitación de hace más de 30 min y sin respuesta: el recordatorio sale", async () => {
+    const s = setup({
+      // Escribió antes de la invitación (ventana abierta), no después.
+      inbound: AT_MS - 4 * HOUR,
+      charge: deliveredAt(AT_MS - 3 * HOUR),
+    });
+    s.at(AT_MS - 2 * HOUR);
+    expect(await s.tick()).toEqual({ offers: 0, alerts: 1, reminders: 1 });
+    expect(s.sent).toHaveLength(1);
+    expect(s.charge().flow?.unconfirmed?.client).toBe("window");
+  });
+
+  it("si ya contestó después de la invitación: a ella sí, al cliente no, y no se reintenta", async () => {
+    const s = setup({
+      inbound: AT_MS - 150 * MIN,
+      charge: deliveredAt(AT_MS - 3 * HOUR),
+    });
+    s.at(AT_MS - 2 * HOUR);
+    expect(await s.tick()).toEqual({ offers: 0, alerts: 1, reminders: 0 });
+    expect(s.sent).toEqual([]);
+    expect(s.templates).toEqual([]);
+    expect(s.notified).toHaveLength(1);
+    expect(s.said[0]).toContain("ya contestó después de su invitación");
+    expect(s.said[0]?.endsWith(`\n${UNCONFIRMED_CHOICES}`)).toBe(true);
+    expect(s.charge().flow?.unconfirmed).toEqual({
+      appointmentAt: AT,
+      alertedAt: new Date(AT_MS - 2 * HOUR).toISOString(),
+      client: "client_replied",
+    });
+    s.at(AT_MS - HOUR);
+    s.restart();
+    await s.tick();
+    expect(s.sent).toEqual([]);
+    expect(s.notified).toHaveLength(1);
+  });
+
+  it("aprobar la cita deja la hora en que le llegó la invitación", async () => {
+    const draft = (): Charge => {
+      const { flow: _flow, ...c } = offered({
+        status: "draft",
+        draftExpiresAt: new Date(AT_MS).toISOString(),
+      });
+      return c;
+    };
+    const now = new Date(AT_MS - 21 * MIN);
+    const store = memoryPayments([patient], [draft()]);
+    await executeOperation({
+      operation: { kind: "approve", ids: ["abcdef0123456789"] },
+      task: { id: "t", operatorId: "op", command: "operacion", grantId: "g" },
+      store,
+      gateway: { create: vi.fn(), get: vi.fn() } as never,
+      allowed: async () => true,
+      now: () => now,
+      simulated: false,
+      offer: async () => true,
+    });
+    expect(store.charges[0]?.flow?.offeredAt).toBe(now.toISOString());
+    // Si no salió (queda pendiente), no hay hora de entrega.
+    const pending = memoryPayments([patient], [draft()]);
+    await executeOperation({
+      operation: { kind: "approve", ids: ["abcdef0123456789"] },
+      task: { id: "t", operatorId: "op", command: "operacion", grantId: "g" },
+      store: pending,
+      gateway: { create: vi.fn(), get: vi.fn() } as never,
+      allowed: async () => true,
+      now: () => now,
+      simulated: false,
+      offer: async () => ({ reason: "ventana cerrada" }),
+    });
+    expect(pending.charges[0]?.flow?.offeredAt).toBeUndefined();
+    expect(pending.charges[0]?.flow?.offerPending).toBe(true);
   });
 });
 
@@ -637,6 +794,10 @@ describe("respuestas de la profesional (sin modelo)", () => {
     await runPlanSteps({ ...c.deps(), offer }, steps);
     expect(offer).toHaveBeenCalledTimes(1);
     expect(c.store.charges[0]?.flow?.reofferedAt).toBe(
+      new Date(AT_MS - 2 * HOUR + 5 * MIN).toISOString(),
+    );
+    // También cuenta como invitación entregada (D35).
+    expect(c.store.charges[0]?.flow?.offeredAt).toBe(
       new Date(AT_MS - 2 * HOUR + 5 * MIN).toISOString(),
     );
   });

@@ -42,6 +42,7 @@ export function flowOperations({
   | "unconfirmedDue"
   | "claimUnconfirmed"
   | "markReoffered"
+  | "markOffered"
 > {
   return {
     async offer(id, operatorId, now, offerOptions) {
@@ -485,6 +486,17 @@ export function flowOperations({
             options,
           )
         ).modifiedCount === 1
+      );
+    },
+    async markOffered(id, now) {
+      return (
+        (
+          await charges.updateOne(
+            { _id: key(id), ...scope, status: "offered", "flow.step": "offer" },
+            { $set: { "flow.offeredAt": now.toISOString() } },
+            options,
+          )
+        ).matchedCount === 1
       );
     },
     async movingFlows() {

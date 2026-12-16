@@ -2,7 +2,8 @@
 // por cuenta, avisarle cuando una cita siga sin confirmar 1, 2 o 3 horas
 // antes. Si lo activa, el worker, una vez por cita:
 //   1. le manda al cliente UN recordatorio (plantilla de hoy → ventana de
-//      24 h → nada), salvo que hoy ya haya recibido otro de esa cita;
+//      24 h → nada), salvo que hoy ya haya recibido otro de esa cita o que
+//      ya haya contestado después de la invitación (D35);
 //   2. le avisa a ella en la app (`patient.alert` `appointment_unconfirmed`)
 //      y le escribe en el chat con las opciones: recordarle, liberar el
 //      espacio o dejarla así. Lo que elija pasa por un plan con aprobación.
@@ -11,6 +12,10 @@
 // recibió (o tiene pendiente) la invitación y no ha tocado «Confirmar y
 // apartar» ni «Necesito cambiar». Pagar, empezar a pagar, pedir cambio,
 // cancelar o mover la cita lo saca de ahí.
+//
+// D35: nada de esto sale si la invitación le llegó hace menos de 30 min
+// (`flow.offeredAt`): ni aviso a ella ni recordatorio al cliente. Se vuelve a
+// revisar en los ciclos siguientes; si la cita llega antes, no se avisa.
 import type { Charge, UnconfirmedNotice } from "@encorto/domain";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type {
@@ -29,6 +34,8 @@ import {
 } from "./patient-flow.js";
 
 const HOUR = 3_600_000;
+/** D35: el aviso espera esto desde que le llegó la invitación. */
+export const UNCONFIRMED_OFFER_GRACE_MS = 30 * 60_000;
 /** «Sí, avísame» sin decir cuántas horas. */
 export const UNCONFIRMED_DEFAULT_HOURS = 2;
 export const UNCONFIRMED_HOURS: readonly UnconfirmedAlertHours[] = [0, 1, 2, 3];
@@ -76,6 +83,21 @@ export function remindedToday(c: Charge, now: Date): boolean {
   });
 }
 
+/**
+ * Última vez que le llegó la invitación (`flow.offeredAt`, D35). NaN si no
+ * hay registro (cobros de antes de D35: se avisa como antes).
+ */
+export function offerDeliveredAt(c: Charge): number {
+  const at = c.flow?.offeredAt;
+  return at ? Date.parse(at) : Number.NaN;
+}
+
+/** ¿La invitación le llegó hace menos de 30 min? (D35). */
+export function offerIsFresh(c: Charge, now: Date): boolean {
+  const at = offerDeliveredAt(c);
+  return Number.isFinite(at) && now.getTime() - at < UNCONFIRMED_OFFER_GRACE_MS;
+}
+
 /** El recordatorio libre (ventana abierta); mismos botones que la plantilla. */
 export function unconfirmedReminder(
   c: Charge,
@@ -114,17 +136,27 @@ function clientLine(client: ClientPlan, delivered: boolean): string {
       return "No le escribí: no tiene permiso para mensajes.";
     case "offer_pending":
       return "Su invitación todavía no le llega: sale en cuanto te escriba al WhatsApp del negocio.";
+    case "client_replied":
+      return "No le escribí otra vez: ya contestó después de su invitación, pero no confirmó.";
   }
 }
 
-/** Lo que el equipo le escribe a ella en el chat cuando avisa (D30). */
+/** Las opciones cuando el recordatorio ya le llegó: no se ofrece otro (D35). */
+export const UNCONFIRMED_CHOICES_REMINDED =
+  "¿Liberas el espacio o la dejas así? Respóndeme «libera el espacio» o «déjala así».";
+/** Las opciones cuando no le llegó ningún recordatorio. */
+export const UNCONFIRMED_CHOICES =
+  "¿Le recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale», «libera el espacio» o «déjala así».";
+
+/** Lo que el equipo le escribe a ella en el chat cuando avisa (D30, D35). */
 export function unconfirmedChatText(
   c: Charge,
   now: Date,
   client: ClientPlan,
   delivered: boolean,
 ): string {
-  return `⏰ ${c.patient.alias} no ha confirmado su cita ${whenText(c, now)}. ${clientLine(client, delivered)}\n¿Le recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale», «libera el espacio» o «déjala así».`;
+  const reminded = delivered && (client === "template" || client === "window");
+  return `⏰ ${c.patient.alias} no ha confirmado su cita ${whenText(c, now)}. ${clientLine(client, delivered)}\n${reminded ? UNCONFIRMED_CHOICES_REMINDED : UNCONFIRMED_CHOICES}`;
 }
 
 export type UnconfirmedAlertDeps = Pick<
@@ -144,6 +176,21 @@ export type UnconfirmedAlertDeps = Pick<
   notify?: (c: Charge) => Promise<void>;
 };
 
+/**
+ * ¿El cliente escribió al WhatsApp del negocio después de que le llegó la
+ * invitación? Se lee del último mensaje entrante de su teléfono (la ventana
+ * de 24 h): sus mensajes van a su cita abierta. Sin registro: false.
+ */
+async function repliedAfterOffer(
+  d: Pick<UnconfirmedAlertDeps, "window">,
+  c: Charge,
+): Promise<boolean> {
+  const offered = offerDeliveredAt(c);
+  if (!Number.isFinite(offered) || !d.window) return false;
+  const last = await d.window.lastInbound(c.patient.phone).catch(() => null);
+  return Boolean(last && last.getTime() > offered);
+}
+
 /** Por dónde (o por qué no) le escribimos al cliente. */
 async function planClient(
   d: UnconfirmedAlertDeps,
@@ -157,6 +204,10 @@ async function planClient(
   if (c.flow?.offerPending) return { client: "offer_pending", template: false };
   if (remindedToday(c, now))
     return { client: "already_reminded", template: false };
+  // Ya escribió (texto o botón) después de recibir la invitación (D35): no
+  // se le encima un «sigue sin confirmar»; ella decide.
+  if (await repliedAfterOffer(d, c))
+    return { client: "client_replied", template: false };
   // La plantilla dice «de hoy a las»: solo para citas de hoy (D25).
   const template =
     appointmentDay(c.appointmentAt, now) === "today" &&
@@ -222,6 +273,9 @@ export async function deliverUnconfirmedAlerts(
     }
     if (hours === 0 || t < at - hours * HOUR) continue;
     if (c.flow.unconfirmed?.appointmentAt === c.appointmentAt) continue;
+    // D35: invitación recién entregada: todavía no (sin reclamo; se revisa
+    // en el siguiente ciclo, y si la cita llega antes no se avisa).
+    if (offerIsFresh(c, now)) continue;
     const plan = await planClient(d, c, now);
     const sending = plan.client === "template" || plan.client === "window";
     const stamp = now.toISOString();
