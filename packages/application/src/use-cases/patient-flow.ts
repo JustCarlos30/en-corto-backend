@@ -386,6 +386,9 @@ export function decide(c: Charge, input: PatientInput): FlowDecision {
           change: { step: "waiting", payMethod: "qr" },
           action: { kind: "pay" },
         };
+      // D33: tras un push rechazado se ofrece «Usar otro número» aquí.
+      if (button === B.telOtro)
+        return { change: { step: "other_phone" }, action: { kind: "none" } };
       return keep;
     case "phone":
       if (button === B.telSi)
@@ -724,6 +727,15 @@ export async function deliverPendingOffers(
       (a, b) => Date.parse(a.appointmentAt) - Date.parse(b.appointmentAt),
     )) {
       if (!(await d.store.markOfferPending(c.id, false, now))) continue;
+      // Se canceló entre la lectura y el reclamo (p. ej. la corrigió otro
+      // plan, D32): una invitación de un cobro cancelado nunca sale.
+      const fresh = await d.store.get(c.id).catch(() => null);
+      if (
+        fresh?.status !== "offered" ||
+        fresh.attendance === "cancelled" ||
+        fresh.flow?.step !== "offer"
+      )
+        continue;
       const key = offerKey(c);
       if (delivered.has(key)) continue;
       delivered.add(key);
@@ -967,10 +979,32 @@ async function sendCodi(
     });
     return;
   }
+  // D33: pey rechazó el push (típicamente ese celular no tiene CoDi). No hay
+  // solicitud en pey, así que el MISMO cobro se reabre para pagar con QR u
+  // otro celular, dentro del tope de reintentos. La profesional se entera
+  // igual (`payment_failed`).
+  const reopened = await d.store
+    .reopenRejectedCodi?.(charge.id, d.now())
+    .catch(() => null);
+  await tell(d, charge, "payment_failed");
+  if (reopened) {
+    await reply(rejectedPushPrompt(charge));
+    return;
+  }
   await reply({
     text: `No pude mandarte el cobro. ${clinic} te contactará.`,
   });
-  await tell(d, charge, "payment_failed");
+}
+
+/** D33: el push no llegó a ese número; seguir con QR u otro celular. */
+export function rejectedPushPrompt(c: Charge): PatientMessage {
+  return {
+    text: `No pude mandarte el cobro CoDi al *${maskPhone(c.payPhone ?? c.patient.phone)}*: ese número no lo recibió (puede que no tenga CoDi activado). No se te cobró nada. ¿Cómo quieres seguir?`,
+    buttons: [
+      { id: B.qr, title: "Código QR" },
+      { id: B.telOtro, title: "Usar otro número" },
+    ],
+  };
 }
 
 /**

@@ -385,6 +385,7 @@ export async function runQueuedPlan(
       allowed: async () => d.hasOperator(execution.operatorId),
     },
     execution.steps,
+    { planId: execution.planId },
   );
   // Lo que no corrió (operadora dada de baja a medio plan) queda como fallido.
   for (const step of execution.steps)

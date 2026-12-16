@@ -11,6 +11,12 @@ export type {
   PaymentStatus,
   UnconfirmedNotice,
 } from "./payments/charge.js";
+export {
+  DAY_TALLY_EXCLUDED,
+  type DayTally,
+  dayTallyCounts,
+  mexicoDay,
+} from "./payments/day-tally.js";
 export type { PaymentEvent, PaymentTransaction } from "./payments/event.js";
 export { paymentMatches } from "./payments/match.js";
 export { formatPesos, moneyMinor } from "./payments/money.js";

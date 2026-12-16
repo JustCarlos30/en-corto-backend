@@ -4,7 +4,6 @@ import {
   createPushDelivery,
   type DeviceStore,
   type EventOutbox,
-  formatPesos,
   type PaymentEvents,
   type PushSender,
   type YaCayoTemplate,
@@ -39,14 +38,32 @@ export function createYaCayoTemplate(options: {
     name: template.name,
     language: template.language,
   });
-  return async (operatorId, charge) => {
+  return async (operatorId, charge, tally) => {
     const phone = await options.phoneOf(operatorId).catch(() => undefined);
     if (!phone) return "failed";
+    // D34: las 4 variables de `pago_confirmado`; el conteo lo hace el store
+    // de cobros del consultorio (`dayTally`), no aquí.
     return send(phone, {
       alias: charge.patient.alias,
-      amount: `$${formatPesos(charge.amountMinor)}`,
+      amount: templateAmount(charge.amountMinor),
+      confirmed: tally.confirmed,
+      total: tally.total,
     });
   };
+}
+
+const wholePesos = new Intl.NumberFormat("es-MX", {
+  maximumFractionDigits: 0,
+});
+const centPesos = new Intl.NumberFormat("es-MX", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+/** Importe para la plantilla: «$550», «$1,200» o «$550.50» (con centavos). */
+export function templateAmount(amountMinor: number): string {
+  return amountMinor % 100 === 0
+    ? `$${wholePesos.format(amountMinor / 100)}`
+    : `$${centPesos.format(amountMinor / 100)}`;
 }
 
 /**

@@ -25,4 +25,4 @@ export {
   InvalidImageError,
   whatsappImage,
 } from "./whatsapp-image.js";
-export { createKapsoYaCayoSender } from "./ya-cayo.js";
+export { createKapsoYaCayoSender, type YaCayoParams } from "./ya-cayo.js";

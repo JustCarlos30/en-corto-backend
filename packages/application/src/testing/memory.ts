@@ -1,12 +1,13 @@
 // Fakes en memoria de los puertos de la API v1, solo para pruebas. Imitan el
 // contrato (rotación con revocación de familia, cursor creciente), no Mongo.
 import { randomUUID } from "node:crypto";
-import type {
-  AppEvent,
-  AppSession,
-  Charge,
-  ChatMessage,
-  Patient,
+import {
+  type AppEvent,
+  type AppSession,
+  type Charge,
+  type ChatMessage,
+  dayTallyCounts,
+  type Patient,
 } from "@encorto/domain";
 import type { AppChatQueue, AppChatTask } from "../ports/app-chat-queue.js";
 import { appChatTaskId } from "../ports/app-chat-queue.js";
@@ -300,7 +301,8 @@ export function memoryAssistantStore(): AssistantStore & {
   return {
     plans,
     async savePlan(plan) {
-      const at = new Date().toISOString();
+      // Como Mongo: el reemplazado guarda la hora del plan que lo reemplazó.
+      const at = plan.createdAt;
       const move = (p: { source?: string; steps: PlanRecord["steps"] }) =>
         p.source === "patient"
           ? p.steps.find((s) => s.kind === "move")
@@ -730,6 +732,29 @@ export function memoryPayments(
       delete c.codiId;
       return structuredClone(c);
     },
+    // Como Mongo (D33): push rechazado → el cliente elige QR u otro celular.
+    async reopenRejectedCodi(id: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id &&
+          x.status === "rejected" &&
+          x.flow?.step === "waiting" &&
+          x.payMethod !== "qr" &&
+          !x.transactionId &&
+          !x.codiId &&
+          (x.flow.codi?.retries ?? 0) < 2,
+      );
+      if (!c?.flow) return null;
+      c.status = "offered";
+      c.flow = {
+        ...c.flow,
+        step: "method",
+        updatedAt: now.toISOString(),
+        codi: { retries: (c.flow.codi?.retries ?? 0) + 1 },
+      };
+      delete c.expiresAt;
+      return structuredClone(c);
+    },
     // Como Mongo (D30): invitaciones sin contestar de las próximas 24 h.
     async unconfirmedDue(now: Date) {
       const t = now.getTime();
@@ -863,6 +888,10 @@ export function memoryPayments(
       if (!c) return false;
       c.attendance = value;
       return true;
+    },
+    // Como Mongo (D34): «Van X de N» de los cobros con cita hoy en CDMX.
+    async dayTally(now: Date) {
+      return dayTallyCounts(charges, now);
     },
   };
   return new Proxy(store, {

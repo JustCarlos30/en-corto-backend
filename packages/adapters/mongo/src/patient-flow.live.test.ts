@@ -476,6 +476,43 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     expect((await s.get(id))?.status).toBe("pending");
   });
 
+  it("D33: push rechazado → el mismo cobro vuelve a «método», una vez por intento y con tope", async () => {
+    const s = await store();
+    if (!s || !mongo) throw new Error();
+    const id = `f${Date.now().toString(16).padStart(15, "0")}`.slice(0, 16);
+    await s.draft(draft(id, "5500000031"));
+    await s.offer(id, "op", now);
+    const reject = async () => {
+      await s.advanceFlow(
+        id,
+        (await s.get(id))?.flow?.step ?? "offer",
+        { step: "waiting", payMethod: "push", payPhone: "5500000031" },
+        now,
+      );
+      await s.startPayment(id, now);
+      await s.creationResult(id, { status: "rejected" }, now);
+    };
+    // Sin rechazo no aplica.
+    expect(await s.reopenRejectedCodi?.(id, now)).toBeNull();
+    await reject();
+    const reopened = await s.reopenRejectedCodi?.(id, now);
+    expect(reopened).toMatchObject({
+      status: "offered",
+      flow: { step: "method", codi: { retries: 1 } },
+    });
+    expect(reopened?.expiresAt).toBeUndefined();
+    // Reclamo único.
+    expect(await s.reopenRejectedCodi?.(id, now)).toBeNull();
+    await reject();
+    expect((await s.reopenRejectedCodi?.(id, now))?.flow?.codi).toEqual({
+      retries: 2,
+    });
+    // Tope: el tercer rechazo ya no se reabre.
+    await reject();
+    expect(await s.reopenRejectedCodi?.(id, now)).toBeNull();
+    expect((await s.get(id))?.status).toBe("rejected");
+  });
+
   it("D29: reagendar un cobro CoDi ya creado sigue esperando ese cobro (no vuelve a la oferta)", async () => {
     const s = await store();
     if (!s || !mongo) throw new Error();

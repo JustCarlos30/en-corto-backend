@@ -1,6 +1,7 @@
 import type {
   Attendance,
   Charge,
+  DayTally,
   FlowStep,
   Patient,
   PatientFlow,
@@ -93,6 +94,15 @@ export interface PaymentStore {
     expiresAt: string,
     now: Date,
   ): Promise<Charge | null>;
+  /**
+   * D33: pey rechazó el push (p. ej. el celular no tiene CoDi), así que no
+   * hay solicitud en pey. El MISMO cobro vuelve a `offered` en el paso
+   * `method` para que el cliente elija QR u otro celular, con
+   * `flow.codi.retries` + 1 (mismo tope de 2 que «Mandar otro código»). Solo
+   * un push `rejected` en `waiting` sin `transactionId` ni `codiId`. null si
+   * ya no aplica (reclamo único).
+   */
+  reopenRejectedCodi?(id: string, now: Date): Promise<Charge | null>;
   /**
    * D30: cobros `offered` en el paso `offer`, sin cancelar, con la cita en
    * las próximas 24 h (más próxima primero, hasta 50). Opcional: sin él no
@@ -188,6 +198,13 @@ export interface PaymentStore {
     id: string,
     status: "accepted" | "unknown" | "pending" | "queued",
   ): Promise<void>;
+  /**
+   * D34: cobros del consultorio con cita HOY en la hora del centro de México
+   * (`now`): cuántos ya confirmó el banco (`verified`) y cuántos hay en total
+   * sin contar cancelados, vencidos ni borradores (`dayTallyCounts`). Para
+   * «Van X de N» del «¡Ya cayó!» por plantilla. Opcional.
+   */
+  dayTally?(now: Date): Promise<DayTally>;
   scheduleReminder(id: string, at: string): Promise<boolean>;
   reminders(now: Date): Promise<Charge[]>;
   claimReminder(id: string, now: Date): Promise<boolean>;

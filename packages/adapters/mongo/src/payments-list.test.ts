@@ -77,4 +77,46 @@ describe.skipIf(!uri)("payment store list against real Mongo", () => {
       ),
     ).toEqual(["a000000000000003", "a000000000000001"]);
   });
+  it("D34: «Van X de N» cuenta los cobros con cita hoy en CDMX, solo de su consultorio", async () => {
+    const store = await openPaymentStore(db, { businessId: "t", mode: "live" });
+    const other = await openPaymentStore(db, {
+      businessId: "t2",
+      mode: "live",
+    });
+    // now = 12:00 del 14 en CDMX.
+    await store.draft(
+      charge("c000000000000001", "2026-12-14T09:00:00-06:00", "verified"),
+    );
+    await store.draft(
+      charge("c000000000000002", "2026-12-14T13:00:00-06:00", "verified"),
+    );
+    await store.draft(
+      charge("c000000000000003", "2026-12-14T17:00:00-06:00", "offered"),
+    );
+    // 23:30 del 14 en CDMX, escrito en UTC (ya es 15): cuenta como hoy.
+    await store.draft(
+      charge("c000000000000004", "2026-12-15T05:30:00.000Z", "pending"),
+    );
+    // Cancelado, vencido y borrador de hoy: no cuentan.
+    await store.draft(
+      charge("c000000000000005", "2026-12-14T10:00:00-06:00", "cancelled"),
+    );
+    await store.draft(
+      charge("c000000000000006", "2026-12-14T11:00:00-06:00", "expired"),
+    );
+    await store.draft(charge("c000000000000007", "2026-12-14T12:00:00-06:00"));
+    // Ayer y mañana en CDMX: no cuentan.
+    await store.draft(
+      charge("c000000000000008", "2026-12-13T23:00:00-06:00", "verified"),
+    );
+    await store.draft(
+      charge("c000000000000009", "2026-12-15T00:30:00-06:00", "verified"),
+    );
+    // Otro consultorio: no cuenta.
+    await other.draft(
+      charge("d000000000000001", "2026-12-14T09:00:00-06:00", "verified"),
+    );
+    expect(await store.dayTally?.(now)).toEqual({ confirmed: 2, total: 4 });
+    expect(await other.dayTally?.(now)).toEqual({ confirmed: 1, total: 1 });
+  });
 });

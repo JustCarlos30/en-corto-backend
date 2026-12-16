@@ -1,15 +1,17 @@
 import {
+  type Charge,
   DEFAULT_NOTIFICATION_PREFERENCES,
   type DeviceStore,
   memoryEventOutbox,
   type PushSender,
 } from "@encorto/application";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createPreviewPushSender,
   createPushStep,
   createYaCayoTemplate,
   paymentNoticePorts,
+  templateAmount,
 } from "./notifications.js";
 
 const t0 = new Date("2026-12-14T18:00:00Z");
@@ -142,5 +144,53 @@ describe("composición de push y «¡Ya cayó!» del worker", () => {
       ["a", "ok"],
       ["b", "ok"],
     ]);
+  });
+});
+
+describe("D34 · «¡Ya cayó!» con `pago_confirmado` (4 variables)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("importe sin centavos de más y el conteo del día como {{3}} y {{4}}", async () => {
+    const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const template = createYaCayoTemplate({
+      config: {
+        pollMs: 2000,
+        yaCayoTemplate: { name: "pago_confirmado", language: "es_MX" },
+      },
+      mode: "live",
+      apiKey: "k",
+      phoneNumberId: "123",
+      phoneOf: async () => "5215511112222",
+    });
+    if (!template) throw new Error();
+    const charge = {
+      id: "c1",
+      operatorId: "op-1",
+      patient: { alias: "Ana", phone: "5512345678" },
+      amountMinor: 55_000,
+    } as Charge;
+    expect(await template("op-1", charge, { confirmed: 3, total: 5 })).toBe(
+      "accepted",
+    );
+    const body = JSON.parse(
+      String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(body.template.name).toBe("pago_confirmado");
+    expect(body.template.components[0].parameters).toEqual([
+      { type: "text", text: "Ana" },
+      { type: "text", text: "$550" },
+      { type: "text", text: "3" },
+      { type: "text", text: "5" },
+    ]);
+    // Nunca el teléfono del paciente.
+    expect(JSON.stringify(body)).not.toContain("5512345678");
+  });
+
+  it("formato del importe", () => {
+    expect(templateAmount(55_000)).toBe("$550");
+    expect(templateAmount(120_000)).toBe("$1,200");
+    expect(templateAmount(55_050)).toBe("$550.50");
+    expect(templateAmount(1)).toBe("$0.01");
   });
 });

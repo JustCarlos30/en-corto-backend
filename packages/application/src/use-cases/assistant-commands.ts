@@ -13,6 +13,7 @@ import type { AssistantDeps } from "./assistant-skills.js";
 import { depositHabit } from "./business-facts.js";
 import { stepNumber } from "./conversation.js";
 import { appointmentPast, pastAppointmentText } from "./past-appointment.js";
+import { cancelReplacedCharges } from "./replaced-plan.js";
 import { unconfirmedHabit } from "./unconfirmed-alerts.js";
 
 /** Comandos del asistente que la operadora escribe directamente. */
@@ -67,7 +68,12 @@ export async function executeAssistantOperation(
         return d.converse(op.text);
       if (steps.length === 0)
         return "No hay un plan vigente con esos pasos pendientes. Pide uno nuevo.";
-      const results = await runPlanSteps(d, steps);
+      const planId = await approvedPlanId(d, steps);
+      const results = await runPlanSteps(
+        d,
+        steps,
+        planId ? { planId } : undefined,
+      );
       // El historial del plan (GET /v1/plans) no debe tumbar la respuesta.
       await d.assistant
         .recordPlanResults(d.task.operatorId, results)
@@ -89,13 +95,36 @@ const failed = (text: string) =>
   text.startsWith("📅 El calendario ya no está conectado");
 
 /**
+ * Plan al que pertenecen los pasos recién reclamados con un «Sí» (el más
+ * reciente de la operadora con esos pasos aprobados), o undefined.
+ */
+async function approvedPlanId(
+  d: Pick<AssistantDeps, "assistant" | "task" | "now">,
+  steps: readonly PlanStep[],
+): Promise<string | undefined> {
+  const ns = steps.map((s) => s.n);
+  const recent = await Promise.resolve()
+    .then(() =>
+      d.assistant.listPlans(d.task.operatorId, { limit: 10 }, d.now()),
+    )
+    .catch(() => []);
+  return recent.find(
+    (p) => p.source !== "patient" && ns.every((n) => p.approved.includes(n)),
+  )?.id;
+}
+
+/**
  * Ejecuta pasos ya reclamados de un plan aprobado, en orden. Es lo que hace el
  * «Sí» de WhatsApp y lo mismo que corre el worker para una aprobación desde la
  * app. Si la sesión vence, para y no devuelve los pasos que faltaban.
+ *
+ * Con `plan`, un cobro que queda vivo cancela el que dejó vivo para el mismo
+ * paciente el plan que este corrigió (D32) y lo dice en el mismo resultado.
  */
 export async function runPlanSteps(
   d: Omit<AssistantDeps, "sources" | "connect">,
   steps: readonly PlanStep[],
+  plan?: { planId: string },
 ): Promise<PlanStepResult[]> {
   const run = (operation: Operation) =>
     executeOperation({
@@ -114,18 +143,26 @@ export async function runPlanSteps(
   for (const step of steps) {
     if (!(await d.allowed())) break;
     let result: string;
+    /** Cobro que creó o aprobó este paso (D32). */
+    let chargeId: string | undefined;
     if (step.kind === "charge") {
       // Una cita que ya pasó y que ella no confirmó no se cobra (D27): nada
       // le llega al cliente. El borrador vence solo.
       const draft = await d.store.get(step.chargeId).catch(() => null);
-      result =
-        draft && !step.pastOk && appointmentPast(draft.appointmentAt, d.now())
-          ? pastAppointmentText(
-              draft.patient.alias,
-              draft.appointmentAt,
-              d.now(),
-            )
-          : await run({ kind: "approve", ids: [step.chargeId] });
+      if (
+        draft &&
+        !step.pastOk &&
+        appointmentPast(draft.appointmentAt, d.now())
+      )
+        result = pastAppointmentText(
+          draft.patient.alias,
+          draft.appointmentAt,
+          d.now(),
+        );
+      else {
+        result = await run({ kind: "approve", ids: [step.chargeId] });
+        chargeId = step.chargeId;
+      }
     } else if (
       step.kind === "chargeNew" &&
       !step.entry.pastOk &&
@@ -155,6 +192,7 @@ export async function runPlanSteps(
               kind: "approve",
               ids: prepared.charges.map((c) => c.id),
             });
+      if (!("error" in prepared)) chargeId = prepared.charges[0]?.id;
     } else if (step.kind === "cancel")
       result = await run({ kind: "cancel", ids: [step.chargeId] });
     else if (step.kind === "remind")
@@ -208,13 +246,46 @@ export async function runPlanSteps(
         result =
           `${result} ${await d.setUnconfirmedAlert(hours, d.task.operatorId)}`.trim();
     }
+    const state = failed(result) ? "failed" : "done";
+    // Aunque la invitación quede pendiente (resultado con ⚠️), el cobro
+    // nuevo ya está vivo: lo decide su estado (`withReplacedCancelled`).
+    if (chargeId && plan)
+      result = await withReplacedCancelled(d, plan.planId, chargeId, result);
     results.push({
       n: step.n,
-      state: failed(result) ? "failed" : "done",
+      state,
       result,
+      ...(chargeId ? { chargeId } : {}),
     });
   }
   return results;
+}
+
+/** Estados del cobro nuevo que sí reemplazan al anterior (D32). */
+const KEPT_ALIVE = new Set(["offered", "sending", "pending", "unknown"]);
+
+/**
+ * D32: si el cobro de este paso quedó vivo (no fue el reintento de una cita
+ * que ya tenía cobro, D24), cancela el que dejó el plan corregido para el
+ * mismo paciente y lo agrega al resultado en una línea corta.
+ */
+async function withReplacedCancelled(
+  d: Pick<AssistantDeps, "assistant" | "store" | "task" | "now">,
+  planId: string,
+  chargeId: string,
+  result: string,
+): Promise<string> {
+  const kept = await d.store.get(chargeId).catch(() => null);
+  if (!kept || !KEPT_ALIVE.has(kept.status)) return result;
+  const lines = await cancelReplacedCharges({
+    assistant: d.assistant,
+    store: d.store,
+    operatorId: d.task.operatorId,
+    planId,
+    kept,
+    now: d.now(),
+  });
+  return lines.length > 0 ? `${result}\n${lines.join("\n")}` : result;
 }
 
 async function saveMemory(
