@@ -8,9 +8,9 @@ que falta está abajo.
 
 **Requisito de despliegue.** Sin `API_V1=on` la operadora no tiene ninguna vía:
 ni `/v1`, ni avisos por push/SSE (no hay outbox), ni panel, ni chat por
-WhatsApp. Antes de desplegar estas imágenes, producción necesita `API_V1=on`,
-la migración de teléfonos (`pnpm migrate:phones`, D12) y el dashboard
-publicado en `/app/`.
+WhatsApp. Producción ya corre con `API_V1=on`; cualquier despliegue nuevo con
+operadoras la necesita, junto con la migración de teléfonos
+(`pnpm migrate:phones`, D12) y el dashboard publicado en `/app/`.
 
 ## Lo que queda de WhatsApp para la operadora
 
@@ -24,11 +24,11 @@ publicado en `/app/`.
 
 | Qué | Por qué sigue | Se retira cuando |
 | --- | --- | --- |
-| `API_V1` (`packages/config/src/api-v1.ts`) | Producción la tiene apagada; quitarla obliga a montar `/v1` siempre (ver abajo) | Producción corre `API_V1=on` de forma estable |
+| `API_V1` (`packages/config/src/api-v1.ts`) | Producción ya corre `API_V1=on`. La bandera sigue porque quitarla obliga a montar `/v1` siempre (ver abajo) | Se decida montar `/v1` siempre y se haga lo de «Qué implicaría quitar `API_V1`» |
 | Campo `return` de `POST /login/start` | El dashboard manda `{ "return": "app" }`; se valida pero ya no cambia nada (siempre vuelve a `/app/`) | El dashboard deje de mandarlo |
 | Decodificación de comandos de operadora en Kapso (`operator-decoder.ts`, `PLAN_BUTTONS`, `Operation` `kind: "media"`) | El webhook decodifica para saber quién escribe; el resultado siempre se vuelve el aviso «la app está en…» (D16). `OperatorChatStore.signOut`, `templateUsage`/`usage` y `createLoginDecoder` ya se borraron | Se reescriba el decodificador para devolver solo el remitente |
 | Imagen en el adaptador LLM (`propose(…, image)`, `plan({ image })`) y origen `media` de los planes | Ningún caller pasa imagen desde que el intérprete solo lee texto. El origen `media` además sostiene la regla de `Mensaje` («rechazado si llegó en medios», D17), así que no se tocó | El chat de la app acepte adjuntos, o se borre junto con la regla, con pruebas |
-| Entrar con correo para usuarios de prueba (`TEST_LOGIN_USERS`, `POST /v1/auth/password`, D23) | El cliente OAuth de Google sigue en modo de prueba y quien evalúa el producto sin estar en su lista no puede entrar. | El cliente OAuth salga a producción en Google: quitar la variable (la ruta responde 404) y, después, el código. |
+| Entrar con correo para usuarios de prueba (`TEST_LOGIN_USERS`, `POST /v1/auth/password`, D23) | Nació porque el cliente OAuth de Google estaba en modo de prueba. Ya está publicado (cualquier cuenta de Google entra), así que solo sirve a quien evalúa sin cuenta de Google. | Ya se puede retirar: quitar la variable (la ruta responde 404) y, después, el código. |
 
 `/acceso` y `POST /auth/exchange` ya no existen (ADR 0020): responden 404 y hay
 pruebas que lo fijan. Tampoco `/auth/me`, `/auth/logout` (cookie), `/conectar`,

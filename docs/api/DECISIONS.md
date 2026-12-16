@@ -1105,10 +1105,13 @@ variable de hora y no había dónde poner la plantilla de hoy.
 | Plantilla en Kapso (es_MX) | Estado | Variable de entorno (worker; las de invitación también en el api, D26) | Ranura | Variables | Botones (payload) |
 | --- | --- | --- | --- | --- | --- |
 | `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy (gana sobre `apartar`, D35) | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
-| `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de otro día (y de hoy solo si no hay `apartarHoy`, D35) | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
-| `recordatorio_cita` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
-| `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
-| `pago_confirmado` | Pendiente | — (no se usa: WhatsApp ya no le escribe a la profesional, D16) | — | — | — |
+| `cita_apartado` | Aprobada | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de otro día (y de hoy solo si no hay `apartarHoy`, D35) | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
+| `recordatorio_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
+| `recordatorio_confirmacion` | Aprobada | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
+| `pago_confirmado` | Aprobada | `KAPSO_TEMPLATE_YA_CAYO` (solo worker) | «¡Ya cayó!» a la profesional, además del push (D7, D34) | {{1}} alias del paciente, {{2}} importe, {{3}} pagos confirmados de hoy, {{4}} pagos de hoy | — |
+
+Las cinco están aprobadas por Meta y configuradas en producción (actualizado
+después de D35; el «Por qué» de arriba es de cuando se decidió D25).
 
 `KAPSO_TEMPLATE_RECORDATORIO` sigue siendo el recordatorio de **pago**
 (`Recordar`), sin cambios. Una variable vacía o sin definir = plantilla no
