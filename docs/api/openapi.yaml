@@ -1782,6 +1782,15 @@ components:
         role: { type: string, enum: [operadora, asistente] }
         channel: { type: string, enum: [whatsapp, app] }
         text: { type: string }
+        agent:
+          type: string
+          enum: [encorto, agenda, quien, memoria, banco, recordatorio]
+          description: |
+            Quién del equipo firma el mensaje (D38). Solo en mensajes del
+            asistente que mandó el worker por su cuenta: `agenda` (la cita
+            confirmada quedó en el calendario) y `recordatorio` (aviso de
+            cita sin confirmar). Sin él, el cliente firma como hasta ahora:
+            «¡Ya cayó!» es de El Banco y lo demás de En Corto.
         planId: { type: string }
         status:
           type: string

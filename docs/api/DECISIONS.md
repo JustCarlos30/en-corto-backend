@@ -1834,6 +1834,33 @@ respuesta (`unreachable`) se reintenta; si Google sí lo había creado, puede
 quedar un duplicado. Citas confirmadas de hace más de 24 h, o pagadas hace
 más de 2 días, no se agendan.
 
+## D38 · El mensaje del chat dice quién del equipo lo firma
+
+**Por qué.** La app y la web firman cada mensaje del asistente con un rol
+del equipo, pero lo deciden por el texto: si empieza con «¡Ya cayó!» es El
+Banco; todo lo demás, En Corto. Los mensajes que el worker manda por su
+cuenta (el aviso de cita sin confirmar de D30 y el de la cita confirmada en
+el calendario de D37) salían firmados por En Corto aunque son de El
+Recordatorio y de La Agenda.
+
+**Decisión.** `ChatMessage.agent` (opcional, aditivo): `encorto`, `agenda`,
+`quien`, `memoria`, `banco` o `recordatorio`. Lo escribe quien manda el
+mensaje, solo en mensajes del asistente:
+
+| Mensaje | `agent` |
+| --- | --- |
+| «📅 La Agenda: el pago de … confirmó su cita…» (D37) | `agenda` |
+| «⏰ … no ha confirmado su cita…» (D30) | `recordatorio` |
+| La pregunta única de D30 y las respuestas del modelo | sin `agent` |
+
+Se guarda en `chat_messages.agent` y sale en `GET /v1/chat`
+(`chatMessageWire`). Un valor desconocido guardado no se devuelve; un
+mensaje de la operadora con `agent` se rechaza al guardar.
+
+**Clientes.** Con `agent`, la app y la web firman con ese rol; sin él, siguen
+con su regla por texto. Una app que no conoce el campo lo ignora y firma En
+Corto, como antes: por eso el texto de D37 sigue diciendo «La Agenda».
+
 ## Migrar teléfonos antes de encender API_V1
 
 `scripts/migrate-phones.mjs` (D12) cambia, una sola vez, el `operatorId`

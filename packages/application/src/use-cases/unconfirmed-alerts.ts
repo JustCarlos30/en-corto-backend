@@ -19,7 +19,7 @@
 //
 // D36: tampoco sale si el cliente ya pagó o confirmó la MISMA cita con otro
 // cobro (mismo teléfono, mismo instante); si la pagó, este cobro se cancela.
-import type { Charge, UnconfirmedNotice } from "@encorto/domain";
+import type { Charge, ChatAgent, UnconfirmedNotice } from "@encorto/domain";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type {
   Account,
@@ -179,6 +179,8 @@ export type UnconfirmedAlertDeps = Pick<
     text: string,
     /** false: sin push (el `patient.alert` ya lo manda). */
     push?: false,
+    /** Quién del equipo lo firma en el chat (D38). */
+    agent?: ChatAgent,
   ) => Promise<void>;
   /** `patient.alert` `appointment_unconfirmed` con alias y hora. */
   notify?: (c: Charge) => Promise<void>;
@@ -344,6 +346,7 @@ export async function deliverUnconfirmedAlerts(
         c.operatorId,
         unconfirmedChatText(c, now, plan.client, delivered),
         d.notify ? false : undefined,
+        "recordatorio",
       )
       .catch(() => {});
   }
