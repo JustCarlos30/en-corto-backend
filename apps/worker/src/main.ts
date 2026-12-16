@@ -238,7 +238,7 @@ async function main() {
         phoneOf: async (id) =>
           registry?.get(id)?.phone ?? (await accounts?.get(id))?.phone,
       });
-    // D36: tope de gasto de la demo por cuenta (modelo y plantillas). Sin
+    // D41: tope de gasto de la demo por cuenta (modelo y plantillas). Sin
     // DEMO_BUDGET_USD (o sin cuentas propias) no existe y nada cambia.
     const demoBudget = accounts
       ? createDemoBudget({

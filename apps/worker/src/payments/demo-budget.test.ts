@@ -12,7 +12,7 @@ import { createYaCayoTemplate } from "../compose/notifications.js";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
 
-// D36: con la cuenta en el tope de la demo el equipo no llama al modelo y
+// D41: con la cuenta en el tope de la demo el equipo no llama al modelo y
 // contesta un texto fijo en el mismo chat; «¡Ya cayó!» por plantilla no sale
 // (el push ya salió). Datos inventados.
 
@@ -51,7 +51,7 @@ function ports(extra: Partial<PaymentPorts>, assistant = true) {
   return { value, plan, propose, seen };
 }
 
-describe("D36 · el equipo en el tope de la demo", () => {
+describe("D41 · el equipo en el tope de la demo", () => {
   it("con el asistente: respuesta fija y ninguna llamada al modelo", async () => {
     const d = demo(true);
     const p = ports({ demoBudget: d.value });
@@ -91,7 +91,7 @@ describe("D36 · el equipo en el tope de la demo", () => {
   });
 });
 
-describe("D36 · «¡Ya cayó!» por plantilla", () => {
+describe("D41 · «¡Ya cayó!» por plantilla", () => {
   afterEach(() => vi.unstubAllGlobals());
   const config = {
     pollMs: 2000,

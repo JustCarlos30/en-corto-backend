@@ -28,7 +28,7 @@ export type MeDeps = {
   clientChannel?: "template" | "window";
   /** BANK_ROUTING=required (ver `appMe`). */
   requireOwnAccount?: boolean;
-  /** D36: DEMO_BUDGET_USD, para `Me.demo` (solo lectura). */
+  /** D41: DEMO_BUDGET_USD, para `Me.demo` (solo lectura). */
   demo?: DemoBudgetConfig;
 };
 

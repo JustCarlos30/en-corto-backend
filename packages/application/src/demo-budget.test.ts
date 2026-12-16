@@ -20,7 +20,7 @@ import {
   WINDOW_CLOSED_REASON,
 } from "./index.js";
 
-// D36: tope de gasto de la demo por cuenta. Datos inventados, reloj fijo.
+// D41: tope de gasto de la demo por cuenta. Datos inventados, reloj fijo.
 
 const NOW = new Date("2026-12-15T15:00:00.000Z");
 const TOMORROW = "2026-12-16T10:30:00-06:00";
@@ -64,7 +64,7 @@ function accounts(seed: Partial<Account>[] = []) {
   return { store, rows };
 }
 
-describe("D36 · costo estimado", () => {
+describe("D41 · costo estimado", () => {
   it("tokens × precio, con escritura y lectura de caché, en micro-dólares", () => {
     // 1M de entrada = $2; 100k de salida = $1; 200k de escritura = $0.50;
     // 1M de lectura de caché = $0.10.
@@ -96,7 +96,7 @@ describe("D36 · costo estimado", () => {
   });
 });
 
-describe("D36 · medidor y tope", () => {
+describe("D41 · medidor y tope", () => {
   it("apagado por omisión: sin DEMO_BUDGET_USD no hay medidor", () => {
     const { store } = accounts();
     expect(createDemoBudget({ config: undefined, accounts: store })).toBe(
@@ -223,7 +223,7 @@ const gate = (allowed: boolean) => {
   return { templates, spent };
 };
 
-describe("D36 · plantillas al paciente", () => {
+describe("D41 · plantillas al paciente", () => {
   it("bajo el tope: la plantilla sale y suma su costo", async () => {
     const send = sender(["apartar"]);
     const { templates, spent } = gate(true);
@@ -351,7 +351,7 @@ describe("D36 · plantillas al paciente", () => {
   });
 });
 
-describe("D36 · Me.demo", () => {
+describe("D41 · Me.demo", () => {
   const caller = { operatorId: "op", businessId: "b1", phone: "" };
   const account = {
     operatorId: "op",

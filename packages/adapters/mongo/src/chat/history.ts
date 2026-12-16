@@ -1,4 +1,5 @@
 import {
+  CHAT_AGENTS,
   CHAT_RETENTION_DAYS,
   type ChatHistoryStore,
   type ChatMessage,
@@ -20,6 +21,7 @@ type ChatDoc = {
   role: ChatMessage["role"];
   channel: ChatMessage["channel"];
   text: string;
+  agent?: NonNullable<ChatMessage["agent"]>;
   planId?: string;
   status?: NonNullable<ChatMessage["status"]>;
   clientId?: string;
@@ -35,6 +37,7 @@ const writeOptions = { writeConcern: { w: "majority" as const } };
 const ROLES = new Set(["operadora", "asistente"]);
 const CHANNELS = new Set(["whatsapp", "app"]);
 const STATUSES = new Set(["queued", "done", "failed"]);
+const AGENTS = new Set<string>(CHAT_AGENTS);
 
 export async function openChatHistoryStore(
   db: Db,
@@ -62,6 +65,7 @@ export async function openChatHistoryStore(
     role: doc.role,
     channel: doc.channel,
     text: doc.text,
+    ...(doc.agent && AGENTS.has(doc.agent) ? { agent: doc.agent } : {}),
     ...(doc.planId ? { planId: doc.planId } : {}),
     ...(doc.status ? { status: doc.status } : {}),
     at: doc.at.toISOString(),
@@ -80,6 +84,8 @@ export async function openChatHistoryStore(
       !CHANNELS.has(message.channel) ||
       typeof message.text !== "string" ||
       (message.status !== undefined && !STATUSES.has(message.status)) ||
+      (message.agent !== undefined &&
+        (!AGENTS.has(message.agent) || message.role !== "asistente")) ||
       !Number.isFinite(at.getTime()) ||
       !Number.isFinite(now.getTime())
     )
@@ -92,6 +98,7 @@ export async function openChatHistoryStore(
       role: message.role,
       channel: message.channel,
       text: message.text.slice(0, CHAT_STORED_CHARS),
+      ...(message.agent ? { agent: message.agent } : {}),
       ...(message.planId ? { planId: message.planId } : {}),
       ...(message.status ? { status: message.status } : {}),
       ...(clientId ? { clientId } : {}),

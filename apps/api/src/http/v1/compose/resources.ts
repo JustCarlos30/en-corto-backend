@@ -78,7 +78,7 @@ export function composeV1Resources(d: {
   clientChannel?: "template" | "window";
   /** BANK_ROUTING=required: `Me.canCharge` depende de la CLABE activa. */
   requireOwnAccount?: boolean;
-  /** D36: DEMO_BUDGET_USD, para `Me.demo`. */
+  /** D41: DEMO_BUDGET_USD, para `Me.demo`. */
   demo?: DemoBudgetConfig;
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
   connections?: {

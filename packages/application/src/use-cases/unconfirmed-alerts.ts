@@ -16,7 +16,10 @@
 // D35: nada de esto sale si la invitación le llegó hace menos de 30 min
 // (`flow.offeredAt`): ni aviso a ella ni recordatorio al cliente. Se vuelve a
 // revisar en los ciclos siguientes; si la cita llega antes, no se avisa.
-import type { Charge, UnconfirmedNotice } from "@encorto/domain";
+//
+// D36: tampoco sale si el cliente ya pagó o confirmó la MISMA cita con otro
+// cobro (mismo teléfono, mismo instante); si la pagó, este cobro se cancela.
+import type { Charge, ChatAgent, UnconfirmedNotice } from "@encorto/domain";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type {
   Account,
@@ -25,6 +28,11 @@ import type {
 } from "../ports/account-store.js";
 import type { PatientMessage } from "../ports/patient-sender.js";
 import { templateAllowed, templateSpent } from "./demo-budget.js";
+import {
+  attendanceConfirmed,
+  cancelPaidSiblings,
+  sameAppointmentCharges,
+} from "./paid-appointment.js";
 import { patientChannel } from "./patient-channel.js";
 import {
   appointmentDay,
@@ -172,6 +180,8 @@ export type UnconfirmedAlertDeps = Pick<
     text: string,
     /** false: sin push (el `patient.alert` ya lo manda). */
     push?: false,
+    /** Quién del equipo lo firma en el chat (D38). */
+    agent?: ChatAgent,
   ) => Promise<void>;
   /** `patient.alert` `appointment_unconfirmed` con alias y hora. */
   notify?: (c: Charge) => Promise<void>;
@@ -192,6 +202,23 @@ async function repliedAfterOffer(
   return Boolean(last && last.getTime() > offered);
 }
 
+/**
+ * D36: ¿el cliente ya pagó o confirmó ESTA cita (mismo teléfono, mismo
+ * instante) con otro cobro? Entonces no está sin confirmar. Si otro cobro de
+ * la cita está pagado, los que sobran sin pagar ni enviados (este incluido)
+ * se cancelan. Si no se pudo leer, tampoco se avisa en este ciclo.
+ */
+async function confirmedElsewhere(
+  d: Pick<UnconfirmedAlertDeps, "store">,
+  c: Charge,
+): Promise<boolean> {
+  const others = await sameAppointmentCharges(d.store, c).catch(() => null);
+  if (!others) return true;
+  const paid = others.find((x) => x.status === "verified");
+  if (paid) await cancelPaidSiblings(d.store, paid);
+  return others.some(attendanceConfirmed);
+}
+
 /** Por dónde (o por qué no) le escribimos al cliente. */
 async function planClient(
   d: UnconfirmedAlertDeps,
@@ -210,7 +237,7 @@ async function planClient(
   if (await repliedAfterOffer(d, c))
     return { client: "client_replied", template: false };
   // La plantilla dice «de hoy a las»: solo para citas de hoy (D25).
-  // D36: en el tope de la demo no sale la plantilla (la ventana sí).
+  // D41: en el tope de la demo no sale la plantilla (la ventana sí).
   const template =
     appointmentDay(c.appointmentAt, now) === "today" &&
     d.send.hasTemplate("recordatorioHoy") &&
@@ -279,6 +306,8 @@ export async function deliverUnconfirmedAlerts(
     // D35: invitación recién entregada: todavía no (sin reclamo; se revisa
     // en el siguiente ciclo, y si la cita llega antes no se avisa).
     if (offerIsFresh(c, now)) continue;
+    // D36: pagar (o confirmar) la misma cita con otro cobro ya la confirmó.
+    if (await confirmedElsewhere(d, c)) continue;
     const plan = await planClient(d, c, now);
     const sending = plan.client === "template" || plan.client === "window";
     const stamp = now.toISOString();
@@ -321,6 +350,7 @@ export async function deliverUnconfirmedAlerts(
         c.operatorId,
         unconfirmedChatText(c, now, plan.client, delivered),
         d.notify ? false : undefined,
+        "recordatorio",
       )
       .catch(() => {});
   }

@@ -35,6 +35,7 @@ import {
   templateAllowed,
   templateSpent,
 } from "./demo-budget.js";
+import { paidInReminderWindow } from "./paid-appointment.js";
 import {
   type PatientPurpose,
   patientChannel,
@@ -165,6 +166,19 @@ const timeFormat = new Intl.DateTimeFormat("es-MX", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+const longDayFormat = new Intl.DateTimeFormat("es-MX", {
+  timeZone: BUSINESS_TZ,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+/**
+ * D40: la fecha como se le dice a un cliente por WhatsApp, sin abreviaturas:
+ * «jueves 17 de diciembre a las 11:00». Los botones de horario siguen con la
+ * forma corta de `formatWhen` (WhatsApp corta el botón a 20 caracteres).
+ */
+export const patientWhen = (iso: string) =>
+  `${longDayFormat.format(new Date(iso)).replace(",", "")} a las ${timeFormat.format(new Date(iso))}`;
 /** AAAA-MM-DD del instante en la zona del negocio. */
 export const businessDay = (at: Date) => dayFormat.format(at);
 /** «17:00»: solo la hora, para plantillas que ya dicen «hoy» o «mañana». */
@@ -228,7 +242,7 @@ export function promptFor(
     case "offer":
       if (c.flow?.attendanceOnly)
         return {
-          text: `Hola ${firstName(c)} 👋 Tu cita en ${clinic} es el ${formatWhen(c.appointmentAt)}. ¿Nos confirmas que vienes?`,
+          text: `Hola ${firstName(c)} 👋\nTu cita en ${clinic} es el *${patientWhen(c.appointmentAt)}*.\n\n¿Nos confirmas que vienes?`,
           buttons: [
             { id: B.vengo, title: "Ahí estaré" },
             { id: B.cambiar, title: "Necesito cambiar" },
@@ -237,7 +251,7 @@ export function promptFor(
       return {
         // Primero confirmar la cita; el pago es cómo se aparta. La plantilla
         // aprobada («apartar») no cambia: esto es solo el mensaje libre.
-        text: `Hola ${firstName(c)} 👋 ¿Confirmas tu cita en ${clinic} el ${formatWhen(c.appointmentAt)}? Para apartarla puedes pagar ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
+        text: `Hola ${firstName(c)} 👋\n¿Confirmas tu cita en ${clinic} el *${patientWhen(c.appointmentAt)}*?\n\nPara apartarla puedes pagar ${amountText(c)} con CoDi, el cobro digital del Banco de México.`,
         buttons: [
           { id: B.pagar, title: "Confirmar y apartar" },
           { id: B.cambiar, title: "Necesito cambiar" },
@@ -303,7 +317,7 @@ export function promptFor(
     case "remind":
       // Recordatorio del día anterior: se repite si contesta otra cosa.
       return {
-        text: `Hola ${firstName(c)} 👋 Te recuerdo tu cita en ${clinic} el *${formatWhen(c.appointmentAt)}*. ¿Nos vemos?`,
+        text: `Hola ${firstName(c)} 👋\nTe recuerdo tu cita en ${clinic} el *${patientWhen(c.appointmentAt)}*.\n\n¿Nos vemos?`,
         buttons: [
           { id: B.vengo, title: "Ahí estaré" },
           { id: B.cambiar, title: "Necesito cambiar" },
@@ -313,11 +327,11 @@ export function promptFor(
     case "closed":
       if (c.flow?.attendanceOnly)
         return {
-          text: `Tu cita del ${formatWhen(c.appointmentAt)} está confirmada ✅. Si necesitas cambiarla, avísame.`,
+          text: `✅ Tu cita del *${patientWhen(c.appointmentAt)}* está confirmada.\n\nSi necesitas cambiarla, avísame.`,
           buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
         };
       return {
-        text: `Tu cita del ${formatWhen(c.appointmentAt)} está apartada ✅. Si necesitas cambiarla, avísame.`,
+        text: `✅ Tu cita del *${patientWhen(c.appointmentAt)}* está apartada.\n\nSi necesitas cambiarla, avísame.`,
         buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
       };
     case "reschedule":
@@ -515,7 +529,7 @@ export type PatientFlowDeps = {
   /** Un aviso no salió por ventana cerrada sin plantilla (log sin datos). */
   skipped?: (purpose: PatientPurpose) => void;
   /**
-   * D36: tope de la demo. Con la cuenta en el tope no sale ninguna plantilla
+   * D41: tope de la demo. Con la cuenta en el tope no sale ninguna plantilla
    * (solo texto libre dentro de la ventana de 24 h, que no cuesta); cada
    * plantilla aceptada suma su costo. Sin esto, sin tope.
    */
@@ -555,7 +569,7 @@ export async function offerToPatient(
 ): Promise<boolean | PatientUnreachable> {
   if (d.simulated) return true;
   const configured = offerTemplate(d, c);
-  // D36: en el tope de la demo la plantilla no sale; la ventana sí.
+  // D41: en el tope de la demo la plantilla no sale; la ventana sí.
   const capped =
     Boolean(configured) && !(await templateAllowed(d.templates, c.operatorId));
   const template = capped ? undefined : configured;
@@ -596,6 +610,81 @@ export async function offerToPatient(
   }
 }
 
+const plainText = (v: string) =>
+  v
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[¡!¿?.,;:«»"()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * D36: ¿el texto dice que ya pagó? («ya pagué», «ya te pagué mira», «listo,
+ * pagado», «ya hice el pago»…). Sin modelo; solo para contestarle que el
+ * banco lo confirma. Nunca cuenta como pago.
+ */
+export function claimsPaid(text: string): boolean {
+  const t = plainText(text);
+  return (
+    /\bya (te |le |les )?(pague|pagamos|pagado|deposite|transferi|hice (el|la) (pago|transferencia))\b/.test(
+      t,
+    ) ||
+    /\bya (esta|quedo) (pagado|pagada|el pago)\b/.test(t) ||
+    /\blisto (ya )?pagad[oa]\b/.test(t) ||
+    /\bpago (hecho|realizado|listo)\b/.test(t)
+  );
+}
+
+/** Pasos con un cobro por pagar en curso (D36). */
+const PAYING_STEPS: readonly FlowStep[] = [
+  "offer",
+  "amount",
+  "codi",
+  "learn",
+  "method",
+  "phone",
+  "other_phone",
+  "waiting",
+];
+
+/** ¿Tiene un cobro vivo sin pagar en el que un «ya pagué» tiene sentido? */
+function awaitingPayment(c: Charge): boolean {
+  return (
+    !c.flow?.attendanceOnly &&
+    !c.flow?.offerPending &&
+    PAYING_STEPS.includes(c.flow?.step ?? "closed") &&
+    [
+      "offered",
+      "sending",
+      "pending",
+      "unknown",
+      "expired",
+      "rejected",
+    ].includes(c.status)
+  );
+}
+
+export const PAID_CLAIM_TEXT =
+  "Gracias. En cuanto el banco confirme tu pago te aviso por aquí.";
+
+/**
+ * D36: respuesta a un «ya pagué» o a una imagen: el pago solo cuenta cuando
+ * el banco lo confirma. Repite los botones del paso si los tiene.
+ */
+export function paidClaimReply(c: Charge, clinic: string): PatientMessage {
+  const step = c.flow?.step ?? "closed";
+  const buttons = promptFor(step, c, clinic).buttons;
+  if (!buttons?.length) return { text: PAID_CLAIM_TEXT };
+  return {
+    text:
+      step === "waiting"
+        ? PAID_CLAIM_TEXT
+        : `${PAID_CLAIM_TEXT} Si aún no te llega el cobro, elige cómo pagar.`,
+    buttons,
+  };
+}
+
 /** Atiende un mensaje del paciente. false si no tiene una cita abierta. */
 export async function handlePatientMessage(
   d: PatientFlowDeps,
@@ -613,13 +702,32 @@ export async function handlePatientMessage(
     );
     return true;
   }
-  // Palomitas azules y «escribiendo…» antes de preparar la respuesta (D28).
-  await markReadAndTyping(d, message);
-  const clinic = await d.clinic(charge);
+  const decision = decide(charge, message.input);
   const reply = async (m: PatientMessage) => {
     if (!d.simulated) await d.send.send(message.phone, m);
   };
-  const decision = decide(charge, message.input);
+  // D36: una imagen o un «ya pagué» que no responde al paso. Nunca cuenta
+  // como pago (solo el webhook firmado de pey): se le dice que el banco lo
+  // confirma, una vez cada 10 min por cobro. Una imagen sin cobro por pagar
+  // no tiene respuesta.
+  const input = message.input;
+  const claim =
+    input.kind === "media" || (input.kind === "text" && claimsPaid(input.text));
+  if (claim && !decision.change && decision.action.kind === "none") {
+    if (awaitingPayment(charge)) {
+      const first = await (
+        d.store.claimPaidAck?.(charge.id, d.now()) ?? Promise.resolve(false)
+      ).catch(() => false);
+      if (!first) return true;
+      await markReadAndTyping(d, message);
+      await reply(paidClaimReply(charge, await d.clinic(charge)));
+      return true;
+    }
+    if (input.kind === "media") return true;
+  }
+  // Palomitas azules y «escribiendo…» antes de preparar la respuesta (D28).
+  await markReadAndTyping(d, message);
+  const clinic = await d.clinic(charge);
   const from = charge.flow.step;
   if (decision.change) {
     let change = decision.change;
@@ -862,7 +970,7 @@ async function act(
           )
           .catch(() => undefined);
         return reply({
-          text: `Le pedí a ${clinic} que confirme tu cambio al *${formatWhen(action.at)}*. Te aviso por aquí.`,
+          text: `Le pedí a ${clinic} que confirme tu cambio al *${patientWhen(action.at)}*.\n\nTe aviso por aquí.`,
         });
       }
       // Sin plan no hay nada que esperar: la conversación pasa al
@@ -1025,7 +1133,7 @@ async function sendCodi(
   await d.store.creationResult(charge.id, result, d.now());
   if (result.status === "accepted") {
     await reply({
-      text: `Te mandé tu cobro CoDi de *${amount}*. Ábrelo en tu banco y toca *Pagar*. Vence en 10 min.`,
+      text: `Te mandé tu cobro CoDi de *${amount}*.\n\n1. Abre la app de tu banco.\n2. Toca *Pagar*.\n\nVence en 10 min.`,
     });
     await tell(d, charge, "payment_sent");
     return;
@@ -1036,7 +1144,7 @@ async function sendCodi(
     // si paga, el webhook lo concilia; si no, al vencer queda `expired`
     // (`expireUncertain`) y recibe el aviso con «Mandar otro código».
     await reply({
-      text: `Te mandé tu cobro CoDi de *${amount}*. Si te aparece en tu banco, toca *Pagar*; vence en 10 min. Si no te aparece, al vencer te ofrezco otro.`,
+      text: `Te mandé tu cobro CoDi de *${amount}*.\n\n1. Abre la app de tu banco.\n2. Si te aparece, toca *Pagar*.\n\nVence en 10 min. Si no te aparece, al vencer te ofrezco otro.`,
     });
     return;
   }
@@ -1100,7 +1208,7 @@ export async function sendReceipt(
   const clinic = await d.clinic(c);
   await d.send
     .send(c.patient.phone, {
-      text: `✅ Pago recibido. Tu cita del *${formatWhen(c.appointmentAt)}* quedó apartada.\nComprobante: ${c.concept} · ${clinic}\nPagado: ${money(c.amountMinor)} con CoDi, confirmado por el banco.\n¡Muchas gracias, ${firstName(c)}!`,
+      text: `✅ *Pago recibido*\nTu cita del *${patientWhen(c.appointmentAt)}* quedó apartada.\n\n*Comprobante*\n${c.concept} · ${clinic}\n${money(c.amountMinor)} con CoDi, confirmado por el banco.\n\n¡Muchas gracias, ${firstName(c)}!`,
     })
     .catch(() => undefined);
 }
@@ -1127,6 +1235,13 @@ export async function sendConfirmation(
   >,
   c: Charge,
 ): Promise<boolean> {
+  // D36: pagó dentro de las 36 h antes de la cita: pagar ya fue su
+  // confirmación. Queda confirmada sin escribirle (no sale «¿Confirmas tu
+  // asistencia?» poco después de «✅ Pago recibido»).
+  if (paidInReminderWindow(c)) {
+    await d.store.confirmByPayment?.(c.id, d.now()).catch(() => false);
+    return false;
+  }
   if (!(await hasConsent(d.store, c))) return false;
   if (!(await d.store.claimConfirmation(c.id, d.now()))) return false;
   if (d.simulated) return true;
@@ -1139,7 +1254,7 @@ export async function sendConfirmation(
       : day === "today" && d.send.hasTemplate("recordatorioHoy")
         ? "recordatorioHoy"
         : undefined;
-  // D36: en el tope de la demo solo sale dentro de la ventana.
+  // D41: en el tope de la demo solo sale dentro de la ventana.
   const template =
     configured && (await templateAllowed(d.templates, c.operatorId))
       ? configured
@@ -1187,7 +1302,7 @@ export async function sendPaymentReminder(
   },
   c: Charge,
 ): Promise<boolean> {
-  // D36: en el tope de la demo la plantilla no sale; la ventana sí.
+  // D41: en el tope de la demo la plantilla no sale; la ventana sí.
   const template =
     d.template && (await templateAllowed(d.templates, c.operatorId))
       ? d.template
@@ -1210,12 +1325,31 @@ export async function sendPaymentReminder(
   }
   try {
     await d.send.send(c.patient.phone, {
-      text: `Hola ${firstName(c)} 👋 Te recuerdo tu pago pendiente de *${money(c.amountMinor)}* (${c.concept}) con CoDi. Ábrelo en la app de tu banco y toca *Pagar*.`,
+      text: `Hola ${firstName(c)} 👋\nTe recuerdo tu pago pendiente de *${money(c.amountMinor)}* (${c.concept}) con CoDi.\n\nÁbrelo en la app de tu banco y toca *Pagar*.`,
     });
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * D39: el aviso de «tu cita quedó». Elegir el horario ya confirmó la cita; si
+ * tiene un cobro sin pagar, se le ofrece apartarla de una vez con el mismo
+ * botón de la invitación. No pagar no cambia nada: sigue confirmada.
+ */
+export function movedMessage(c: Charge): PatientMessage {
+  const done = `✅ Listo, tu cita quedó el *${patientWhen(c.appointmentAt)}*.\n¡Te esperamos!`;
+  const payable =
+    c.status === "offered" &&
+    c.flow?.step === "offer" &&
+    !c.flow.attendanceOnly &&
+    total(c) > 0;
+  if (!payable) return { text: done };
+  return {
+    text: `${done}\n\nSi gustas apartarla de una vez, puedes pagar ${amountText(c)} con CoDi. Si no, así queda confirmada.`,
+    buttons: [{ id: B.pagar, title: "Apartar ahora" }],
+  };
 }
 
 /**
@@ -1242,19 +1376,16 @@ export async function moveAppointment(
       d.skipped?.("move");
       told = `. ⚠️ No le avisé: ${channel.reason}. Avísale tú del nuevo horario`;
     } else
-      told = await d.send
-        .send(charge.patient.phone, {
-          text: `✅ Listo, tu cita quedó el *${when}*. ¡Te esperamos!`,
-        })
-        .then(
-          () => " y le avisé",
-          () =>
-            ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
-        );
+      told = await d.send.send(charge.patient.phone, movedMessage(charge)).then(
+        () => " y le avisé",
+        () =>
+          ". ⚠️ No le avisé: WhatsApp no aceptó el mensaje. Avísale tú del nuevo horario",
+      );
   }
-  // El calendario conectado solo acepta crear eventos (no se guarda el id del
-  // anterior ni hay herramienta para borrarlo): se agenda el nuevo y se le
-  // pide a la operadora quitar el viejo si lo tenía.
+  // El calendario conectado solo acepta crear eventos (no hay herramienta
+  // para moverlo ni borrarlo): se agenda el nuevo, su id queda en el cobro
+  // para que la confirmación no cree otro (D37), y se le pide a la operadora
+  // quitar el viejo si lo tenía.
   const agenda = calendar
     ? `\n${await calendar(charge)}\nSi tenías la cita anterior${previous ? ` (${formatWhen(previous.appointmentAt)})` : ""} en tu calendario, bórrala: no puedo quitarla por ti.`
     : "";
@@ -1343,7 +1474,7 @@ export async function releaseStaleMoves(
           plan?.rejectedAt
             ? "no se pudo confirmar"
             : "no se alcanzó a confirmar"
-        }. Sigue el *${formatWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
+        }. Sigue el *${patientWhen(c.appointmentAt)}*.\n\n${prompt.text}`,
         ...(prompt.buttons ? { buttons: prompt.buttons } : {}),
       })
       .catch(() => undefined);

@@ -1,6 +1,8 @@
 import {
   type Charge,
+  type ChatAgent,
   type ChatTask,
+  calendarConfirmedText,
   deliverCodiNotices,
   deliverPendingOffers,
   deliverUnconfirmedAlerts,
@@ -16,6 +18,7 @@ import {
   type PatientInboxMessage,
   type PatientPurpose,
   type PatientReadReceipt,
+  placeMovedEvent,
   publishExpiredPlans,
   publishLatestPlanUpdated,
   recordConversation,
@@ -28,6 +31,7 @@ import {
   sendPaymentReminder,
   sendReceipt,
   skippedLogLine,
+  syncConfirmedEvents,
 } from "@encorto/application";
 import { createInterpreter } from "./interpret.js";
 import type { PaymentPorts } from "./ports.js";
@@ -62,7 +66,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
         // Ventana de 24 h: mensajes libres por iniciativa del consultorio.
         ...(ports.patientWindow ? { window: ports.patientWindow } : {}),
         skipped,
-        // D36: tope de la demo para las plantillas al paciente.
+        // D41: tope de la demo para las plantillas al paciente.
         ...(ports.demoBudget ? { templates: ports.demoBudget } : {}),
         ...(ports.events
           ? {
@@ -147,7 +151,12 @@ export function createPaymentFlows(ports: PaymentPorts) {
   // D30: mensaje del equipo en el chat de la app (historial + `chat.message`).
   const say =
     ports.chat && ports.events
-      ? async (operatorId: string, text: string, push?: false) => {
+      ? async (
+          operatorId: string,
+          text: string,
+          push?: false,
+          agent?: ChatAgent,
+        ) => {
           const { chat, events } = ports;
           if (!chat || !events) return;
           const at = now();
@@ -158,6 +167,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
               role: "asistente",
               channel: "app",
               text,
+              ...(agent ? { agent } : {}),
               at: at.toISOString(),
             },
             at,
@@ -197,16 +207,30 @@ export function createPaymentFlows(ports: PaymentPorts) {
       now(),
     );
   };
-  // Evento de la cita en el calendario conectado (fecha nueva, 1 h).
-  const agenda = connections?.calendar
+  // Evento de la cita en el calendario conectado (fecha nueva, 1 h). Su id
+  // queda en el cobro para que la confirmación no cree otro (D37).
+  const calendar = connections?.calendar;
+  const place = calendar?.place?.bind(calendar);
+  const agenda = calendar
     ? (charge: Charge, at: string) =>
-        connections.calendar
-          ? connections.calendar.createEvent({
+        place
+          ? placeMovedEvent(
+              {
+                store,
+                calendar: {
+                  place,
+                  createEvent: (e) => calendar.createEvent(e),
+                },
+                now,
+              },
+              charge,
+              at,
+            )
+          : calendar.createEvent({
               title: `${charge.patient.alias} · ${charge.concept}`,
               start: at,
               end: new Date(Date.parse(at) + 60 * 60_000).toISOString(),
             })
-          : Promise.resolve("")
     : undefined;
   // El paciente pidió otro horario y la operadora dijo que sí.
   const move = patient
@@ -402,6 +426,28 @@ export function createPaymentFlows(ports: PaymentPorts) {
           );
         },
       });
+      // D37: cada cita confirmada (pagada o «Sí, confirmo») llega una vez al
+      // calendario conectado. Nunca frena el pago ni la confirmación.
+      if (connections && place)
+        await syncConfirmedEvents({
+          store,
+          calendar: { connected: connections.calendarConnected, place },
+          now,
+          ...(ports.log ? { log: ports.log } : {}),
+          // La Agenda lo dice en el chat de la app. Sin push: el «¡Ya cayó!»
+          // o el aviso de «confirmó» ya sonó.
+          ...(say
+            ? {
+                announce: (c: Charge, tag: "pagada" | "confirmada") =>
+                  say(
+                    c.operatorId,
+                    calendarConfirmedText(c, tag),
+                    false,
+                    "agenda",
+                  ),
+              }
+            : {}),
+        });
       if (!patient) return;
       // Cambios de cita que vencieron o se rechazaron: el cobro sale de
       // `moving` y el paciente sabe que no se hizo.

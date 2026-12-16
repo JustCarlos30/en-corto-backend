@@ -50,7 +50,33 @@ export type Charge = {
   payPhone?: string;
   /** Conversación del paciente por WhatsApp (flujo de cita). */
   flow?: PatientFlow;
+  /** D37: evento de la cita en el calendario conectado de la profesional. */
+  calendar?: ChargeCalendarEvent;
 };
+
+/**
+ * D37: evento de la cita en el calendario conectado. El worker lo reclama
+ * (`claimed`) antes de llamar a Google y guarda el id que devuelve, así una
+ * cita confirmada tiene un solo evento aunque luego pague y confirme.
+ */
+export type ChargeCalendarEvent = {
+  /** `skipped`: otro cobro de la misma cita ya tiene su evento. */
+  state: "claimed" | "created" | "failed" | "skipped";
+  /** Hora de la cita para la que es el evento (como está en el cobro). */
+  appointmentAt: string;
+  /** Último reclamo o resultado (ISO). */
+  at: string;
+  /** Intentos para esta hora de cita (máximo `CALENDAR_EVENT_ATTEMPTS`). */
+  attempts: number;
+  /** Id del evento en Google; puede faltar si Google no lo devolvió. */
+  eventId?: string;
+  /** Cómo quedó el título: «(pagada)» o «(confirmada)». */
+  tag?: "pagada" | "confirmada";
+};
+
+/** D37: intentos por cita para crear su evento y espera entre intentos. */
+export const CALENDAR_EVENT_ATTEMPTS = 3;
+export const CALENDAR_EVENT_RETRY_MS = 10 * 60_000;
 
 /** Paso del paciente en la conversación de su cita. */
 export type FlowStep =
@@ -101,6 +127,11 @@ export type PatientFlow = {
    * (D30) espera 30 min desde aquí (D35).
    */
   offeredAt?: string;
+  /**
+   * D36: última vez que se le contestó «En cuanto el banco confirme tu pago
+   * te aviso» a un «ya pagué» o a una imagen (una vez cada 10 min).
+   */
+  paidClaimAt?: string;
   /** Cita sin confirmar (D30): aviso a la profesional y recordatorio único. */
   unconfirmed?: UnconfirmedNotice;
   /**

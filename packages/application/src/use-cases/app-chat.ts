@@ -235,6 +235,7 @@ export const chatMessageWire = (m: ChatMessage) => ({
   role: m.role,
   channel: m.channel,
   text: m.text,
+  ...(m.agent ? { agent: m.agent } : {}),
   ...(m.planId ? { planId: m.planId } : {}),
   ...(m.status ? { status: m.status } : {}),
   at: m.at,

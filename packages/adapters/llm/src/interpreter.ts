@@ -30,7 +30,7 @@ export function createProposalInterpreter(options: {
       text: string,
       now: Date,
       image?: { data: Buffer; mime: string },
-      /** D36: tope de la demo de la operadora; sin esto, sin tope. */
+      /** D41: tope de la demo de la operadora; sin esto, sin tope. */
       budget?: LlmBudget,
     ): Promise<DraftOperation | null> {
       if (text.length > 4096) return null;

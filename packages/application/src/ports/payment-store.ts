@@ -176,6 +176,48 @@ export interface PaymentStore {
   confirmations(now: Date): Promise<Charge[]>;
   /** Reclama el recordatorio de asistencia una sola vez. */
   claimConfirmation(id: string, now: Date): Promise<boolean>;
+  /**
+   * D36: pagó dentro de las 36 h antes de la cita, así que pagar fue su
+   * confirmación: `flow.reminded` y `flow.confirmed: "yes"` sin cambiar el
+   * paso ni escribirle. Solo un cobro `verified` aún sin recordatorio.
+   * Opcional: sin él, el recordatorio de asistencia solo no sale.
+   */
+  confirmByPayment?(id: string, now: Date): Promise<boolean>;
+  /**
+   * D36: reclama la respuesta a un «ya pagué» o a una imagen del cliente:
+   * true si no se le contestó en los últimos 10 min (`flow.paidClaimAt`).
+   * Nunca toca el estado del cobro. Opcional: sin él no se contesta.
+   */
+  claimPaidAck?(id: string, now: Date): Promise<boolean>;
+  /**
+   * D37: citas confirmadas (pagadas, o `offered` con «Sí, confirmo» en modo
+   * solo asistencia) sin evento en el calendario, o con un intento fallido
+   * que ya puede reintentarse; cita desde hace 24 h en adelante, más próxima
+   * primero (hasta 10). Opcional: sin él no se crean eventos.
+   */
+  calendarDue?(now: Date): Promise<Charge[]>;
+  /**
+   * D37: reclama el evento de la cita antes de llamar al calendario: true
+   * solo si el cobro sigue en `appointmentAt`, sin cancelar y sin evento
+   * para esa hora (o con un intento fallido reintentable). Sin `moved`,
+   * además exige que la cita siga confirmada. Con `moved` (la cita cambió de
+   * hora), también reclama si el evento guardado es de otra hora.
+   */
+  claimCalendarEvent?(
+    id: string,
+    appointmentAt: string,
+    now: Date,
+    options?: { moved?: boolean },
+  ): Promise<boolean>;
+  /** D37: cierra un evento reclamado (`calendar.state: "claimed"`). */
+  finishCalendarEvent?(
+    id: string,
+    result:
+      | { state: "created"; eventId?: string; tag?: "pagada" | "confirmada" }
+      | { state: "failed" }
+      | { state: "skipped" },
+    now: Date,
+  ): Promise<boolean>;
   receive(event: PaymentEvent, now: Date): Promise<"queued" | "duplicate">;
   nextEvent(now: Date): Promise<PaymentEvent | null>;
   findEventCharge(event: PaymentEvent): Promise<Charge | null>;

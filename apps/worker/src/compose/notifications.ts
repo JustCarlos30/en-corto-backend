@@ -32,7 +32,7 @@ export function createYaCayoTemplate(options: {
   /** Teléfono de WhatsApp de la operadora (registro o cuenta). */
   phoneOf: (operatorId: string) => Promise<string | undefined>;
   /**
-   * D36: tope de la demo. Con la cuenta en el tope la plantilla no sale (el
+   * D41: tope de la demo. Con la cuenta en el tope la plantilla no sale (el
    * push y el SSE ya salieron: el aviso se cierra como entregado por la app).
    */
   budget?: TemplateBudget;
@@ -47,7 +47,7 @@ export function createYaCayoTemplate(options: {
     language: template.language,
   });
   return async (operatorId, charge, tally) => {
-    // D36: «failed» con outbox cuenta como entregado por la app (push/SSE),
+    // D41: «failed» con outbox cuenta como entregado por la app (push/SSE),
     // igual que una plantilla rechazada: no se reintenta.
     if (!(await templateAllowed(options.budget, operatorId))) return "failed";
     const phone = await options.phoneOf(operatorId).catch(() => undefined);

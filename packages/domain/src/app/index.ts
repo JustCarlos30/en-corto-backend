@@ -1,7 +1,9 @@
 export {
+  CHAT_AGENTS,
   CHAT_CLIENT_ID_MAX,
   CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
+  type ChatAgent,
   type ChatChannel,
   type ChatMessage,
   type ChatRole,

@@ -32,7 +32,7 @@ export type PlannerRequest = {
   skills: readonly SkillSpec[];
   runSkill: (name: string, args: unknown) => Promise<string>;
   /**
-   * D36: tope de la demo de esta operadora. El adaptador pregunta antes de
+   * D41: tope de la demo de esta operadora. El adaptador pregunta antes de
    * cada llamada al modelo y suma el `usage` de cada respuesta. Sin esto, sin
    * tope.
    */

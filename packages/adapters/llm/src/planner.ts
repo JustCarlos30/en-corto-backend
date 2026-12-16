@@ -138,7 +138,7 @@ export function createPlanner(client: Anthropic, model: string) {
     ];
     for (let round = 0; round <= MAX_ROUNDS; round++) {
       const last = round === MAX_ROUNDS;
-      // D36: antes de cada llamada; la que cruza el tope ya se hizo.
+      // D41: antes de cada llamada; la que cruza el tope ya se hizo.
       if (req.budget && !(await req.budget.allow()))
         return { reply: DEMO_LIMIT_REPLY, steps: [] };
       const response = await client.messages.create({

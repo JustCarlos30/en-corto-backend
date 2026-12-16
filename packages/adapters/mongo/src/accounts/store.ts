@@ -279,7 +279,7 @@ export async function openAccountStore(
       return result.matchedCount === 1;
     },
     async addDemoSpend(operatorId, micros, now) {
-      // D36: `$inc` atómico, sin upsert (una operadora fija no tiene cuenta y
+      // D41: `$inc` atómico, sin upsert (una operadora fija no tiene cuenta y
       // no se le crea una). Entero: nunca se acumulan decimales.
       const amount = Math.round(micros);
       if (!Number.isSafeInteger(amount) || amount <= 0) return null;

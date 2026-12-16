@@ -15,6 +15,7 @@ import {
   type PatientWindow,
   type PaymentStore,
   type PlanRecord,
+  planCharges,
   proposeAppPlan,
   rejectAppPlan,
   toAppPlan,
@@ -66,14 +67,23 @@ const stores = (ctx: V1Context<"operator">) =>
 
 const scoped = async (ctx: V1Context<"operator">) => {
   const events = need(ctx.deps.plans).events;
+  const { assistant, store } = await stores(ctx);
   return {
-    assistant: (await stores(ctx)).assistant,
+    assistant,
+    store,
     operatorId: ctx.caller.operatorId,
     businessId: ctx.caller.businessId,
     ...(events ? { events } : {}),
     now: ctx.clock.date(),
   };
 };
+
+/**
+ * D37: el plan con el estado ACTUAL de los cobros de sus pasos (leído del
+ * cobro, sin escribir en el plan).
+ */
+const currentPlan = async (store: PaymentStore, plan: PlanRecord, now: Date) =>
+  toAppPlan(plan, now, await planCharges(store, [plan]));
 
 // GET /v1/plans
 const listPlans = operation<"operator">({
@@ -109,7 +119,7 @@ const getPlan = operation<"operator">({
     const d = await scoped(ctx);
     const plan = await getAppPlan({ ...d, planId: ctx.params.id ?? "" });
     if (!plan) throw new V1Error("not_found", "Ese plan no existe.");
-    send(ctx, 200, toAppPlan(plan, d.now));
+    send(ctx, 200, await currentPlan(d.store, plan, d.now));
   },
 });
 
@@ -240,7 +250,9 @@ const approvePlan = operation<"operator">({
     if (result.kind === "conflict")
       throw new V1Error("conflict", result.message);
     const plan = await settle(ctx, d.assistant, result.plan);
-    send(ctx, 200, { plan: toAppPlan(plan, ctx.clock.date()) });
+    send(ctx, 200, {
+      plan: await currentPlan(d.store, plan, ctx.clock.date()),
+    });
   },
 });
 

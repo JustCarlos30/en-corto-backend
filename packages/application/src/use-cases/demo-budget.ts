@@ -1,4 +1,4 @@
-// Tope de gasto de la demo por cuenta (D36). Cada cuenta propia (ADR 0017)
+// Tope de gasto de la demo por cuenta (D41). Cada cuenta propia (ADR 0017)
 // acumula en `accounts.demoSpendMicros` lo que cuesta atenderla: cada llamada
 // al modelo (tokens × precio) y cada plantilla de WhatsApp que se manda por
 // ella. Al llegar a DEMO_BUDGET_USD (total de por vida) el equipo deja de

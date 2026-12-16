@@ -8,8 +8,13 @@ import { createKapsoReceiver } from "./receiver.js";
 import { validKapsoSignature } from "./signature.js";
 
 // Mensajes de pacientes (números mexicanos): texto, botón de un mensaje
-// interactivo o respuesta rápida de plantilla. Solo firmados y recientes.
+// interactivo, respuesta rápida de plantilla o un archivo (imagen, documento
+// o audio, D36: solo que llegó; nunca el archivo ni su pie de foto). Solo
+// firmados y recientes.
 // Si el paciente tiene una cita abierta lo decide la API, no este decodificador.
+
+/** Archivos que acepta el receptor de Kapso (`acceptMedia`). */
+const MEDIA = ["image", "document", "audio"];
 
 type PatientDecoded = {
   /** 10 dígitos, sin lada de país. */
@@ -38,20 +43,23 @@ export function createPatientDecoder(options: {
         typeof from !== "string" ||
         // Celular de México en cualquiera de sus formas: 52… o 521….
         !/^521?\d{10}$/.test(from) ||
-        !["text", "interactive", "button"].includes(String(type))
+        !["text", "interactive", "button", ...MEDIA].includes(String(type))
       )
         return null;
       const decoded = createKapsoReceiver({
         ...options,
         recipient: from,
         acceptTemplateButtons: true,
+        acceptMedia: true,
       }).decode(raw, headers);
       if (decoded.kind !== "reply") return null;
       const age = now.getTime() - Date.parse(decoded.reply.sentAt);
       if (!Number.isFinite(age) || age < -60_000 || age > 300_000) return null;
       const answer = decoded.reply.answer;
       let input: PatientInput;
-      if (type === "text") {
+      if (MEDIA.includes(String(type))) {
+        input = { kind: "media" };
+      } else if (type === "text") {
         const text = answer.trim();
         if (!text) return null;
         input = { kind: "text", text: text.slice(0, 1000) };

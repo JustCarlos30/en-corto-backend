@@ -90,7 +90,7 @@ export function readApiV1Config(env: Env) {
     ...(testLoginUsers.length > 0 ? { testLoginUsers } : {}),
     /** BANK_ROUTING=required: `Me.canCharge` es false hasta que la CLABE esté activa. */
     requireOwnAccount: readBankRouting(env) === "required",
-    /** D36: tope de la demo; solo para `Me.demo` (el worker es quien topa). */
+    /** D41: tope de la demo; solo para `Me.demo` (el worker es quien topa). */
     ...(demoBudget ? { demoBudget } : {}),
   };
 }

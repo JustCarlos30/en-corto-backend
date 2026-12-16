@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_PRICE_DEFAULTS, readDemoBudget } from "./demo-budget.js";
 
-describe("readDemoBudget (D36)", () => {
+describe("readDemoBudget (D41)", () => {
   it("apagado sin DEMO_BUDGET_USD o con 0", () => {
     expect(readDemoBudget({})).toBeUndefined();
     expect(readDemoBudget({ DEMO_BUDGET_USD: "" })).toBeUndefined();

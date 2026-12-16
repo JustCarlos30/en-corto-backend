@@ -59,7 +59,7 @@ export function createInterpreter(ports: PaymentPorts) {
     try {
       const { text } = input;
       if (!llm) return MISSING_INTERPRETER;
-      // D36: cuenta en el tope de la demo: sin modelo, respuesta fija en el
+      // D41: cuenta en el tope de la demo: sin modelo, respuesta fija en el
       // mismo chat. El adaptador vuelve a preguntar antes de cada llamada.
       const budget = ports.demoBudget?.llm(task.operatorId);
       if (budget && !(await budget.allow())) return DEMO_LIMIT_REPLY;

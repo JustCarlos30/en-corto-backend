@@ -1,6 +1,6 @@
 import type { Env } from "./env.js";
 
-// Tope de gasto de la demo por cuenta (D36). Lo leen el worker (mide y topa)
+// Tope de gasto de la demo por cuenta (D41). Lo leen el worker (mide y topa)
 // y el api (solo `Me.demo`). Apagado sin DEMO_BUDGET_USD o con 0.
 //
 // - DEMO_BUDGET_USD: total de por vida por cuenta, en USD (p. ej. 4).

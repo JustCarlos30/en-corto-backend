@@ -95,7 +95,7 @@ export function appMe(
   /** BANK_ROUTING=required: sin CLABE activa en pey no hay cobros. */
   options: {
     requireOwnAccount?: boolean;
-    /** D36: DEMO_BUDGET_USD; sin él no hay `demo`. */
+    /** D41: DEMO_BUDGET_USD; sin él no hay `demo`. */
     demo?: DemoBudgetConfig;
   } = {},
 ) {
@@ -139,7 +139,7 @@ export function appMe(
      */
     canCharge,
     /**
-     * D36: tope de la demo (solo lectura). Falta sin DEMO_BUDGET_USD, sin
+     * D41: tope de la demo (solo lectura). Falta sin DEMO_BUDGET_USD, sin
      * cuenta propia o con la cuenta exenta. Con `capped`, el equipo responde
      * «Llegaste al límite de la demo…» y no salen plantillas.
      */

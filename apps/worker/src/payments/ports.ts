@@ -82,7 +82,7 @@ export interface PaymentPorts {
   /** D30: historial del chat de la app, para los mensajes del equipo. */
   chat?: Pick<ChatHistoryStore, "append">;
   /**
-   * D36: tope de gasto de la demo por cuenta (modelo y plantillas). Sin esto
+   * D41: tope de gasto de la demo por cuenta (modelo y plantillas). Sin esto
    * (DEMO_BUDGET_USD sin definir) no hay tope.
    */
   demoBudget?: DemoBudget;

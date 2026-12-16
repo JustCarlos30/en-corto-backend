@@ -7,7 +7,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createProposalInterpreter } from "./index.js";
 
-// D36: el adaptador pregunta al tope antes de cada llamada y suma el `usage`
+// D41: el adaptador pregunta al tope antes de cada llamada y suma el `usage`
 // (con tokens de caché) de cada respuesta. Datos inventados.
 
 const usage = {
@@ -76,7 +76,7 @@ function budget(allowances: boolean[]) {
   return { value, seen, allow };
 }
 
-describe("D36 · planner con tope", () => {
+describe("D41 · planner con tope", () => {
   it("suma el usage de cada llamada, incluidos los tokens de caché", async () => {
     const { llm, calls } = interpreter();
     const b = budget([]);

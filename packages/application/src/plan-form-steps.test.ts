@@ -344,10 +344,12 @@ describe("POST /v1/plans: Mover", () => {
     });
     expect(store.charges[0]).toMatchObject({
       appointmentAt: NEW_AT,
-      flow: { step: "offer" },
+      flow: { step: "offer", confirmed: "yes" },
     });
+    // D39: el aviso ofrece apartarla de una vez.
     expect(send).toHaveBeenCalledWith(ana.phone, {
       text: expect.stringContaining("tu cita quedó"),
+      buttons: [{ id: "pac_pagar", title: "Apartar ahora" }],
     });
     expect(after).toHaveBeenCalledWith(
       [expect.objectContaining({ kind: "move", chargeId: ID })],

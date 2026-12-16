@@ -206,7 +206,7 @@ describe.skipIf(!uri)("account store against real Mongo", () => {
     expect(await accounts.get("nuevo")).toBeNull();
   });
 
-  it("D36: el gasto de la demo se suma atómico, por modo y sin crear cuentas", async () => {
+  it("D41: el gasto de la demo se suma atómico, por modo y sin crear cuentas", async () => {
     const accounts = await openAccountStore(db, "live");
     const preview = await openAccountStore(db, "preview");
     expect(await accounts.touch("demo1", "5215511119999", now)).toBe("ok");

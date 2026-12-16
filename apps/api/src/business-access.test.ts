@@ -1139,6 +1139,64 @@ describe("WhatsApp solo para pacientes", () => {
     );
   });
 
+  // D36: una imagen («ya pagué mira») ya no se pierde: con cita abierta va al
+  // flujo del cliente (solo que llegó un archivo); sin cita, como siempre.
+  function mediaFixture(owner: string | undefined) {
+    const enqueue = vi.fn(async () => "queued" as const);
+    return {
+      enqueue,
+      api: fixture({
+        patients: {
+          decode: vi.fn(() => ({
+            phone: "5512345678",
+            messageKey: "p-img",
+            input: { kind: "media" as const },
+          })),
+          owner: vi.fn(async () => owner),
+          enqueue,
+          known: vi.fn(async () => "biz-1"),
+          recordInbound: vi.fn(async () => "recorded" as const),
+        },
+      }),
+    };
+  }
+
+  it("D36: imagen de un cliente con cita abierta va a su flujo, aunque sea operadora", async () => {
+    const m = mediaFixture("biz-1");
+    const api = await m.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(operatorMessage);
+    expect(await (await api.post("/webhooks/kapso", {})).json()).toEqual({
+      status: "queued",
+    });
+    expect(m.enqueue).toHaveBeenCalledWith(
+      {
+        id: "p-img",
+        businessId: "biz-1",
+        phone: "5512345678",
+        input: { kind: "media" },
+      },
+      new Date(at),
+    );
+    expect(api.business.chat.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("D36: imagen de una operadora sin cita abierta: el aviso de la app como siempre", async () => {
+    const m = mediaFixture(undefined);
+    const api = await m.api;
+    vi.mocked(api.business.decodeOperator).mockReturnValue(operatorMessage);
+    await api.post("/webhooks/kapso", {});
+    expect(m.enqueue).not.toHaveBeenCalled();
+    expect(api.business.chat.enqueue).toHaveBeenCalledWith(
+      {
+        operatorId: "operator-1",
+        messageKey: "p-hola",
+        sentAt: at,
+        command: "ayuda",
+      },
+      new Date(at),
+    );
+  });
+
   it("BAJA va primero aunque el número sea de una operadora con cita abierta", async () => {
     const enqueue = vi.fn(async () => "queued" as const);
     const optOut = vi.fn(async () => true);

@@ -12,10 +12,15 @@ export {
   type AppSession,
   type AppSessionScope,
   type Attendance,
+  CALENDAR_EVENT_ATTEMPTS,
+  CALENDAR_EVENT_RETRY_MS,
+  CHAT_AGENTS,
   CHAT_CLIENT_ID_MAX,
   CHAT_RETENTION_DAYS,
   CHAT_TEXT_MAX,
   type Charge,
+  type ChargeCalendarEvent,
+  type ChatAgent,
   type ChatChannel,
   type ChatMessage,
   type ChatRole,
@@ -179,6 +184,7 @@ export type {
 export type { EventOutbox, NewAppEvent } from "./ports/event-outbox.js";
 export type {
   CalendarEvent,
+  CalendarPlacement,
   CalendarWriter,
   McpCaller,
   McpEventTool,
@@ -375,16 +381,19 @@ export {
 } from "./use-cases/app-payments.js";
 export {
   type AppPlan,
+  type AppPlanChargeState,
   type AppPlanStatus,
   type AppPlanStep,
   appPlanStatus,
   approveAppPlan,
+  chargeStateOf,
   type DecisionResult,
   decodePlanCursor,
   encodePlanCursor,
   getAppPlan,
   listAppPlans,
   type ProposeResult,
+  planCharges,
   planClaimable,
   planStatus,
   proposeAppPlan,
@@ -452,6 +461,20 @@ export {
   platformBank,
 } from "./use-cases/clabe-owner.js";
 export { UNCERTAIN_GRACE_MS } from "./use-cases/codi-uncertain.js";
+export {
+  CALENDAR_PAST_MS,
+  CALENDAR_RECENT_MS,
+  type ConfirmedCalendar,
+  type ConfirmedCalendarDeps,
+  calendarClaimable,
+  calendarConfirmedText,
+  calendarEvent,
+  calendarRecent,
+  calendarTag,
+  calendarTitle,
+  placeMovedEvent,
+  syncConfirmedEvents,
+} from "./use-cases/confirmed-calendar.js";
 export {
   accessToken,
   CONNECT_FROM_SETTINGS,
@@ -531,6 +554,14 @@ export {
   type OperatorRegistry,
 } from "./use-cases/operator-registry.js";
 export {
+  attendanceConfirmed,
+  cancelPaidSiblings,
+  PAID_CONFIRMS_MS,
+  paidInReminderWindow,
+  sameAppointment,
+  sameAppointmentCharges,
+} from "./use-cases/paid-appointment.js";
+export {
   canonicalWhatsAppPhone,
   normalizePhone,
   PANEL_IMPORT_LIMIT,
@@ -576,6 +607,7 @@ export {
   CODI_EXPIRED_GRACE_MS,
   CODI_NUDGE_AFTER_MS,
   CODI_WARN_BEFORE_MS,
+  claimsPaid,
   codiExpiredPrompt,
   codiWarning,
   decide,
@@ -586,11 +618,15 @@ export {
   MAX_CODI_RETRIES,
   MOVE_STALE_MS,
   moveAppointment,
+  movedMessage,
   offerToPatient,
+  PAID_CLAIM_TEXT,
   PATIENT_BUTTON_ID,
   PATIENT_BUTTONS,
   type PatientFlowDeps,
   type PatientUnreachable,
+  paidClaimReply,
+  patientWhen,
   promptFor,
   releaseStaleMoves,
   sendConfirmation,
@@ -630,6 +666,7 @@ export { recordTestReply } from "./use-cases/record-test-reply.js";
 export {
   cancelReplacedCharges,
   replacedPlanChain,
+  retirableCharge,
 } from "./use-cases/replaced-plan.js";
 export { runPaymentMaintenance } from "./use-cases/run-payment-maintenance.js";
 export {

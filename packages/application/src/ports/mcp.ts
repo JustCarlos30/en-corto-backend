@@ -41,6 +41,8 @@ export type CalendarEvent = { title: string; start: string; end: string };
 export type McpEventTool = {
   tool: string;
   args(event: CalendarEvent): Record<string, unknown>;
+  /** D37: id del evento creado en la respuesta del servidor; "" si no viene. */
+  eventId?(text: string): string;
 };
 
 export type McpServerSpec = {
@@ -53,4 +55,17 @@ export type McpServerSpec = {
 /** Agenda en el calendario conectado; devuelve el texto para la operadora. */
 export interface CalendarWriter {
   createEvent(event: CalendarEvent): Promise<string>;
+  /**
+   * D37: crea el evento sin texto para la operadora y dice cómo salió. El
+   * worker lo usa para las citas confirmadas; sin token no llama al servidor.
+   */
+  place?(event: CalendarEvent): Promise<CalendarPlacement>;
 }
+
+/**
+ * D37: resultado de crear un evento; `id` puede faltar si no vino.
+ * `unreachable`: la llamada falló sin respuesta (no se sabe si se creó).
+ */
+export type CalendarPlacement =
+  | { status: "created"; id?: string }
+  | { status: "disconnected" | "unauthorized" | "failed" | "unreachable" };

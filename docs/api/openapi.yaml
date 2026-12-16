@@ -1657,7 +1657,7 @@ components:
         demo:
           type: object
           description: |
-            Tope de gasto de la demo (D36), solo lectura y aditivo. Falta si el
+            Tope de gasto de la demo (D41), solo lectura y aditivo. Falta si el
             servidor no tiene tope (`DEMO_BUDGET_USD` sin definir), si es una
             operadora fija o si la cuenta está exenta. Con `capped`, el equipo
             contesta en el chat «Llegaste al límite de la demo. Escríbenos para
@@ -1751,6 +1751,23 @@ components:
           description: Texto que la operadora aprueba; mismo que en WhatsApp.
         state: { type: string, enum: [pending, done, failed, skipped] }
         result: { type: string }
+        chargeState:
+          type: object
+          description: |
+            D37. Solo en pasos `charge`/`chargeNew` con `state: done`: en qué va
+            HOY su cobro, leído del cobro en cada respuesta (el plan no cambia).
+            `result` es el texto de cuando se ejecutó; para la etiqueta del paso
+            usa `label`. `waiting` sigue en curso; `paid`, `confirmed` y
+            `attended` ya quedaron; `cancelled`, `expired` y `missed` no.
+          required: [chargeId, status, label]
+          properties:
+            chargeId: { type: string }
+            status:
+              type: string
+              enum: [waiting, paid, confirmed, attended, missed, cancelled, expired]
+            label:
+              type: string
+              description: "«Pagado, confirmado por el banco», «Confirmó su asistencia», «Mandado, esperando al banco»…"
     Plan:
       type: object
       required: [id, status, createdAt, expiresAt, steps, source]
@@ -1785,6 +1802,15 @@ components:
         role: { type: string, enum: [operadora, asistente] }
         channel: { type: string, enum: [whatsapp, app] }
         text: { type: string }
+        agent:
+          type: string
+          enum: [encorto, agenda, quien, memoria, banco, recordatorio]
+          description: |
+            Quién del equipo firma el mensaje (D38). Solo en mensajes del
+            asistente que mandó el worker por su cuenta: `agenda` (la cita
+            confirmada quedó en el calendario) y `recordatorio` (aviso de
+            cita sin confirmar). Sin él, el cliente firma como hasta ahora:
+            «¡Ya cayó!» es de El Banco y lo demás de En Corto.
         planId: { type: string }
         status:
           type: string

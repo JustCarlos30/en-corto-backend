@@ -1,6 +1,7 @@
 export { createGoogleLogin, jwtClaims, LOGIN_SCOPES } from "./login.js";
 export {
   busyIntervals,
+  createdEventId,
   GOOGLE_CALENDAR_MCP,
   googleCalendarMcp,
   listEventsRange,

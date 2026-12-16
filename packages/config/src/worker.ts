@@ -33,7 +33,7 @@ export function readWorkerConfig(env: Env) {
     testRecipient,
     payments: readWorkerPayments(env, mode),
     connections: readConnectionsConfig(env, "worker"),
-    // D36: tope de gasto de la demo por cuenta; undefined = apagado.
+    // D41: tope de gasto de la demo por cuenta; undefined = apagado.
     demoBudget: readDemoBudget(env),
     business: business ? { ...business, apiKey } : undefined,
     // A new business can sign in before it has a patient or approved templates.

@@ -1107,7 +1107,7 @@ variable de hora y no había dónde poner la plantilla de hoy.
 | `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy (gana sobre `apartar`, D35) | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
 | `cita_apartado` | Aprobada | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de otro día (y de hoy solo si no hay `apartarHoy`, D35) | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
 | `recordatorio_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
-| `recordatorio_confirmacion` | Aprobada | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
+| `recordatorio_confirmacion` | Aprobada | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar (no si pagó en las 24 h previas, D36); desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
 | `pago_confirmado` | Aprobada | `KAPSO_TEMPLATE_YA_CAYO` (solo worker) | «¡Ya cayó!» a la profesional, además del push (D7, D34) | {{1}} alias del paciente, {{2}} importe, {{3}} pagos confirmados de hoy, {{4}} pagos de hoy | — |
 
 Las cinco están aprobadas por Meta y configuradas en producción (actualizado
@@ -1678,7 +1678,233 @@ la marca es de mejor esfuerzo y nunca frena la invitación).
 **Recortado.** «Ya contestó» se lee por teléfono, no por cobro: si el mismo
 cliente tiene dos citas abiertas, un mensaje cuenta para ambas.
 
-## D36 · Tope de gasto de la demo por cuenta
+## D36 · Pagar confirma la cita; «ya pagué» no cuenta como pago
+
+**Por qué.** En producción el cliente eligió «Código QR» a las 23:28 para su
+cita de hoy a las 23:40, pagó a las 23:29 y recibió «✅ Pago recibido…». A las
+23:30 le llegó `recordatorio_confirmacion`: «…de hoy a las 23:40 sigue sin
+confirmar. ¿Confirmas tu asistencia?». Lo mandó el recordatorio de asistencia
+de D25 (`sendConfirmation`): `confirmations` toma cualquier cita pagada de las
+próximas 24 h, y la cita de hoy usa `recordatorioHoy`. Su «Sí, confirmo» llevó
+`pac_vengo` (de ahí «¡Perfecto, …! Te esperamos.»), no `pac_pagar` (D30).
+Además, otro cobro sin pagar de la misma cita (otro plan) seguía vivo y podía
+disparar el aviso de D30.
+
+**Decisión.** «Misma cita» = mismo teléfono del cliente y mismo instante de
+`appointmentAt` (se compara como instante, no como texto).
+
+1. **Pago dentro de las 36 h antes de la cita** (`verifiedAt ≥ cita − 36 h`,
+   `PAID_CONFIRMS_MS`; eran 24 h): pagar fue su confirmación. El
+   recordatorio del día anterior sale 24 h antes de la cita, así que 36 h
+   cubre también a quien pagó en las 12 h previas a ese recordatorio: en
+   producción un cliente pagó a las 8:40 su cita del día siguiente a las
+   10:00 (25 h 20 min antes) y a las 10:00 le llegó «¿Confirmas tu
+   asistencia?». `sendConfirmation` no le escribe y marca el
+   cobro con `PaymentStore.confirmByPayment` (`flow.reminded: true`,
+   `flow.confirmed: "yes"`, sin cambiar el paso: el comprobante sigue
+   saliendo). Si pagó antes, el recordatorio del día anterior sale como
+   siempre (D25).
+2. **Al conciliar el pago** (`reconcilePayment`, worker), los otros cobros de
+   la misma cita en `draft`/`offered` sin `transactionId` ni `codiId` se
+   cancelan con el mismo `store.cancel` de D24/D32 (`cancelPaidSiblings`).
+   Nunca se toca un cobro pagado, enviándose o ya en CoDi. Si falla, el pago
+   ya quedó.
+3. **Red de seguridad en D30.** Antes de reclamar el aviso, si otro cobro de
+   la misma cita está pagado o con «Sí, confirmo» / «Ahí estaré»
+   (`flow.confirmed: "yes"`), no hay aviso a ella ni recordatorio al cliente;
+   si está pagado, este cobro se cancela como en 2. No se reclama
+   (`flow.unconfirmed` queda sin escribir). Otra cita del mismo cliente se
+   avisa igual.
+
+4. **«Ya pagué» o una imagen.** Antes, una imagen del cliente se descartaba
+   en el decodificador de pacientes; si el número también era de una
+   operadora (la dueña probándose como cliente), recibía «Este WhatsApp
+   ahora es solo para tus pacientes…». Ahora, con cita abierta (gana el
+   cliente, como en D24), una imagen, un documento o un audio llega al flujo
+   como `{ kind: "media" }`. No se guarda ni el archivo, ni su id, ni el pie
+   de foto. Lo mismo pasa con un texto que dice que ya pagó (`claimsPaid`:
+   «ya pagué», «ya te pagué», «listo, pagado»…, por regex, sin modelo)
+   cuando ese texto no responde al paso (10 dígitos en «otro celular» siguen
+   su camino). Si el cobro sigue sin pagar (pasos `offer` a `waiting`, sin
+   invitación pendiente ni modo solo asistencia), se le contesta «Gracias.
+   En cuanto el banco confirme tu pago te aviso por aquí.» con los botones
+   del paso. Sale una vez cada 10 min por cobro (`claimPaidAck`,
+   `flow.paidClaimAt`). **Nunca cuenta como pago**: el cobro no cambia
+   (regla de oro). Sin cobro por pagar, una imagen no tiene respuesta y el
+   texto sigue como antes. Sin cita abierta, todo sigue igual (la operadora
+   recibe el aviso de la app).
+
+**Datos.** `flow.reminded` y `flow.confirmed` ya existían; `flow.paidClaimAt`
+(ISO) es nuevo. `confirmByPayment` y `claimPaidAck` son escrituras del
+worker: el api sigue sin escribir cobros (`readOnlyPayments` las bloquea).
+Sin índice ni permiso nuevo. `PatientInput` gana `{ kind: "media" }`.
+
+**Recortado.** Si la cita pagada se mueve y la hora nueva queda dentro de
+las 24 h del pago, tampoco sale el recordatorio de asistencia.
+
+## D37 · La cita confirmada llega al calendario; el paso del plan dice en qué va el cobro
+
+**Por qué.** En una prueba real la profesional aprobó tres cobros de cita en
+el chat de la app («Cóbrale a … la consulta de hoy a las 11:40 p.m»). El
+cliente pagó el anticipo por CoDi (verificado) y confirmó. Después preguntó
+«las citas las agendaste en mi calendar??» y el equipo contestó, con razón,
+que en su calendario solo estaban sus dos eventos: el worker solo llamaba a
+`create_event` al **mover** una cita, nunca al confirmarla. Además, en el
+chat cada paso de cobro seguía diciendo «Mandado, esperando al banco · En
+curso» aunque el cobro ya estaba pagado, y también en una cita que ya pasó.
+
+**Decisión.**
+
+1. **Cita confirmada = un evento.** Confirmada es lo mismo que en D36
+   (`attendanceConfirmed`): cobro `verified` (anticipo o total, verificado
+   por el banco) o `flow.confirmed: "yes"` («Sí, confirmo» / «Ahí estaré»,
+   también en modo solo asistencia de `BANK_ROUTING=required`, donde el cobro
+   sigue `offered`). El mantenimiento del worker
+   (`syncConfirmedEvents`, en `flows.ts`) toma las citas confirmadas sin
+   evento (`PaymentStore.calendarDue`: pagadas o confirmadas en los últimos
+   2 días, cita desde hace 24 h, hasta 10 por ciclo) y crea **un** evento de
+   1 h en el calendario conectado: «✅ Juan · Consulta (pagada)», o
+   «(confirmada)» si confirmó sin pagar. Sin teléfono en el título.
+2. **Una sola vez.** Antes de llamar a Google se reclama en el cobro
+   (`claimCalendarEvent` → `calendar.state: "claimed"`, solo si sigue
+   confirmada, sin cancelar, en esa hora y sin evento) y al terminar se
+   guarda el id que devolvió `create_event` (`finishCalendarEvent` →
+   `created`, `eventId`, `tag`). Pagar y luego decir «Sí, confirmo» no crea
+   otro. Si otro cobro de la misma cita (D36: mismo teléfono y mismo
+   instante) ya tiene evento, este queda `skipped`. Un gemelo cancelado al
+   pagar nunca crea evento (no está confirmado).
+3. **Nunca frena el pago ni la confirmación.** Corre aparte, en el
+   mantenimiento; `settle`, el comprobante y la respuesta al cliente no lo
+   esperan. Si Google falla, el cobro queda `calendar.state: "failed"` (sin
+   `eventId`) y se reintenta a los 10 min, hasta 3 intentos por hora de cita.
+   La línea de log solo dice el motivo (`failed`, `unreachable`,
+   `unauthorized`, `disconnected`), sin nombre, teléfono ni id. Sin
+   calendario conectado no se reclama ni se llama (`calendarConnected`: hay
+   token, sin llamar al MCP); esas citas se agendan cuando lo conecte, si
+   aún entran en la ventana.
+4. **Mover reusa lo guardado.** El servidor MCP de Calendar solo nos permite
+   `create_event` (ADR 0018: `update_event`/`delete_event` no están en la
+   lista), así que no se puede mover ni borrar un evento. Al mover una cita
+   (D17 o el cambio que pidió el cliente) se crea el evento de la hora
+   nueva con el mismo reclamo (`moved: true`) y su id reemplaza al de la
+   hora anterior, así la confirmación no crea un segundo. Repetir el mismo
+   cambio no duplica. Se le sigue pidiendo a ella que borre el viejo.
+5. **El paso del plan dice en qué va el cobro hoy.** `/v1/plans`,
+   `/v1/plans/{id}` y la respuesta de aprobar agregan `chargeState` a cada
+   paso `charge`/`chargeNew` ya hecho, **leído del cobro en cada
+   respuesta** (`planCharges` + `chargeStateOf`; el plan guardado no
+   cambia y el api sigue sin escribir cobros): `paid` «Pagado, confirmado
+   por el banco», `confirmed` «Confirmó su asistencia», `attended` «Pagado ·
+   ya vino» / «Ya vino», `missed`, `cancelled` «Cancelado», `expired`
+   «Venció sin pagarse» y `waiting` «Mandado, esperando al banco» (o
+   «…esperando que confirme» en solo asistencia). `result` sigue siendo el
+   texto de cuando se ejecutó.
+
+6. **La Agenda lo dice en el chat.** Cuando el evento queda creado
+   (`created`), el worker deja un mensaje del equipo en el chat de la app
+   (`calendarConfirmedText`, por el mismo `say` de D30): «📅 La Agenda: el
+   pago de Juan confirmó su cita del jue 17 de dic, 10:00. Ya está en tu
+   calendario.», o «Juan confirmó su cita…» si confirmó sin pagar. Una vez
+   por evento, sin push (el «¡Ya cayó!» o el aviso de que confirmó ya
+   sonaron). Si el evento falla, se omite o no hay calendario conectado, no
+   hay mensaje. Es mejor esfuerzo: si el chat falla, el evento ya quedó y el
+   mensaje no se reintenta. Al mover una cita no cambia nada: ese texto ya
+   lo da el paso del plan.
+
+**Clientes.** La app (`src/lib/plans.ts` `stepBadge`, y
+`src/lib/process.ts` `stepTone`/`stepNote` que lo usan) y la web
+(`src/lib/process.ts` `stepTone`/`stepNote`, `src/lib/team.ts`
+`doneLabel`) escriben «Mandado, esperando al banco» para todo paso
+`charge`/`chargeNew` con `state: done`, sin mirar el cobro: es texto fijo en
+el cliente, no un campo cacheado. Tienen que usar `step.chargeState.label`
+cuando venga, con tono «en curso» solo para `waiting` (hecho para `paid`,
+`confirmed`, `attended`; apagado para `cancelled`, `expired`, `missed`), y
+volver a pedir el plan (`GET /v1/plans/{id}`) al recibir `charge.updated` o
+`payment.verified`, porque pagar no publica `plan.updated`. Los dos llevan
+copia de `openapi.yaml` y deben actualizarla y regenerar tipos
+(`pnpm api:types`).
+
+**Datos.** `Charge.calendar` (`state`, `appointmentAt`, `at`, `attempts`,
+`eventId?`, `tag?`) es nuevo y lo escribe solo el worker
+(`readOnlyPayments` bloquea las tres operaciones nuevas en el api). Sin
+índice ni permiso nuevo. `CalendarWriter.place` y `McpEventTool.eventId`
+son opcionales.
+
+**Recortado.** Un evento ya creado no cambia: si se creó «(confirmada)» y
+luego paga, el título no pasa a «(pagada)»; si la cita se cancela, el
+evento se queda (no hay `delete_event`). Si la llamada a Google se corta sin
+respuesta (`unreachable`) se reintenta; si Google sí lo había creado, puede
+quedar un duplicado. Citas confirmadas de hace más de 24 h, o pagadas hace
+más de 2 días, no se agendan.
+
+## D38 · El mensaje del chat dice quién del equipo lo firma
+
+**Por qué.** La app y la web firman cada mensaje del asistente con un rol
+del equipo, pero lo deciden por el texto: si empieza con «¡Ya cayó!» es El
+Banco; todo lo demás, En Corto. Los mensajes que el worker manda por su
+cuenta (el aviso de cita sin confirmar de D30 y el de la cita confirmada en
+el calendario de D37) salían firmados por En Corto aunque son de El
+Recordatorio y de La Agenda.
+
+**Decisión.** `ChatMessage.agent` (opcional, aditivo): `encorto`, `agenda`,
+`quien`, `memoria`, `banco` o `recordatorio`. Lo escribe quien manda el
+mensaje, solo en mensajes del asistente:
+
+| Mensaje | `agent` |
+| --- | --- |
+| «📅 La Agenda: el pago de … confirmó su cita…» (D37) | `agenda` |
+| «⏰ … no ha confirmado su cita…» (D30) | `recordatorio` |
+| La pregunta única de D30 y las respuestas del modelo | sin `agent` |
+
+Se guarda en `chat_messages.agent` y sale en `GET /v1/chat`
+(`chatMessageWire`). Un valor desconocido guardado no se devuelve; un
+mensaje de la operadora con `agent` se rechaza al guardar.
+
+**Clientes.** Con `agent`, la app y la web firman con ese rol; sin él, siguen
+con su regla por texto. Una app que no conoce el campo lo ignora y firma En
+Corto, como antes: por eso el texto de D37 sigue diciendo «La Agenda».
+
+
+## D39 · Elegir horario al reagendar confirma la cita y ofrece apartarla
+
+Un cliente que pedía cambiar su cita y elegía un horario volvía a quedar «sin
+confirmar»: el cambio borraba `flow.confirmed` y, horas antes, el aviso de D30
+le preguntaba otra vez si venía, justo después de decirle «¡Te esperamos!».
+
+1. **Reagendar confirma.** Cuando la profesional aprueba el cambio que pidió el
+   cliente (`store.reschedule`, paso `moving`), un cobro sin pagar (`offered`)
+   queda con `flow.confirmed: "yes"`. Ya no entra en `unconfirmedDue` ni en
+   `claimUnconfirmed`: no hay aviso de D30 ni recordatorio para esa cita.
+   Mover la cita por cuenta de la profesional (`moveByOperator`, D17) no
+   confirma nada: el cliente no eligió.
+2. **La pagada no cambia.** Sigue en `paid` con `flow.reminded: false`: su
+   recordatorio del día anterior (D25) sale para el horario nuevo.
+3. **El aviso ofrece apartar.** «✅ Listo, tu cita quedó el … ¡Te esperamos!»
+   suma, si hay un cobro por pagar (no solo asistencia), «Si gustas apartarla
+   de una vez, puedes pagar … con CoDi. Si no, así queda confirmada.» con el
+   botón «Apartar ahora» (mismo payload que «Confirmar y apartar»: sigue el
+   flujo de anticipo/total y CoDi). Es mensaje libre, dentro de la ventana.
+4. **Si no paga, no pasa nada más.** La cita queda confirmada sin pago; el
+   cobro sigue `offered` y ella lo ve así en la app. No hay recordatorio
+   automático de esa cita.
+
+
+## D40 · Los mensajes al cliente: fecha completa y renglones cortos
+
+Los mensajes libres al cliente (no las plantillas aprobadas por Meta, que no
+cambian) eran un solo párrafo con la fecha abreviada («jue 17 de dic, 11:00»).
+
+1. **Fecha sin abreviaturas** (`patientWhen`): «jueves 17 de diciembre a las
+   11:00», en negritas. Los botones de horario siguen con la forma corta de
+   `formatWhen`: WhatsApp corta el botón a 20 caracteres. Lo que lee la
+   profesional (chat, planes) tampoco cambia.
+2. **Un renglón por idea.** Saludo, dato y pregunta van en renglones aparte;
+   el cobro CoDi dice los pasos numerados («1. Abre la app de tu banco. 2.
+   Toca *Pagar*.»); el comprobante separa «*Pago recibido*» de
+   «*Comprobante*».
+3. No cambia qué se manda, cuándo, ni los botones: solo el texto.
+
+## D41 · Tope de gasto de la demo por cuenta
 
 **Por qué.** Cualquiera puede abrir una cuenta con Google y probar el equipo.
 Cada mensaje al equipo llama a Claude y cada invitación o recordatorio por
@@ -1858,10 +2084,10 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `KAPSO_TEMPLATE_CITA` | api, worker | Ya existía en el worker (invitación `apartar`); ahora el api también la lee para `clientChannel` (D26). |
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). Desde D34, `pago_confirmado` con 4 variables: alias, importe, confirmados y total del día. |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
-| `DEMO_BUDGET_USD` | worker, api | Opcional (D36). Tope de gasto de la demo por cuenta, total de por vida en USD (p. ej. `4`). Sin definir o `0`: apagado. El worker mide y topa; el api solo llena `Me.demo`. |
-| `DEMO_BUDGET_EXEMPT_OPERATORS` | worker, api | Opcional (D36). `operatorId`s sin tope, separados por coma (máx. 50). La dueña de la CLABE de la plataforma ya está exenta sin esto. |
-| `DEMO_PRICE_INPUT_MTOK_USD`, `DEMO_PRICE_OUTPUT_MTOK_USD`, `DEMO_PRICE_CACHE_WRITE_MTOK_USD`, `DEMO_PRICE_CACHE_READ_MTOK_USD` | worker | Opcionales (D36). USD por millón de tokens; por omisión los de Claude Sonnet 5.5: `2`, `10`, `2.5` y `0.1`. |
-| `DEMO_PRICE_TEMPLATE_USD` | worker | Opcional (D36). USD por plantilla de WhatsApp enviada; por omisión `0.02`. |
+| `DEMO_BUDGET_USD` | worker, api | Opcional (D41). Tope de gasto de la demo por cuenta, total de por vida en USD (p. ej. `4`). Sin definir o `0`: apagado. El worker mide y topa; el api solo llena `Me.demo`. |
+| `DEMO_BUDGET_EXEMPT_OPERATORS` | worker, api | Opcional (D41). `operatorId`s sin tope, separados por coma (máx. 50). La dueña de la CLABE de la plataforma ya está exenta sin esto. |
+| `DEMO_PRICE_INPUT_MTOK_USD`, `DEMO_PRICE_OUTPUT_MTOK_USD`, `DEMO_PRICE_CACHE_WRITE_MTOK_USD`, `DEMO_PRICE_CACHE_READ_MTOK_USD` | worker | Opcionales (D41). USD por millón de tokens; por omisión los de Claude Sonnet 5.5: `2`, `10`, `2.5` y `0.1`. |
+| `DEMO_PRICE_TEMPLATE_USD` | worker | Opcional (D41). USD por plantilla de WhatsApp enviada; por omisión `0.02`. |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
 | `BANK_ROUTING` | worker y api | `off` (omisión): todo a la cuenta de la plataforma. `on`: a la CLABE propia ya activa, si no a la plataforma. `required`: solo a la CLABE propia activa; sin ella no se llama a pey, el paciente solo confirma asistencia y `Me.canCharge` es false. La conciliación además exige que el pago llegue a la cuenta guardada en `Charge.bankAccountId` (la que se usó al crear el cobro). Requiere `BANK_REGISTRATION` ≠ `off`. |
 
