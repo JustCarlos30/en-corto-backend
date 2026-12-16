@@ -17,7 +17,7 @@ import {
   formatPesos,
   type PatientAlertKind,
 } from "@encorto/domain";
-import { markReoffered } from "../operations/handlers/charges.js";
+import { markOffered, markReoffered } from "../operations/handlers/charges.js";
 import { formatWhen } from "../operations/handlers/drafts.js";
 import type { AssistantStore } from "../ports/assistant-store.js";
 import type {
@@ -183,9 +183,11 @@ export function appointmentDay(
 }
 
 /**
- * Plantilla de la invitación: `apartar` si está configurada; si no, la de
- * citas de HOY solo cuando la cita es hoy y aún no pasa. Nunca la de hoy para
- * otro día (su texto dice «hoy a las»).
+ * Plantilla de la invitación, por día (D35): cita de HOY que aún no pasa →
+ * `apartarHoy` («tu consulta de hoy a las…») si está configurada; cualquier
+ * otro día → `apartar` («tu consulta es el…»). Una cita de hoy con solo
+ * `apartar` configurada usa `apartar` (fecha completa: también es correcta).
+ * Nunca la de hoy para otro día (su texto dice «hoy a las»).
  */
 function offerTemplate(
   d: Pick<PatientFlowDeps, "send" | "now">,
@@ -201,12 +203,12 @@ function offerTemplate(
       return "recordatorioHoy";
     return undefined;
   }
-  if (d.send.hasTemplate("apartar")) return "apartar";
   if (
-    d.send.hasTemplate("apartarHoy") &&
-    appointmentDay(c.appointmentAt, d.now()) === "today"
+    appointmentDay(c.appointmentAt, d.now()) === "today" &&
+    d.send.hasTemplate("apartarHoy")
   )
     return "apartarHoy";
+  if (d.send.hasTemplate("apartar")) return "apartar";
   return undefined;
 }
 
@@ -547,7 +549,7 @@ export async function offerToPatient(
     // Hay plantilla, pero solo para citas de hoy: se dice tal cual (D25).
     return {
       reason:
-        !c.flow?.attendanceOnly && d.send.hasTemplate("apartarHoy")
+        !c.flow?.attendanceOnly && !template && d.send.hasTemplate("apartarHoy")
           ? WINDOW_CLOSED_TODAY_ONLY_REASON
           : channel.reason,
     };
@@ -625,10 +627,12 @@ export async function handlePatientMessage(
   }
   await reply(promptFor(from, charge, clinic));
   // La invitación que estaba pendiente acaba de salir como respuesta (D24).
-  if (from === "offer" && charge.flow.offerPending && !d.simulated)
+  if (from === "offer" && charge.flow.offerPending && !d.simulated) {
     await d.store
       .markOfferPending(charge.id, false, d.now())
       .catch(() => false);
+    await markOffered(d.store, charge.id, d.now());
+  }
   return true;
 }
 
@@ -785,6 +789,7 @@ export async function deliverPendingOffers(
         sent++;
         // Salió tarde: cuenta para la regla de un solo recordatorio (D30).
         await markReoffered(d.store, c.id, now);
+        await markOffered(d.store, c.id, now);
       }
     }
   }

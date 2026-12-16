@@ -1084,12 +1084,14 @@ variable de hora y no había dónde poner la plantilla de hoy.
 
 **Decisión.**
 
-- **Invitación (`offerToPatient`):** `apartar` si está configurada → si no, la
-  de citas de hoy (`apartarHoy`) solo si la cita es **hoy** en la zona del
-  negocio (America/Mexico_City) y aún no pasa → si no, texto libre con la
-  ventana abierta → si no, queda pendiente (D24). La de hoy nunca sale para
-  otro día. Si es la única plantilla y la cita es otro día, el motivo dice «la
-  plantilla aprobada solo sirve para citas de hoy» (no «aún no está aprobada»).
+- **Invitación (`offerToPatient`), por día desde D35:** cita **hoy** en la
+  zona del negocio (America/Mexico_City) que aún no pasa → la de citas de hoy
+  (`apartarHoy`) si está configurada, aunque `apartar` también lo esté; si
+  no, `apartar`. Cualquier otro día → `apartar`. Sin plantilla que aplique →
+  texto libre con la ventana abierta → si no, queda pendiente (D24). La de
+  hoy nunca sale para otro día. Si es la única plantilla y la cita es otro
+  día, el motivo dice «la plantilla aprobada solo sirve para citas de hoy»
+  (no «aún no está aprobada»).
 - **Recordatorio de asistencia (`sendConfirmation`):** `recordatorio` solo si
   la cita es **mañana**; `recordatorioHoy` solo si es **hoy**; si no aplica,
   texto libre con ventana o `patient_unreachable`, como antes.
@@ -1102,8 +1104,8 @@ variable de hora y no había dónde poner la plantilla de hoy.
 
 | Plantilla en Kapso (es_MX) | Estado | Variable de entorno (worker; las de invitación también en el api, D26) | Ranura | Variables | Botones (payload) |
 | --- | --- | --- | --- | --- | --- |
-| `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
-| `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de cualquier día | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
+| `confirmacion_cita` | Aprobada | `KAPSO_TEMPLATE_CITA_HOY` | `apartarHoy`: invitación de una cita de hoy (gana sobre `apartar`, D35) | {{1}} nombre de pila, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_pagar` (apartar); «Necesito reagendar» → `pac_cambiar` (cambiar horario) |
+| `cita_apartado` | Pendiente | `KAPSO_TEMPLATE_CITA` | `apartar`: invitación de otro día (y de hoy solo si no hay `apartarHoy`, D35) | {{1}} nombre, {{2}} negocio, {{3}} fecha y hora, {{4}} monto o «anticipo o total» | «Sí, confirmo» → `pac_pagar`; «Necesito cambiar» → `pac_cambiar` |
 | `recordatorio_cita` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO` | `recordatorio`: día anterior (solo si la cita es mañana) | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Ahí estaré» → `pac_vengo` (confirma); «Necesito cambiar» → `pac_cambiar` |
 | `recordatorio_confirmacion` | Pendiente | `KAPSO_TEMPLATE_CITA_RECORDATORIO_HOY` | `recordatorioHoy`: cita de hoy pagada y sin confirmar; desde D30 también la invitación de hoy sin contestar | {{1}} nombre, {{2}} negocio, {{3}} hora `HH:MM` | «Sí, confirmo» → `pac_vengo` (pagada) o `pac_pagar` (sin contestar, D30); «Necesito reagendar» → `pac_cambiar` |
 | `pago_confirmado` | Pendiente | — (no se usa: WhatsApp ya no le escribe a la profesional, D16) | — | — | — |
@@ -1385,7 +1387,9 @@ aprobar, el **worker** guarda el hecho en `business_memory` y cambia solo
 
 **C. El aviso.** Con el aviso activo (1, 2 o 3 h), cada ciclo el worker toma
 las citas sin confirmar de las próximas 24 h (`unconfirmedDue`) y, cuando
-`ahora ≥ cita − horas` y la cita aún no pasa, **reclama** el cobro antes de
+`ahora ≥ cita − horas`, la cita aún no pasa y la invitación le llegó hace al
+menos 30 min (`flow.offeredAt`, D35; antes de eso no hace nada ni marca
+nada y lo revisa en el ciclo siguiente), **reclama** el cobro antes de
 mandar nada (`claimUnconfirmed`: `offered`, paso `offer`, sin cancelar, misma
 `appointmentAt` y `flow.unconfirmed.appointmentAt` distinta). Una sola vez por
 cita aunque el worker se reinicie; si la cita se mueve, la hora nueva cuenta
@@ -1400,8 +1404,9 @@ como otra cita. Luego:
    Valeria 👋 Tu cita en *Negocio* de hoy a las 17:00 sigue sin confirmar.
    ¿Confirmas tu asistencia?» con los mismos botones); si no, nada (sin
    `patient_unreachable` ni log). Tampoco sale si su invitación sigue
-   pendiente (`offerPending`) o si hoy ya recibió otro recordatorio de esa
-   cita (abajo).
+   pendiente (`offerPending`), si hoy ya recibió otro recordatorio de esa
+   cita (abajo) o si ya escribió después de la invitación (`client_replied`,
+   D35).
 2. **A ella:** `patient.alert` `appointment_unconfirmed` con `chargeId`,
    `alias` y `appointmentAt` (push «Cita sin confirmar» · «Valeria Ruiz no ha
    confirmado su cita de las 17:00. ¿Le recuerdo, liberas el espacio o la
@@ -1410,13 +1415,18 @@ como otra cita. Luego:
 
 > ⏰ Valeria Ruiz no ha confirmado su cita de hoy a las 17:00. Le mandé un
 > recordatorio por WhatsApp para que confirme.
-> ¿Le recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale»,
-> «libera el espacio» o «déjala así».
+> ¿Liberas el espacio o la dejas así? Respóndeme «libera el espacio» o
+> «déjala así».
 
    (o «No le escribí: no te ha escrito en las últimas 24 horas y la plantilla
    de recordatorio aún no está aprobada.», «No le escribí otra vez: hoy ya
-   recibió un recordatorio.», «No le escribí: no tiene permiso para
-   mensajes.», «Su invitación todavía no le llega…»).
+   recibió un recordatorio.», «No le escribí otra vez: ya contestó después de
+   su invitación, pero no confirmó.», «No le escribí: no tiene permiso para
+   mensajes.», «Su invitación todavía no le llega…»). Desde D35, solo cuando
+   **no** le llegó un recordatorio se ofrece también «recuérdale»: «¿Le
+   recuerdo, liberas el espacio o la dejas así? Respóndeme «recuérdale»,
+   «libera el espacio» o «déjala así».» El push dice «¿Liberas el espacio o
+   la dejas así?» en ambos casos.
 3. **Lo que elija**, por el camino determinista y con aprobación:
    «recuérdale» → `Recordar ID` (reenvía la invitación, D24; permitido porque
    lo pide ella); «libera el espacio» → `Cancelar ID` (D24); el texto le
@@ -1430,7 +1440,7 @@ en el cobro, en el día del negocio (America/Mexico_City):
 
 | Lo que pudo recibir el cliente de esa cita | Dónde queda | ¿Bloquea el recordatorio de D30? |
 | --- | --- | --- |
-| Invitación a apartar (al aprobar) | flujo `offer` | No: es la invitación, no un recordatorio |
+| Invitación a apartar (al aprobar) | flujo `offer`, `flow.offeredAt` (D35) | No: es la invitación, no un recordatorio; pero el aviso entero espera 30 min desde que le llegó (D35) |
 | Invitación reenviada (`Recordar` de un cobro `offered`) o que salió tarde (pendiente, D24) | `flow.reofferedAt` (nuevo) | Sí, si fue hoy |
 | Avisos del cobro CoDi (D29) | `flow.codi.warnedAt/expiredAt/nudgedAt` | Sí, si fue hoy (no aplica a `offer`, se lee por regla general) |
 | Recordatorio de pago (`Recordar` de un cobro `pending`) | `reminderAt` con `reminderState` ≠ `queued` | Sí, si fue hoy |
@@ -1445,8 +1455,9 @@ pendiente, D30 no le escribe) y este. Un «recuérdale» de ella sí sale.
 
 - `payment_charges.flow.unconfirmed` = `{ appointmentAt, alertedAt,
   remindedAt?, client }` (`client`: `template`, `window`, `no_channel`,
-  `already_reminded`, `no_consent`, `offer_pending`) y
-  `payment_charges.flow.reofferedAt`. Los escribe el worker; `remindedAt` es
+  `already_reminded`, `no_consent`, `offer_pending`, `client_replied` desde
+  D35), `payment_charges.flow.reofferedAt` y `payment_charges.flow.offeredAt`
+  (D35). Los escribe el worker; `remindedAt` es
   el reclamo (si WhatsApp no lo acepta no se reintenta, y el chat lo dice).
 - `accounts.settings.unconfirmedAlertHours` (0–3; lo escriben el api con
   `PATCH /v1/me` y el worker con el `Recuerda` aprobado) y
@@ -1606,6 +1617,63 @@ Meta rechaza una plantilla con variables de menos.
   `API_V1=on` obligatoria no pasa).
 - `KAPSO_TEMPLATE_YA_CAYO` debe apuntar a `pago_confirmado` (o a otra con las
   mismas 4 variables).
+
+## D35 · La invitación por día y el aviso de cita sin confirmar espera 30 min
+
+**Por qué.** En producción la profesional aprobó una cita de hoy a las 22:00 a
+las 21:39 y al cliente le llegaron dos plantillas en 20 s: `cita_apartado`
+(«tu consulta con … es el …», la de `apartar`, que ganaba aunque la cita
+fuera hoy) y `recordatorio_confirmacion` («…de hoy a las 22:00 sigue sin
+confirmar»). La segunda la mandó el aviso de cita sin confirmar (D30): ella
+acababa de activar «avisarme 2 h antes» y la cita estaba a 20 min. A ella
+también le llegó, 20 s después de aprobar, «⏰ … no ha confirmado su cita…
+Le mandé un recordatorio… ¿Le recuerdo…?», que se leía como si la cita no se
+hubiera agendado y le ofrecía otro recordatorio que ya había salido.
+
+**Decisión.**
+
+1. **Plantilla de la invitación por día** (`offerTemplate`, cambia D25): cita
+   de **hoy** que aún no pasa → `apartarHoy` (`confirmacion_cita`) si está
+   configurada; cualquier otro día → `apartar` (`cita_apartado`). Una cita de
+   hoy con solo `apartar` configurada usa `apartar` (su fecha completa
+   también es correcta). Lo demás no cambia: texto libre con la ventana
+   abierta, si no pendiente (D24), y el motivo «la plantilla aprobada solo
+   sirve para citas de hoy» cuando solo hay `apartarHoy` y la cita es otro
+   día. El modo solo asistencia (`flow.attendanceOnly`: `recordatorio` /
+   `recordatorioHoy`) y el recordatorio del día anterior (`sendConfirmation`)
+   no cambian.
+2. **El aviso de cita sin confirmar no se encima a la invitación** (cambia
+   D30). Cada vez que la invitación le llega al cliente se guarda
+   `flow.offeredAt` (`PaymentStore.markOffered`, Mongo y fake): al aprobar,
+   al reenviarla (`Recordar`), al salir tarde por el worker (D24) o como
+   respuesta a su mensaje. Si le llegó hace **menos de 30 min**, el worker no
+   hace nada con ese cobro: ni aviso a ella ni recordatorio al cliente, y no
+   lo reclama (`flow.unconfirmed` queda sin escribir); lo vuelve a revisar en
+   los ciclos siguientes. Si la cita llega antes de cumplirse los 30 min,
+   nunca se avisa de ese cobro. Cobros de antes de D35 (sin `offeredAt`) se
+   avisan como antes.
+3. **Si ya contestó, no se le recuerda.** Pasados los 30 min, si el cliente
+   escribió al WhatsApp del negocio después de que le llegó la invitación
+   (último mensaje entrante de su teléfono, el mismo registro de la ventana
+   de 24 h; sus mensajes van a su cita abierta), a ella sí se le avisa y al
+   cliente no se le escribe: `client: "client_replied"`. Queda reclamado
+   como cualquier aviso, así que no se reintenta.
+4. **El texto no se contradice.** Si el recordatorio le llegó, el chat ya no
+   ofrece «recuérdale»: «¿Liberas el espacio o la dejas así? Respóndeme
+   «libera el espacio» o «déjala así».» Si no le llegó (sin canal, ya
+   recordado hoy, ya contestó, sin permiso o pendiente), sigue «¿Le recuerdo,
+   liberas el espacio o la dejas así?…». El push (`unconfirmedPushBody`) no
+   sabe si salió el recordatorio y dice solo «¿Liberas el espacio o la dejas
+   así?». «Recuérdale» escrito por ella sigue funcionando en ambos casos.
+
+**Datos (aditivos).** `payment_charges.flow.offeredAt` (ISO; lo escribe el
+worker; solo en cobros `offered` en el paso `offer`) y el valor
+`client_replied` en `flow.unconfirmed.client`. Sin índice ni permiso nuevo:
+el api sigue sin escribir cobros (`readOnlyPayments` bloquea `markOffered`;
+la marca es de mejor esfuerzo y nunca frena la invitación).
+
+**Recortado.** «Ya contestó» se lee por teléfono, no por cobro: si el mismo
+cliente tiene dos citas abiertas, un mensaje cuenta para ambas.
 
 ## Migrar teléfonos antes de encender API_V1
 

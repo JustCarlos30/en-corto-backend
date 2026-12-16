@@ -87,13 +87,13 @@ export const PATIENT_ALERT_PUSH: Readonly<
   // respaldo si el evento llega sin ellos.
   appointment_unconfirmed: {
     title: "Cita sin confirmar",
-    body: "Un cliente no ha confirmado su cita. ¿Le recuerdo, liberas el espacio o la dejas así?",
+    body: "Un cliente no ha confirmado su cita. ¿Liberas el espacio o la dejas así?",
   },
 };
 
-/** «Ana no ha confirmado su cita de las 17:00. ¿Le recuerdo…?» (D30). */
+/** «Ana no ha confirmado su cita de las 17:00. ¿Liberas el espacio…?» (D30). */
 export function unconfirmedPushBody(alias: string, appointmentAt: string) {
-  return `${alias} no ha confirmado su cita de las ${businessTime(appointmentAt)}. ¿Le recuerdo, liberas el espacio o la dejas así?`;
+  return `${alias} no ha confirmado su cita de las ${businessTime(appointmentAt)}. ¿Liberas el espacio o la dejas así?`;
 }
 
 type Content = {

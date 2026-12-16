@@ -808,6 +808,15 @@ export function memoryPayments(
       c.flow = { ...c.flow, reofferedAt: now.toISOString() };
       return true;
     },
+    async markOffered(id: string, now: Date) {
+      const c = charges.find(
+        (x) =>
+          x.id === id && x.status === "offered" && x.flow?.step === "offer",
+      );
+      if (!c?.flow) return false;
+      c.flow = { ...c.flow, offeredAt: now.toISOString() };
+      return true;
+    },
     async optOut(phone: string) {
       for (const [i, p] of patientRows.entries())
         if (p.phone === phone)

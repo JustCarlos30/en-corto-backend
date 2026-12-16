@@ -330,7 +330,11 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     };
     expect(await s.claimUnconfirmed?.(id, notice, now)).toBe(false);
     expect(await s.markReoffered?.(id, now)).toBe(false);
+    expect(await s.markOffered?.(id, now)).toBe(false);
     await s.offer(id, "op", now);
+    // D35: hora en que le llegó la invitación (otra vez: se actualiza).
+    expect(await s.markOffered?.(id, now)).toBe(true);
+    expect((await s.get(id))?.flow?.offeredAt).toBe(now.toISOString());
     expect((await s.unconfirmedDue?.(now))?.map((c) => c.id)).toContain(id);
     // A más de 24 h o ya pasada: no.
     expect(
@@ -362,8 +366,11 @@ describe.skipIf(!uri)("patient flow store (live Mongo)", async () => {
     });
     expect(await s.markReoffered?.(id, later)).toBe(true);
     expect((await s.get(id))?.flow?.reofferedAt).toBe(later.toISOString());
+    expect(await s.markOffered?.(id, later)).toBe(true);
+    expect((await s.get(id))?.flow?.offeredAt).toBe(later.toISOString());
     // Confirmó (tocó «Confirmar y apartar»): deja de ser candidato.
     await s.advanceFlow(id, "offer", { step: "amount" }, later);
+    expect(await s.markOffered?.(id, later)).toBe(false);
     expect((await s.unconfirmedDue?.(now))?.map((c) => c.id)).not.toContain(id);
     expect(
       await s.claimUnconfirmed?.(

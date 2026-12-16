@@ -126,11 +126,68 @@ describe("D25 · invitación con la plantilla de citas de hoy", () => {
     });
   });
 
-  it("`apartar` configurada gana: fecha completa y monto (4 variables)", async () => {
+  it("D35 · cita de hoy: la de hoy aunque `apartar` también esté configurada", async () => {
     const o = offer(["apartar", "apartarHoy"], TODAY);
+    expect(await o.result).toBe(true);
+    expect(o.templates).toEqual([
+      {
+        name: "apartarHoy",
+        params: ["Sofía", "Estudio Luna", "17:00"],
+        buttons: [B.pagar, B.cambiar],
+      },
+    ]);
+  });
+
+  it("D35 · cita de mañana u otro día: `apartar` con fecha completa y monto (4 variables)", async () => {
+    for (const at of [TOMORROW, LATER]) {
+      const o = offer(["apartar", "apartarHoy"], at);
+      expect(await o.result).toBe(true);
+      expect(o.templates[0]?.name).toBe("apartar");
+      expect(o.templates[0]?.params).toHaveLength(4);
+    }
+  });
+
+  it("D35 · cita de hoy con solo `apartar`: sale `apartar`", async () => {
+    const o = offer(["apartar"], TODAY);
     expect(await o.result).toBe(true);
     expect(o.templates[0]?.name).toBe("apartar");
     expect(o.templates[0]?.params).toHaveLength(4);
+  });
+
+  it("D35 · solo asistencia (sin CLABE) no cambia: recordatorio de hoy o de mañana, nunca las de apartar", async () => {
+    const all: PatientTemplate[] = [
+      "apartar",
+      "apartarHoy",
+      "recordatorio",
+      "recordatorioHoy",
+    ];
+    for (const [at, name] of [
+      [TODAY, "recordatorioHoy"],
+      [TOMORROW, "recordatorio"],
+    ] as const) {
+      const s = sender(all);
+      expect(
+        await offerToPatient(
+          {
+            send: s.send,
+            clinic: async () => "Estudio Luna",
+            simulated: false,
+            now: () => NOW,
+            window: closed,
+          },
+          charge(at, {
+            flow: { step: "offer", updatedAt: "", attendanceOnly: true },
+          }),
+        ),
+      ).toBe(true);
+      expect(s.templates).toEqual([
+        {
+          name,
+          params: ["Sofía", "Estudio Luna", businessTime(at)],
+          buttons: [B.vengo, B.cambiar],
+        },
+      ]);
+    }
   });
 
   it("los botones de la plantilla siguen el flujo: «Sí, confirmo» aparta, «Necesito reagendar» cambia", () => {

@@ -119,6 +119,8 @@ async function offerCharge(
     ? `anticipo *$${formatPesos(charge.depositMinor)}* o total *$${formatPesos(charge.totalMinor ?? charge.amountMinor)}*`
     : `*$${formatPesos(charge.amountMinor)}*`;
   const sent = await offer(charge);
+  // Le llegó: el aviso de cita sin confirmar espera 30 min desde aquí (D35).
+  if (sent === true) await markOffered(d.store, charge.id, d.now());
   // Sin plantilla y fuera de la ventana de 24 h: no se intentó y se dice por
   // qué. La invitación queda pendiente en el cobro y el worker la manda en
   // cuanto el cliente escriba (D24).
@@ -215,6 +217,7 @@ export async function reofferCharge(
   await d.store.markOfferPending(charge.id, false, d.now());
   // Cuenta para la regla de un solo recordatorio al día (D30).
   await markReoffered(d.store, charge.id, d.now());
+  await markOffered(d.store, charge.id, d.now());
   return `📨 Le reenvié a ${who} la invitación de su cita del ${formatWhen(charge.appointmentAt)}. Te aviso cuando pague.`;
 }
 
@@ -228,6 +231,19 @@ export async function markReoffered(
     await store.markReoffered?.(id, now);
   } catch {
     // Solo afina la regla de un recordatorio; la invitación ya salió.
+  }
+}
+
+/** `flow.offeredAt` (D35), mejor esfuerzo: un store sin él no falla. */
+export async function markOffered(
+  store: Pick<PaymentStore, "markOffered">,
+  id: string,
+  now: Date,
+): Promise<void> {
+  try {
+    await store.markOffered?.(id, now);
+  } catch {
+    // Solo afina cuándo avisar de la cita sin confirmar; ya salió.
   }
 }
 

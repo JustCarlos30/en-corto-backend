@@ -95,6 +95,12 @@ export type PatientFlow = {
    * (pendiente, D24): cuenta para la regla de un solo recordatorio (D30).
    */
   reofferedAt?: string;
+  /**
+   * Cuándo le llegó al cliente la invitación la última vez (al aprobar, al
+   * reenviarla o al salir tarde). El aviso de cita sin confirmar
+   * (D30) espera 30 min desde aquí (D35).
+   */
+  offeredAt?: string;
   /** Cita sin confirmar (D30): aviso a la profesional y recordatorio único. */
   unconfirmed?: UnconfirmedNotice;
   /**
@@ -122,7 +128,9 @@ export type UnconfirmedNotice = {
     | "no_channel"
     | "already_reminded"
     | "no_consent"
-    | "offer_pending";
+    | "offer_pending"
+    /** Ya escribió o tocó un botón después de la invitación (D35). */
+    | "client_replied";
 };
 
 /** Avisos al cliente sobre la solicitud CoDi en curso (D29). */
