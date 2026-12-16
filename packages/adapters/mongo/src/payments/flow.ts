@@ -44,7 +44,7 @@ export function flowOperations({
   | "markReoffered"
 > {
   return {
-    async offer(id, operatorId, now) {
+    async offer(id, operatorId, now, offerOptions) {
       return charges.findOneAndUpdate(
         {
           _id: key(id),
@@ -56,7 +56,11 @@ export function flowOperations({
         {
           $set: {
             status: "offered",
-            flow: { step: "offer", updatedAt: now.toISOString() },
+            flow: {
+              step: "offer",
+              updatedAt: now.toISOString(),
+              ...(offerOptions?.attendanceOnly ? { attendanceOnly: true } : {}),
+            },
           },
         },
         after,

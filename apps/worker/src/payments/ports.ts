@@ -36,6 +36,8 @@ export interface PaymentPorts {
   sendReminder: (phone: string) => Promise<boolean>;
   hasOperator: (id: string) => boolean;
   now: () => Date;
+  /** BANK_ROUTING=required: false mientras la CLABE de la operadora no esté activa. */
+  canCharge?: (operatorId: string) => Promise<boolean>;
   // Asistente multiacción (ADR 0014); sin él, Proponer arma un solo borrador.
   assistant?: AssistantStore;
   // Conexiones OAuth de solo lectura (ADR 0015).

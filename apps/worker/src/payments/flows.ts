@@ -260,6 +260,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
       interpret: (input) => interpret(input, task, allowed),
       ...(offer ? { offer } : {}),
       ...(reminderDelivery ? { reminderDelivery } : {}),
+      ...(ports.canCharge ? { canCharge: ports.canCharge } : {}),
       ...(assistant
         ? {
             assistant: (op) =>
@@ -292,6 +293,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
                   : {}),
                 ...(offer ? { offer } : {}),
                 ...(reminderDelivery ? { reminderDelivery } : {}),
+                ...(ports.canCharge ? { canCharge: ports.canCharge } : {}),
                 ...(move ? { move } : {}),
                 moveByOperator: moveByOperatorStep,
                 ...(message ? { message } : {}),
@@ -334,6 +336,7 @@ export function createPaymentFlows(ports: PaymentPorts) {
           ...(connections?.calendar ? { calendar: connections.calendar } : {}),
           ...(offer ? { offer } : {}),
           ...(reminderDelivery ? { reminderDelivery } : {}),
+          ...(ports.canCharge ? { canCharge: ports.canCharge } : {}),
           ...(move ? { move } : {}),
           moveByOperator: moveByOperatorStep,
           ...(message ? { message } : {}),

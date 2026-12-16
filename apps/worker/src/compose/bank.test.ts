@@ -53,7 +53,12 @@ describe("composición del registro de CLABE", () => {
     const events = memoryEventOutbox();
     let saved = 0;
     const bank = composeBankRegistration({
-      config: { registrar: "pey", apiKey: "sk", routing: false },
+      config: {
+        registrar: "pey",
+        apiKey: "sk",
+        routing: false,
+        requireOwnAccount: false,
+      },
       store: {
         claimBank: async () => queue.shift() ?? null,
         finishBank: async () => ++saved < 3,
@@ -103,7 +108,12 @@ describe("composición del registro de CLABE", () => {
         }),
     );
     const bank = composeBankRegistration({
-      config: { registrar: "pey", apiKey: "sk", routing: false },
+      config: {
+        registrar: "pey",
+        apiKey: "sk",
+        routing: false,
+        requireOwnAccount: false,
+      },
       store,
       accounts: { get: async () => null },
       transport: transport as unknown as typeof fetch,
@@ -112,7 +122,7 @@ describe("composición del registro de CLABE", () => {
     });
     expect(await bank.processBanks()).toBe(true);
     expect(finished[0]).toMatchObject({ status: "pendiente", peyId: PEY_ID });
-    expect(bank.bankAccountFor).toBeUndefined();
+    expect(bank.gatewayRouting).toBeUndefined();
     // Sin trabajo: no vuelve a Mongo durante 30 s.
     expect(await bank.processBanks()).toBe(false);
     const calls = vi.mocked(store.claimBank).mock.calls.length;
@@ -130,7 +140,7 @@ describe("composición del registro de CLABE", () => {
     const finished: AccountBank[] = [];
     const transport = vi.fn();
     const bank = composeBankRegistration({
-      config: { registrar: "manual", routing: false },
+      config: { registrar: "manual", routing: false, requireOwnAccount: false },
       store: {
         claimBank: async () => queue.shift() ?? null,
         finishBank: async (_id, _c, b) => {
@@ -152,15 +162,19 @@ describe("composición del registro de CLABE", () => {
       id === "op1" ? account({ status: "activa", peyId: PEY_ID }) : null,
     );
     const bank = composeBankRegistration({
-      config: { registrar: "manual", routing: true },
+      config: { registrar: "manual", routing: true, requireOwnAccount: false },
       store: { claimBank: async () => null, finishBank: async () => false },
       accounts: { get },
     });
-    expect(await bank.bankAccountFor?.({ operatorId: "op1" } as Charge)).toBe(
-      PEY_ID,
-    );
     expect(
-      await bank.bankAccountFor?.({ operatorId: "otro" } as Charge),
+      await bank.gatewayRouting?.bankAccountFor?.({
+        operatorId: "op1",
+      } as Charge),
+    ).toBe(PEY_ID);
+    expect(
+      await bank.gatewayRouting?.bankAccountFor?.({
+        operatorId: "otro",
+      } as Charge),
     ).toBeUndefined();
   });
 
@@ -173,7 +187,12 @@ describe("composición del registro de CLABE", () => {
     const claimBank = vi.fn(async () => null);
     const transport = vi.fn();
     const bank = composeBankRegistration({
-      config: { registrar: "pey", apiKey: "sk", routing: true },
+      config: {
+        registrar: "pey",
+        apiKey: "sk",
+        routing: true,
+        requireOwnAccount: false,
+      },
       store: { claimBank, finishBank: async () => false },
       accounts: { get: async () => owner },
       transport: transport as unknown as typeof fetch,
@@ -183,7 +202,9 @@ describe("composición del registro de CLABE", () => {
     expect(transport).not.toHaveBeenCalled();
     // Sin `bankAccountId` propio: el gateway usa PEY_BANK_ACCOUNT_ID.
     expect(
-      await bank.bankAccountFor?.({ operatorId: "op1" } as Charge),
+      await bank.gatewayRouting?.bankAccountFor?.({
+        operatorId: "op1",
+      } as Charge),
     ).toBeUndefined();
   });
 });

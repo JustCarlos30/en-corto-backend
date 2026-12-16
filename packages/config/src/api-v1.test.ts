@@ -33,6 +33,7 @@ describe("API_V1 y sus variables", () => {
       clientChannel: "window",
       corsOrigins: ["https://app.encorto.mx", "http://localhost:5173"],
       eventsPollMs: 500,
+      requireOwnAccount: false,
     });
     for (const [key, value] of [
       ["API_CORS_ORIGINS", "http://app.encorto.mx"],

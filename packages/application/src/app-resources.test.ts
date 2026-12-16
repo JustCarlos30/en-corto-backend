@@ -288,9 +288,24 @@ describe("perfil v1", () => {
       clientChannel: "window",
       // D30: aviso de citas sin confirmar apagado (sin cuenta propia).
       unconfirmedAlertHours: 0,
+      canCharge: true,
     });
     // D26: con plantilla de invitación configurada.
     expect(appMe(caller, null, "template").clientChannel).toBe("template");
+  });
+
+  it("canCharge: con CLABE propia obligatoria, solo si ya está activa", () => {
+    const required = { requireOwnAccount: true };
+    expect(appMe(caller, account).canCharge).toBe(true);
+    expect(appMe(caller, account, "window", required).canCharge).toBe(true);
+    for (const status of ["por-registrar", "pendiente", "rechazada"] as const)
+      expect(
+        appMe(caller, { ...account, bank: { status } }, "window", required)
+          .canCharge,
+      ).toBe(false);
+    // Una operadora fija no tiene CLABE propia: tampoco cobra en este modo.
+    expect(appMe(caller, null, "window", required).canCharge).toBe(false);
+    expect(appMe(caller, null).canCharge).toBe(true);
   });
 
   it("valida como el alta (dígito verificador, anticipo, campos)", () => {

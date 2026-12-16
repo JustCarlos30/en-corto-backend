@@ -3,6 +3,10 @@ import { readJson } from "./http.js";
 import { toTransaction } from "./mapping.js";
 import { idPattern } from "./shared.js";
 
+/** Motivo visible para la operadora cuando su CLABE aún no puede cobrar. */
+export const OWN_ACCOUNT_PENDING =
+  "CLABE_PENDIENTE: tu CLABE aún no está activa en pey";
+
 /** Gateway HTTP de PEY: cobros CoDi push o QR y consulta de transacciones. */
 export function createPeyGateway(options: {
   apiKey: string;
@@ -13,6 +17,11 @@ export function createPeyGateway(options: {
    * pey); undefined o error → `bankAccountId` (la cuenta de la plataforma).
    */
   bankAccountFor?: (charge: Charge) => Promise<string | undefined>;
+  /**
+   * BANK_ROUTING=required: sin cuenta propia activa (o si falla la consulta)
+   * el cobro se rechaza sin llamar a pey; nunca cae en la de la plataforma.
+   */
+  requireOwnAccount?: boolean;
   transport?: typeof fetch;
 }): PaymentGateway {
   if (
@@ -33,16 +42,24 @@ export function createPeyGateway(options: {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  const accountFor = async (charge: Charge) => {
+  /** Cuenta destino; `blocked` = no hay a dónde cobrar (modo required). */
+  const accountFor = async (
+    charge: Charge,
+  ): Promise<{ blocked: true } | { blocked: false; id?: string }> => {
     try {
       const own = await options.bankAccountFor?.(charge);
-      if (own && idPattern.test(own)) return own;
+      if (own && idPattern.test(own)) return { blocked: false, id: own };
     } catch {
       console.error(
-        "pey: sin cuenta propia del consultorio, cobra la plataforma",
+        options.requireOwnAccount
+          ? "pey: no pude leer la cuenta del consultorio, no se cobra"
+          : "pey: sin cuenta propia del consultorio, cobra la plataforma",
       );
     }
-    return options.bankAccountId;
+    if (options.requireOwnAccount) return { blocked: true };
+    return options.bankAccountId
+      ? { blocked: false, id: options.bankAccountId }
+      : { blocked: false };
   };
   return {
     async create(charge) {
@@ -58,7 +75,12 @@ export function createPeyGateway(options: {
         charge.amountMinor > 100_000_000
       )
         return { status: "rejected" };
-      const bankAccountId = await accountFor(charge);
+      const target = await accountFor(charge);
+      if (target.blocked) {
+        log("rejected own_account_pending");
+        return { status: "rejected", reason: OWN_ACCOUNT_PENDING };
+      }
+      const bankAccountId = target.id;
       try {
         const response = await request("/codi/pn", {
           amount: charge.amountMinor / 100,
@@ -98,6 +120,7 @@ export function createPeyGateway(options: {
             status: "accepted",
             transactionId: data.transactionId,
             codiId: data.codiId,
+            ...(bankAccountId ? { bankAccountId } : {}),
           };
         }
         log(`unknown http=${response.status} body=${shape(data)}`);
@@ -119,7 +142,12 @@ export function createPeyGateway(options: {
         charge.amountMinor > 100_000_000
       )
         return { status: "rejected" };
-      const bankAccountId = await accountFor(charge);
+      const target = await accountFor(charge);
+      if (target.blocked) {
+        log("rejected own_account_pending");
+        return { status: "rejected", reason: OWN_ACCOUNT_PENDING };
+      }
+      const bankAccountId = target.id;
       try {
         const response = await request("/codi/qr", {
           amount: charge.amountMinor / 100,
@@ -156,7 +184,12 @@ export function createPeyGateway(options: {
           /^[A-Za-z0-9]{6,40}$/.test(data.id)
         ) {
           log(`accepted http=${response.status} image=${image ? "yes" : "no"}`);
-          return { status: "accepted", qrId: data.id, image };
+          return {
+            status: "accepted",
+            qrId: data.id,
+            image,
+            ...(bankAccountId ? { bankAccountId } : {}),
+          };
         }
         log(`unknown http=${response.status} body=${shape(data)}`);
         return { status: "unknown" };

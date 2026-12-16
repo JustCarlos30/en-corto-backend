@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readBankRegistration } from "./bank.js";
+import { readBankRegistration, readBankRouting } from "./bank.js";
 
 it("registro de CLABE apagado por defecto y validado", () => {
   expect(readBankRegistration({}, "live")).toBeUndefined();
@@ -26,17 +26,49 @@ it("pey exige API key en live; preview nunca llama a pey", () => {
       { BANK_REGISTRATION: "pey", PEY_API_KEY: "sk", BANK_ROUTING: "on" },
       "live",
     ),
-  ).toEqual({ registrar: "pey", apiKey: "sk", routing: true });
+  ).toEqual({
+    registrar: "pey",
+    apiKey: "sk",
+    routing: true,
+    requireOwnAccount: false,
+  });
   expect(
     readBankRegistration(
       { BANK_REGISTRATION: "pey", PEY_API_KEY: "sk" },
       "preview",
     ),
-  ).toEqual({ registrar: "manual", routing: false });
+  ).toEqual({ registrar: "manual", routing: false, requireOwnAccount: false });
   expect(
     readBankRegistration(
       { BANK_REGISTRATION: "manual", PEY_API_KEY: "sk" },
       "live",
     ),
-  ).toEqual({ registrar: "manual", apiKey: "sk", routing: false });
+  ).toEqual({
+    registrar: "manual",
+    apiKey: "sk",
+    routing: false,
+    requireOwnAccount: false,
+  });
+});
+
+it("required: solo la CLABE propia y nunca sin registro", () => {
+  expect(
+    readBankRegistration(
+      { BANK_REGISTRATION: "pey", PEY_API_KEY: "sk", BANK_ROUTING: "required" },
+      "live",
+    ),
+  ).toEqual({
+    registrar: "pey",
+    apiKey: "sk",
+    routing: true,
+    requireOwnAccount: true,
+  });
+  // Sin registro ninguna CLABE llega a activa: bloquearía todo en silencio.
+  for (const routing of ["on", "required"])
+    expect(() =>
+      readBankRegistration({ BANK_ROUTING: routing }, "live"),
+    ).toThrow("BANK_REGISTRATION");
+  expect(readBankRouting({})).toBe("off");
+  expect(readBankRouting({ BANK_ROUTING: "required" })).toBe("required");
+  expect(() => readBankRouting({ BANK_ROUTING: "si" })).toThrow("BANK_ROUTING");
 });

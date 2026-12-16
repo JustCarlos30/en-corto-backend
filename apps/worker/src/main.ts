@@ -89,8 +89,11 @@ function paymentFlows(
   >,
   clinicOf: (operatorId: string) => Promise<string | undefined>,
   patientFlow: boolean,
-  /** Cobros a la cuenta propia ya activa (BANK_ROUTING=on). */
-  bankAccountFor?: Parameters<typeof createPeyGateway>[0]["bankAccountFor"],
+  /** Cobros a la CLABE propia ya activa (BANK_ROUTING=on|required). */
+  bank?: Pick<
+    ReturnType<typeof composeBankRegistration>,
+    "gatewayRouting" | "canCharge"
+  >,
 ) {
   const config = cfg.payments;
   const business = cfg.business;
@@ -102,7 +105,7 @@ function paymentFlows(
       cfg.mode === "live"
         ? createPeyGateway({
             ...config,
-            ...(bankAccountFor ? { bankAccountFor } : {}),
+            ...bank?.gatewayRouting,
           })
         : createPreviewPeyGateway(),
     llm: config.llm ? createProposalInterpreter(config.llm) : undefined,
@@ -123,6 +126,7 @@ function paymentFlows(
       return (await sender.send("recordatorio")).status === "accepted";
     },
     hasOperator,
+    ...(bank?.canCharge ? { canCharge: bank.canCharge } : {}),
     now: () => new Date(),
     log: logOnce,
     ...extras,
@@ -351,7 +355,7 @@ async function main() {
             },
             clinicOf,
             Boolean(patientInbox),
-            bank?.bankAccountFor,
+            bank,
           )
         : undefined;
     // Cada cuenta activa opera su propio consultorio (ADR 0017), también sus
@@ -404,7 +408,7 @@ async function main() {
             },
             clinicOf,
             Boolean(patientInbox),
-            bank?.bankAccountFor,
+            bank,
           );
         })();
         flows.catch(() => tenants.delete(businessId));

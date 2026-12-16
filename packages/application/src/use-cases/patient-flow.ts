@@ -190,7 +190,17 @@ export function appointmentDay(
 function offerTemplate(
   d: Pick<PatientFlowDeps, "send" | "now">,
   c: Charge,
-): "apartar" | "apartarHoy" | undefined {
+): "apartar" | "apartarHoy" | "recordatorio" | "recordatorioHoy" | undefined {
+  // Sin CLABE activa no se habla de pago: la plantilla de recordatorio solo
+  // pide confirmar asistencia o cambiar (y dice «mañana» u «hoy»).
+  if (c.flow?.attendanceOnly) {
+    const day = appointmentDay(c.appointmentAt, d.now());
+    if (day === "tomorrow" && d.send.hasTemplate("recordatorio"))
+      return "recordatorio";
+    if (day === "today" && d.send.hasTemplate("recordatorioHoy"))
+      return "recordatorioHoy";
+    return undefined;
+  }
   if (d.send.hasTemplate("apartar")) return "apartar";
   if (
     d.send.hasTemplate("apartarHoy") &&
@@ -208,6 +218,14 @@ export function promptFor(
 ): PatientMessage {
   switch (step) {
     case "offer":
+      if (c.flow?.attendanceOnly)
+        return {
+          text: `Hola ${firstName(c)} 👋 Tu cita en ${clinic} es el ${formatWhen(c.appointmentAt)}. ¿Nos confirmas que vienes?`,
+          buttons: [
+            { id: B.vengo, title: "Ahí estaré" },
+            { id: B.cambiar, title: "Necesito cambiar" },
+          ],
+        };
       return {
         // Primero confirmar la cita; el pago es cómo se aparta. La plantilla
         // aprobada («apartar») no cambia: esto es solo el mensaje libre.
@@ -285,6 +303,11 @@ export function promptFor(
       };
     case "paid":
     case "closed":
+      if (c.flow?.attendanceOnly)
+        return {
+          text: `Tu cita del ${formatWhen(c.appointmentAt)} está confirmada ✅. Si necesitas cambiarla, avísame.`,
+          buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
+        };
       return {
         text: `Tu cita del ${formatWhen(c.appointmentAt)} está apartada ✅. Si necesitas cambiarla, avísame.`,
         buttons: [{ id: B.cambiar, title: "Necesito cambiar" }],
@@ -349,6 +372,16 @@ export function decide(c: Charge, input: PatientInput): FlowDecision {
     };
   switch (step) {
     case "offer":
+      // Sin CLABE activa la cita solo se confirma, nunca se cobra. «Sí,
+      // confirmo» de las plantillas lleva el payload de «pagar»: también
+      // confirma (p. ej. el recordatorio de cita sin confirmar, D30).
+      if (c.flow?.attendanceOnly)
+        return button === B.vengo || button === B.pagar
+          ? {
+              change: { step: "closed", confirmed: "yes" },
+              action: { kind: "confirmed" },
+            }
+          : keep;
       if (button !== B.pagar) return keep;
       return c.depositMinor
         ? { change: { step: "amount" }, action: { kind: "none" } }
@@ -513,9 +546,10 @@ export async function offerToPatient(
     d.skipped?.("offer");
     // Hay plantilla, pero solo para citas de hoy: se dice tal cual (D25).
     return {
-      reason: d.send.hasTemplate("apartarHoy")
-        ? WINDOW_CLOSED_TODAY_ONLY_REASON
-        : channel.reason,
+      reason:
+        !c.flow?.attendanceOnly && d.send.hasTemplate("apartarHoy")
+          ? WINDOW_CLOSED_TODAY_ONLY_REASON
+          : channel.reason,
     };
   }
   const clinic = await d.clinic(c);
@@ -529,7 +563,7 @@ export async function offerToPatient(
         template === "apartar"
           ? offerParams(c, clinic)
           : [firstName(c), clinic, businessTime(c.appointmentAt)],
-        [B.pagar, B.cambiar],
+        c.flow?.attendanceOnly ? [B.vengo, B.cambiar] : [B.pagar, B.cambiar],
       );
     await d.send.send(c.patient.phone, promptFor("offer", c, clinic));
     return true;

@@ -49,11 +49,19 @@ export interface PaymentStore {
   cancel(id: string, operatorId: string): Promise<boolean>;
   creationResult(
     id: string,
-    result: CreationResult | { status: "accepted"; qrId: string },
+    result:
+      | CreationResult
+      | { status: "accepted"; qrId: string; bankAccountId?: string },
     now: Date,
   ): Promise<void>;
   /** Borrador → offered: el paciente elige monto y forma de pago (flujo de cita). */
-  offer(id: string, operatorId: string, now: Date): Promise<Charge | null>;
+  offer(
+    id: string,
+    operatorId: string,
+    now: Date,
+    /** Sin CLABE activa: la invitación solo pide confirmar asistencia. */
+    options?: { attendanceOnly?: boolean },
+  ): Promise<Charge | null>;
   /**
    * Invitación a apartar que no salió (`pending: true`) o que ya salió o se
    * descarta (`false`). Marcar exige `offered` en el paso `offer`; desmarcar

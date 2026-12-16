@@ -1570,7 +1570,7 @@ components:
       description: |
         `profile` y `bank` faltan para una operadora fija de la plataforma (sin
         cuenta propia, ADR 0017): no tiene perfil editable ni cuenta en pey.
-      required: [operatorId, businessId, phone, channel, clientChannel, unconfirmedAlertHours]
+      required: [operatorId, businessId, phone, channel, clientChannel, unconfirmedAlertHours, canCharge]
       properties:
         operatorId: { type: string }
         businessId: { type: string }
@@ -1646,6 +1646,14 @@ components:
             propia). Siempre presente (aditivo). La app y la web pueden
             mostrarlo como un interruptor con las horas y cambiarlo con
             `PATCH /me`.
+        canCharge:
+          type: boolean
+          description: |
+            false cuando el servidor exige CLABE propia (BANK_ROUTING=required)
+            y la de esta profesional aún no está `activa` en pey. Mientras
+            tanto, al aprobar una cita el cliente solo recibe «¿nos confirmas
+            que vienes?» y no se cobra nada; la app y la web deben avisarlo.
+            Siempre presente (aditivo).
     PaymentStatus:
       type: string
       enum: [draft, offered, sending, pending, verified, expired, rejected, unknown, cancelled]
@@ -1674,6 +1682,10 @@ components:
         status: { $ref: "#/components/schemas/PaymentStatus" }
         attendance: { type: string, enum: [scheduled, attended, missed, cancelled] }
         payMethod: { type: string, enum: [push, qr] }
+        attendanceOnly:
+          type: boolean
+          enum: [true]
+          description: Se aprobó sin CLABE activa; al cliente solo se le pidió confirmar asistencia, sin pago.
         createdAt: { type: string, format: date-time }
         approvedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }

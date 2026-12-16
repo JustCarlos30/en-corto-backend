@@ -1722,7 +1722,7 @@ implementada es `--merge-strategy report` (la de omisión). Para resolver a mano
 | `KAPSO_TEMPLATE_YA_CAYO` | worker | Plantilla aprobada de «¡Ya cayó!» (aviso opcional por WhatsApp, además del push). Desde D34, `pago_confirmado` con 4 variables: alias, importe, confirmados y total del día. |
 | `TRUST_PROXY_HOPS` | api | Proxies de confianza delante del api (0–5; por omisión 0; **2 en producción**, CloudFront + ALB). Define la IP de los topes (D3). |
 | `BANK_REGISTRATION` | worker | `off` (omisión), `manual` o `pey`: registro de la CLABE (D13). |
-| `BANK_ROUTING` | worker | `on` cobra a la CLABE propia ya activa; por omisión `off`. |
+| `BANK_ROUTING` | worker y api | `off` (omisión): todo a la cuenta de la plataforma. `on`: a la CLABE propia ya activa, si no a la plataforma. `required`: solo a la CLABE propia activa; sin ella no se llama a pey, el paciente solo confirma asistencia y `Me.canCharge` es false. La conciliación además exige que el pago llegue a la cuenta guardada en `Charge.bankAccountId` (la que se usó al crear el cobro). Requiere `BANK_REGISTRATION` ≠ `off`. |
 
 Con `API_V1` apagada (o sin definir) el api y el worker no leen ninguna de estas
 variables (salvo `TRUST_PROXY_HOPS`, `BANK_*`, `PLATFORM_CLABE_*` y las
