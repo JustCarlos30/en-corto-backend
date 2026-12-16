@@ -46,6 +46,9 @@ export function createPeyGateway(options: {
   };
   return {
     async create(charge) {
+      const started = Date.now();
+      const log = (outcome: string) =>
+        diagnose("codi.pn", charge.id, outcome, started);
       if (
         charge.status !== "sending" ||
         !charge.approvedAt ||
@@ -78,23 +81,36 @@ export function createPeyGateway(options: {
             ? { status: "rejected", reason }
             : { status: "rejected" };
         }
-        if (response.status !== 200) return { status: "unknown" };
+        // Igual que el QR: 200 o 201; el cuerpo se valida abajo.
+        if (response.status !== 200 && response.status !== 201) {
+          log(`unknown http=${response.status}`);
+          return { status: "unknown" };
+        }
         const data = await readJson(response);
-        return typeof data.transactionId === "string" &&
+        if (
+          typeof data.transactionId === "string" &&
           idPattern.test(data.transactionId) &&
           typeof data.codiId === "string" &&
           /^\d{20}$/.test(data.codiId)
-          ? {
-              status: "accepted",
-              transactionId: data.transactionId,
-              codiId: data.codiId,
-            }
-          : { status: "unknown" };
-      } catch {
+        ) {
+          log(`accepted http=${response.status}`);
+          return {
+            status: "accepted",
+            transactionId: data.transactionId,
+            codiId: data.codiId,
+          };
+        }
+        log(`unknown http=${response.status} body=${shape(data)}`);
+        return { status: "unknown" };
+      } catch (error) {
+        log(`unknown ${failure(error)}`);
         return { status: "unknown" };
       }
     },
     async createQr(charge) {
+      const started = Date.now();
+      const log = (outcome: string) =>
+        diagnose("codi.qr", charge.id, outcome, started);
       if (
         charge.status !== "sending" ||
         !charge.approvedAt ||
@@ -124,8 +140,10 @@ export function createPeyGateway(options: {
             ? { status: "rejected", reason }
             : { status: "rejected" };
         }
-        if (response.status !== 201 && response.status !== 200)
+        if (response.status !== 201 && response.status !== 200) {
+          log(`unknown http=${response.status}`);
           return { status: "unknown" };
+        }
         // La imagen PNG viene en base64 dentro del JSON.
         const data = await readJson(response, 1_000_000);
         const image =
@@ -133,11 +151,17 @@ export function createPeyGateway(options: {
           /^[A-Za-z0-9+/]+={0,2}$/.test(data.qrImage)
             ? data.qrImage
             : null;
-        return typeof data.id === "string" &&
+        if (
+          typeof data.id === "string" &&
           /^[A-Za-z0-9]{6,40}$/.test(data.id)
-          ? { status: "accepted", qrId: data.id, image }
-          : { status: "unknown" };
-      } catch {
+        ) {
+          log(`accepted http=${response.status} image=${image ? "yes" : "no"}`);
+          return { status: "accepted", qrId: data.id, image };
+        }
+        log(`unknown http=${response.status} body=${shape(data)}`);
+        return { status: "unknown" };
+      } catch (error) {
+        log(`unknown ${failure(error)}`);
         return { status: "unknown" };
       }
     },
@@ -172,4 +196,41 @@ async function rejection(response: Response): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Una línea por solicitud CoDi para diagnosticar «se cobró pero dijimos que
+ * no»: operación, los primeros 8 caracteres del cobro (id interno), resultado,
+ * código HTTP y milisegundos. Nunca teléfono, importe ni el cuerpo.
+ */
+function diagnose(
+  operation: string,
+  chargeId: string,
+  outcome: string,
+  started: number,
+) {
+  console.log(
+    `pey ${operation}: charge=${chargeId.slice(0, 8)} ${outcome} ms=${Date.now() - started}`,
+  );
+}
+
+/** Por qué falló la llamada: timeout, red o respuesta ilegible (sin el mensaje crudo). */
+function failure(error: unknown): string {
+  const name =
+    error instanceof Error && /^[\w.-]{1,40}$/.test(error.name)
+      ? error.name
+      : "Error";
+  return name === "TimeoutError" || name === "AbortError"
+    ? `error=${name} (timeout 8s)`
+    : `error=${name}`;
+}
+
+/** Solo los nombres de las llaves de primer nivel, para ver si cambió la forma. */
+function shape(data: Record<string, unknown>): string {
+  return (
+    Object.keys(data)
+      .filter((k) => /^[\w-]{1,40}$/.test(k))
+      .slice(0, 12)
+      .join(",") || "vacío"
+  );
 }
