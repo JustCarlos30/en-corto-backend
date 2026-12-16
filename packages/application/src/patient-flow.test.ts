@@ -9,6 +9,7 @@ import {
   handlePatientMessage,
   markInboundRead,
   moveAppointment,
+  offerToPatient,
   type PatientFlowDeps,
   type PatientSender,
   type PaymentEvent,
@@ -471,6 +472,156 @@ describe("approve with the patient flow", () => {
     expect(gateway.create).not.toHaveBeenCalled();
     expect(store.approve).not.toHaveBeenCalled();
     expect(reply).toContain("anticipo *$200.00*");
+  });
+});
+
+describe("sin CLABE activa: solo confirmar asistencia", () => {
+  const task = {
+    id: "t",
+    operatorId: "op",
+    command: "operacion" as const,
+    grantId: "g",
+  };
+  const approve = (d: {
+    offer?: (c: Charge) => Promise<boolean>;
+    canCharge: () => Promise<boolean>;
+    store: PaymentStore;
+    gateway: PaymentGateway;
+  }) =>
+    executeOperation({
+      operation: { kind: "approve", ids: [base.id] },
+      task,
+      allowed: async () => true,
+      now: () => now,
+      simulated: false,
+      ...d,
+    });
+  const draftStore = (offered: Charge) =>
+    ({
+      get: vi.fn(async () => ({ ...base, status: "draft" })),
+      patients: vi.fn(async () => [base.patient]),
+      offer: vi.fn(async () => offered),
+      approve: vi.fn(),
+      list: vi.fn(async () => []),
+    }) as unknown as PaymentStore;
+  const gateway = () =>
+    ({ create: vi.fn(), get: vi.fn() }) as unknown as PaymentGateway;
+
+  it("al aprobar pide asistencia, no pago, y se lo dice a la operadora", async () => {
+    const offered = at("offer", { flow: { attendanceOnly: true } as never });
+    const store = draftStore(offered);
+    const g = gateway();
+    const offer = vi.fn(async () => true);
+    const reply = await approve({
+      store,
+      gateway: g,
+      offer,
+      canCharge: async () => false,
+    });
+    expect(store.offer).toHaveBeenCalledWith(base.id, "op", now, {
+      attendanceOnly: true,
+    });
+    expect(offer).toHaveBeenCalledWith(offered);
+    expect(g.create).not.toHaveBeenCalled();
+    expect(reply).toContain("confirme su cita");
+    expect(reply).toContain("CLABE aún no está activa");
+    expect(reply).toContain("sin cobro");
+  });
+
+  it("si falla la consulta de la cuenta, tampoco cobra", async () => {
+    const store = draftStore(
+      at("offer", { flow: { attendanceOnly: true } as never }),
+    );
+    await approve({
+      store,
+      gateway: gateway(),
+      offer: vi.fn(async () => true),
+      canCharge: async () => {
+        throw new Error("mongo");
+      },
+    });
+    expect(store.offer).toHaveBeenCalledWith(base.id, "op", now, {
+      attendanceOnly: true,
+    });
+  });
+
+  it("sin flujo de cita deja el borrador y no llama a pey", async () => {
+    const store = draftStore(base);
+    const g = gateway();
+    const reply = await approve({
+      store,
+      gateway: g,
+      canCharge: async () => false,
+    });
+    expect(store.approve).not.toHaveBeenCalled();
+    expect(g.create).not.toHaveBeenCalled();
+    expect(reply).toContain("No le mandé el cobro");
+  });
+
+  it("con CLABE activa sigue el flujo normal de pago", async () => {
+    const store = draftStore(base);
+    await approve({
+      store,
+      gateway: gateway(),
+      offer: vi.fn(async () => true),
+      canCharge: async () => true,
+    });
+    expect(store.offer).toHaveBeenCalledWith(base.id, "op", now, undefined);
+  });
+
+  it("al cliente: plantilla de recordatorio, sin hablar de pago", async () => {
+    const c = at("offer", { flow: { attendanceOnly: true } as never });
+    const h = harness(c);
+    vi.mocked(h.send.hasTemplate).mockImplementation(
+      (name) => name === "recordatorio" || name === "apartar",
+    );
+    vi.mocked(h.send.sendTemplate).mockResolvedValue(true);
+    expect(await offerToPatient(h.deps, c)).toBe(true);
+    // La cita es mañana: «recordatorio», nunca la de «apartar» con el monto.
+    expect(h.send.sendTemplate).toHaveBeenCalledWith(
+      base.patient.phone,
+      "recordatorio",
+      ["Valeria", "Consultorio Dra. López", expect.any(String)],
+      [B.vengo, B.cambiar],
+    );
+  });
+
+  it("sin plantilla, dentro de la ventana: mensaje libre sin pago", async () => {
+    const c = at("offer", { flow: { attendanceOnly: true } as never });
+    const h = harness(c);
+    expect(await offerToPatient(h.deps, c)).toBe(true);
+    const prompt = h.sent.at(-1) as { text: string; buttons: { id: string }[] };
+    expect(prompt.text).toContain("¿Nos confirmas que vienes?");
+    expect(prompt.text).not.toMatch(/pag|CoDi|\$/i);
+    expect(prompt.buttons.map((b) => b.id)).toEqual([B.vengo, B.cambiar]);
+  });
+
+  it("«Ahí estaré» confirma y avisa; nunca llega a pagar", async () => {
+    const h = harness(at("offer", { flow: { attendanceOnly: true } as never }));
+    await handlePatientMessage(h.deps, h.message(button(B.vengo)));
+    expect(h.get().flow).toMatchObject({ step: "closed", confirmed: "yes" });
+    expect(h.notes.at(-1)).toContain("attendance_confirmed");
+    expect(h.deps.gateway.create).not.toHaveBeenCalled();
+    // «Sí, confirmo» (payload de pagar en las plantillas) también confirma y
+    // nunca abre el pago.
+    const again = harness(
+      at("offer", { flow: { attendanceOnly: true } as never }),
+    );
+    await handlePatientMessage(again.deps, again.message(button(B.pagar)));
+    expect(again.get().flow).toMatchObject({
+      step: "closed",
+      confirmed: "yes",
+    });
+    expect(again.deps.gateway.create).not.toHaveBeenCalled();
+    // Texto libre: repite la pregunta, sin avanzar.
+    const other = harness(
+      at("offer", { flow: { attendanceOnly: true } as never }),
+    );
+    await handlePatientMessage(other.deps, other.message(text("hola")));
+    expect(other.get().flow?.step).toBe("offer");
+    expect(promptFor("closed", again.get(), "C").text).toContain(
+      "confirmada ✅",
+    );
   });
 });
 

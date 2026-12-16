@@ -12,6 +12,7 @@ import type {
   UnconfirmedAlertHours,
 } from "../ports/account-store.js";
 import { DEPOSIT_PERCENT_MESSAGE, parseSignup } from "./accounts.js";
+import { receivingBankAccount } from "./bank-registration.js";
 import {
   clabeSha256,
   clabeVerdict,
@@ -90,8 +91,14 @@ export function appMe(
    * primero (ventana de 24 h).
    */
   clientChannel: "template" | "window" = "window",
+  /** BANK_ROUTING=required: sin CLABE activa en pey no hay cobros. */
+  options: { requireOwnAccount?: boolean } = {},
 ) {
   const profile = account?.status === "activa" ? account.profile : undefined;
+  // Mismo criterio que el gateway: con `required` solo cobra quien tiene su
+  // CLABE activa (una operadora fija, sin cuenta, tampoco).
+  const canCharge =
+    !options.requireOwnAccount || Boolean(receivingBankAccount(account));
   return {
     operatorId: caller.operatorId,
     businessId: caller.businessId,
@@ -119,6 +126,12 @@ export function appMe(
       account?.status === "activa"
         ? (account.settings?.unconfirmedAlertHours ?? 0)
         : 0,
+    /**
+     * false: la CLABE aún no está activa y BANK_ROUTING=required. La app y la
+     * web avisan que, por ahora, a los clientes solo se les pide confirmar
+     * asistencia y no se cobra nada.
+     */
+    canCharge,
   };
 }
 

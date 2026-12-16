@@ -6,5 +6,9 @@ export {
   readWorkerV1Config,
 } from "./api-v1.js";
 export { readAppEventsConfig, readAppPushConfig } from "./app-events.js";
-export { readBankRegistration } from "./bank.js";
+export {
+  type BankRouting,
+  readBankRegistration,
+  readBankRouting,
+} from "./bank.js";
 export { readWorkerConfig } from "./worker.js";

@@ -1,6 +1,10 @@
 import type { Charge } from "@encorto/application";
 import { describe, expect, it, vi } from "vitest";
-import { createPeyBankRegistrar, createPeyGateway } from "./index.js";
+import {
+  createPeyBankRegistrar,
+  createPeyGateway,
+  OWN_ACCOUNT_PENDING,
+} from "./index.js";
 
 const PEY_ID = "01JBAVWE4NS5TGXHWGMX3KH23Q";
 const PLATFORM = "01BBBBBBBBBBBBBBBBBBBBBBBB";
@@ -181,5 +185,60 @@ describe("cobro a la cuenta propia del consultorio", () => {
     expect((await bodyWith(async () => "no-ulid")).bankAccountId).toBe(
       PLATFORM,
     );
+  });
+
+  it("required: sin CLABE propia activa no llama a pey ni cae en la plataforma", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const own of [
+      async () => undefined,
+      async () => "no-ulid",
+      async () => {
+        throw new Error("mongo");
+      },
+    ]) {
+      const transport = vi.fn(async () => json(200, {}));
+      const gateway = createPeyGateway({
+        apiKey: "sk_test",
+        bankAccountId: PLATFORM,
+        bankAccountFor: own,
+        requireOwnAccount: true,
+        transport: transport as unknown as typeof fetch,
+      });
+      expect(await gateway.create(charge)).toEqual({
+        status: "rejected",
+        reason: OWN_ACCOUNT_PENDING,
+      });
+      expect(await gateway.createQr?.(charge)).toEqual({
+        status: "rejected",
+        reason: OWN_ACCOUNT_PENDING,
+      });
+      expect(transport).not.toHaveBeenCalled();
+    }
+  });
+
+  it("devuelve la cuenta usada para guardarla en el cobro", async () => {
+    const transport = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("/codi/pn")
+        ? json(200, {
+            transactionId: "01JBAVWE4NS5TGXHWGMX3KH23R",
+            codiId: "12345678901234567890",
+          })
+        : json(201, { id: "qr123456" }),
+    );
+    const gateway = createPeyGateway({
+      apiKey: "sk_test",
+      bankAccountId: PLATFORM,
+      bankAccountFor: async () => PEY_ID,
+      requireOwnAccount: true,
+      transport: transport as unknown as typeof fetch,
+    });
+    expect(await gateway.create(charge)).toMatchObject({
+      status: "accepted",
+      bankAccountId: PEY_ID,
+    });
+    expect(await gateway.createQr?.(charge)).toMatchObject({
+      status: "accepted",
+      bankAccountId: PEY_ID,
+    });
   });
 });

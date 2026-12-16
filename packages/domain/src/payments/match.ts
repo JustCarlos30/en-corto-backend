@@ -31,6 +31,10 @@ export function paymentMatches(
     charge.amountMinor === tx.amountMinor &&
     (!tx.chargeId || tx.chargeId === charge.id) &&
     (!event.chargeId || event.chargeId === charge.id) &&
+    // El dinero debe haber caído en la cuenta a la que se mandó el cobro
+    // (la CLABE del consultorio o la de la plataforma). Cobros viejos sin
+    // cuenta guardada conservan la regla anterior.
+    (!charge.bankAccountId || event.bankAccountId === charge.bankAccountId) &&
     // Si se perdió la respuesta de creación, solo recuperar con correlación
     // firmada y confirmada activamente por el proveedor.
     (!!charge.transactionId ||

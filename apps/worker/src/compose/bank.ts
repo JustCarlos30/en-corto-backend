@@ -17,7 +17,7 @@ import type { readBankRegistration } from "@encorto/config";
 //   const bank = bankCfg && accounts && composeBankRegistration({
 //     config: bankCfg, accounts, store: await mongo.openBankRegistrationStore() });
 //   runWorker({ ..., ...(bank ? { processBanks: bank.processBanks } : {}) })
-//   createPeyGateway({ ...config, ...(bank?.bankAccountFor ? { bankAccountFor: bank.bankAccountFor } : {}) })
+//   createPeyGateway({ ...config, ...bank?.gatewayRouting })
 
 type AppBankStatus = NonNullable<Account["bank"]>["status"];
 
@@ -94,11 +94,24 @@ export function composeBankRegistration(deps: {
       if (!worked) idleUntil = now().getTime() + IDLE_MS;
       return worked;
     },
-    /** Para `createPeyGateway`: cuenta propia ya activa, o la de la plataforma. */
+    /**
+     * Para `createPeyGateway`: cuenta propia ya activa; sin ella, la de la
+     * plataforma (`on`) o ningún cobro (`required`).
+     */
     ...(deps.config.routing
       ? {
-          bankAccountFor: async (charge: Charge) =>
-            receivingBankAccount(await deps.accounts.get(charge.operatorId)),
+          gatewayRouting: {
+            bankAccountFor: async (charge: Charge) =>
+              receivingBankAccount(await deps.accounts.get(charge.operatorId)),
+            requireOwnAccount: deps.config.requireOwnAccount,
+          },
+        }
+      : {}),
+    /** Solo con `required`: ¿la operadora ya tiene su CLABE activa en pey? */
+    ...(deps.config.requireOwnAccount
+      ? {
+          canCharge: async (operatorId: string) =>
+            Boolean(receivingBankAccount(await deps.accounts.get(operatorId))),
         }
       : {}),
   };

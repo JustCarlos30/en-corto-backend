@@ -25,6 +25,8 @@ export type MeDeps = {
   platformClabe?: PlatformClabe;
   /** Cómo le llega la invitación al cliente (D26); por omisión `window`. */
   clientChannel?: "template" | "window";
+  /** BANK_ROUTING=required (ver `appMe`). */
+  requireOwnAccount?: boolean;
 };
 
 // GET /v1/me
@@ -37,7 +39,13 @@ const getMe = operation<"operator">({
     const deps = need(ctx.deps.me);
     await throttle(ctx, "default", ctx.caller.operatorId);
     const account = (await deps.accounts?.get(ctx.caller.operatorId)) ?? null;
-    send(ctx, 200, appMe(ctx.caller, account, deps.clientChannel));
+    send(
+      ctx,
+      200,
+      appMe(ctx.caller, account, deps.clientChannel, {
+        requireOwnAccount: Boolean(deps.requireOwnAccount),
+      }),
+    );
   },
 });
 
@@ -66,7 +74,13 @@ const updateMe = operation<"operator">({
     if (result === "clabe_taken")
       throw new V1Error("clabe_taken", CLABE_TAKEN_MESSAGE);
     if ("error" in result) throw new V1Error("unprocessable", result.error);
-    send(ctx, 200, appMe(ctx.caller, result.account, deps.clientChannel));
+    send(
+      ctx,
+      200,
+      appMe(ctx.caller, result.account, deps.clientChannel, {
+        requireOwnAccount: Boolean(deps.requireOwnAccount),
+      }),
+    );
   },
 });
 
@@ -101,7 +115,13 @@ const retryBankRegistrationOp = operation<"operator">({
           ? "Tu CLABE ya está activa."
           : "Estamos revisando tu registro a mano; no hace falta reintentar.",
       );
-    send(ctx, 202, appMe(ctx.caller, result.account, deps.clientChannel));
+    send(
+      ctx,
+      202,
+      appMe(ctx.caller, result.account, deps.clientChannel, {
+        requireOwnAccount: Boolean(deps.requireOwnAccount),
+      }),
+    );
   },
 });
 

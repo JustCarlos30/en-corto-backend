@@ -30,6 +30,8 @@ export type Charge = {
   attendance: Attendance;
   transactionId?: string;
   codiId?: string;
+  /** Cuenta de pey (ULID) a la que se mandó el cobro; el pago debe llegar ahí. */
+  bankAccountId?: string;
   approvedAt?: string;
   expiresAt?: string;
   verifiedAt?: string;
@@ -95,6 +97,11 @@ export type PatientFlow = {
   reofferedAt?: string;
   /** Cita sin confirmar (D30): aviso a la profesional y recordatorio único. */
   unconfirmed?: UnconfirmedNotice;
+  /**
+   * La CLABE del consultorio aún no está activa en pey (BANK_ROUTING=required):
+   * al paciente solo se le pide confirmar asistencia; no hay pago.
+   */
+  attendanceOnly?: boolean;
 };
 
 /**

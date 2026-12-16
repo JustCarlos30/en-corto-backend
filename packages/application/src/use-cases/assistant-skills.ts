@@ -192,6 +192,8 @@ export type AssistantDeps = {
   offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
   /** Cómo saldrán los recordatorios de pago (ver `OperationContext`). */
   reminderDelivery?: ReminderDelivery;
+  /** false: CLABE aún no activa (BANK_ROUTING=required); ver OperationContext. */
+  canCharge?: (operatorId: string) => Promise<boolean>;
   /** Ejecuta un «Mover cita» que pidió el paciente y aprobó la operadora. */
   move?: (step: { chargeId: string; at: string }) => Promise<string>;
   /**

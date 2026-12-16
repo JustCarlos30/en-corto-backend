@@ -49,6 +49,8 @@ export type AppCharge = {
   status: PaymentStatus;
   attendance: Charge["attendance"];
   payMethod?: "push" | "qr";
+  /** Sin CLABE activa: al paciente solo se le pidió confirmar asistencia. */
+  attendanceOnly?: true;
   createdAt: string;
   approvedAt?: string;
   expiresAt?: string;
@@ -78,6 +80,7 @@ export function toAppCharge(c: Charge, patientId: string | null) {
     status: c.status,
     attendance: c.attendance,
     ...(c.payMethod ? { payMethod: c.payMethod } : {}),
+    ...(c.flow?.attendanceOnly ? { attendanceOnly: true as const } : {}),
     createdAt: c.createdAt,
     ...(c.approvedAt ? { approvedAt: c.approvedAt } : {}),
     ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),

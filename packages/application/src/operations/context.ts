@@ -39,4 +39,9 @@ export type OperationContext = {
   offer?: (charge: Charge) => Promise<boolean | { reason: string }>;
   /** Sin él, `Recordar` no agrega nota (simulación y pruebas). */
   reminderDelivery?: ReminderDelivery;
+  /**
+   * ¿Esta operadora ya puede cobrar? false solo con BANK_ROUTING=required y su
+   * CLABE aún no activa en pey. Sin él, siempre puede.
+   */
+  canCharge?: (operatorId: string) => Promise<boolean>;
 };

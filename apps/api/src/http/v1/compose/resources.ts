@@ -75,6 +75,8 @@ export function composeV1Resources(d: {
   platformClabe?: PlatformClabe;
   /** Cómo le llega la invitación al cliente (D26). */
   clientChannel?: "template" | "window";
+  /** BANK_ROUTING=required: `Me.canCharge` depende de la CLABE activa. */
+  requireOwnAccount?: boolean;
   /** Conexiones OAuth: config y solicitudes de la plataforma (`requests`). */
   connections?: {
     config: ConnectionsConfig;
@@ -152,6 +154,7 @@ export function composeV1Resources(d: {
         ? { platformClabe: d.platformClabe }
         : {}),
       ...(d.clientChannel ? { clientChannel: d.clientChannel } : {}),
+      ...(d.requireOwnAccount ? { requireOwnAccount: true } : {}),
     },
     memory: { open: async (businessId) => (await tenant(businessId)).memory },
     soul: { open: async (businessId) => (await tenant(businessId)).soul },

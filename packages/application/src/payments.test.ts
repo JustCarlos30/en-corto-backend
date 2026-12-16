@@ -93,6 +93,20 @@ describe("payment evidence", () => {
       false,
     );
   });
+  it("only credits the pey account the charge was sent to", () => {
+    const sent = { ...charge, bankAccountId: "bank" };
+    expect(paymentMatches(sent, event, tx)).toBe(true);
+    expect(paymentMatches(sent, { ...event, bankAccountId: "otra" }, tx)).toBe(
+      false,
+    );
+    expect(paymentMatches(sent, { ...event, bankAccountId: "" }, tx)).toBe(
+      false,
+    );
+    // Cobros guardados antes de este campo: regla anterior.
+    expect(
+      paymentMatches(charge, { ...event, bankAccountId: "otra" }, tx),
+    ).toBe(true);
+  });
   it("recovers an uncertain create only with both correlations", () => {
     const { transactionId: _, ...unknown } = charge;
     expect(paymentMatches({ ...unknown, status: "unknown" }, event, tx)).toBe(

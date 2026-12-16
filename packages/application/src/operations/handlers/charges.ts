@@ -40,8 +40,15 @@ export async function approveCharges(
       lines.push(await sameAppointment(twin, d));
       continue;
     }
+    const payable = await canCharge(d);
     if (d.offer) {
-      lines.push(await offerCharge(id, who, d, d.offer));
+      lines.push(await offerCharge(id, who, d, d.offer, payable));
+      continue;
+    }
+    // Sin flujo de cita no hay forma de pedir solo asistencia: el borrador se
+    // queda como está y no se llama a pey.
+    if (!payable) {
+      lines.push(`⚠️ ${CLABE_PENDING} No le mandé el cobro a ${who}.`);
       continue;
     }
     const charge = await store.approve(id, d.task.operatorId, d.now());
@@ -75,14 +82,37 @@ export async function approveCharges(
   return `${d.simulated ? "SIMULACIÓN. " : ""}${lines.join("\n")}`;
 }
 
-/** Aprobar con flujo de cita: el paciente elige monto y forma de pago. */
+/** Lo que lee la operadora cuando su CLABE aún no puede recibir cobros. */
+export const CLABE_PENDING =
+  "Tu CLABE aún no está activa en pey (tarda hasta 5 días hábiles), así que todavía no puedo cobrar.";
+
+/** Ante una falla al leer la cuenta, mejor no cobrar que cobrar a otra. */
+async function canCharge(d: OperationContext): Promise<boolean> {
+  if (!d.canCharge) return true;
+  try {
+    return await d.canCharge(d.task.operatorId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Aprobar con flujo de cita: el paciente elige monto y forma de pago. Sin
+ * CLABE activa (BANK_ROUTING=required) solo se le pide confirmar asistencia.
+ */
 async function offerCharge(
   id: string,
   who: string,
   d: OperationContext,
   offer: (charge: Charge) => Promise<boolean | { reason: string }>,
+  payable: boolean,
 ): Promise<string> {
-  const charge = await d.store.offer(id, d.task.operatorId, d.now());
+  const charge = await d.store.offer(
+    id,
+    d.task.operatorId,
+    d.now(),
+    payable ? undefined : { attendanceOnly: true },
+  );
   if (!charge)
     return `⚠️ El cobro de ${who} ya no está disponible (ya se procesó o venció la propuesta).`;
   const amount = charge.depositMinor
@@ -94,8 +124,12 @@ async function offerCharge(
   // cuanto el cliente escriba (D24).
   if (typeof sent === "object") {
     await d.store.markOfferPending(charge.id, true, d.now());
-    return `⚠️ ${pendingOfferText(charge.patient.alias, sent.reason)}`;
+    return `⚠️ ${pendingOfferText(charge.patient.alias, sent.reason)}${charge.flow?.attendanceOnly ? `\n⚠️ ${CLABE_PENDING} Solo le pediré confirmar asistencia, sin cobro.` : ""}`;
   }
+  if (charge.flow?.attendanceOnly)
+    return sent
+      ? `📨 Le pedí a ${who} que confirme su cita; te aviso cuando responda.\n⚠️ ${CLABE_PENDING} Esta vez solo confirmo asistencia, sin cobro.`
+      : `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;
   return sent
     ? `📨 Le mandé a ${who} su cita para apartarla (${amount}). Elige cómo pagar por CoDi; te aviso cuando caiga.`
     : `⚠️ No pude mandarle el mensaje a ${who}: WhatsApp no lo aceptó. Pídele que te mande un mensaje al WhatsApp del negocio y vuelve a intentarlo.`;

@@ -22,6 +22,9 @@ export function lifecycleOperations({
                   // QR: la transacción existe hasta que el paciente paga.
                   status: "pending",
                   codiId: result.qrId,
+                  ...(result.bankAccountId
+                    ? { bankAccountId: result.bankAccountId }
+                    : {}),
                   nextCheck: new Date(now.getTime() + 660_000),
                 }
               : result.status === "accepted"
@@ -30,6 +33,9 @@ export function lifecycleOperations({
                     transactionId: result.transactionId,
                     transactionKey: result.transactionId,
                     codiId: result.codiId,
+                    ...(result.bankAccountId
+                      ? { bankAccountId: result.bankAccountId }
+                      : {}),
                     nextCheck: new Date(now.getTime() + 660_000),
                   }
                 : { status: result.status },

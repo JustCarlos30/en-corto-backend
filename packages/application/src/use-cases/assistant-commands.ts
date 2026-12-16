@@ -137,6 +137,7 @@ export async function runPlanSteps(
       simulated: d.simulated,
       ...(d.offer ? { offer: d.offer } : {}),
       ...(d.reminderDelivery ? { reminderDelivery: d.reminderDelivery } : {}),
+      ...(d.canCharge ? { canCharge: d.canCharge } : {}),
     });
   const results: PlanStepResult[] = [];
   const messages = steps.filter((s) => s.kind === "message").length;

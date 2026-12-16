@@ -1,4 +1,5 @@
 import { readAppEventsConfig, readAppPushConfig } from "./app-events.js";
+import { readBankRouting } from "./bank.js";
 import { type Env, integer, required } from "./env.js";
 import { readTestLoginUsers } from "./test-login.js";
 
@@ -85,6 +86,8 @@ export function readApiV1Config(env: Env) {
     corsOrigins: corsOrigins(env),
     eventsPollMs: readAppEventsConfig(env).pollMs,
     ...(testLoginUsers.length > 0 ? { testLoginUsers } : {}),
+    /** BANK_ROUTING=required: `Me.canCharge` es false hasta que la CLABE esté activa. */
+    requireOwnAccount: readBankRouting(env) === "required",
   };
 }
 
